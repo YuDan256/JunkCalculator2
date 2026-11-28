@@ -478,13 +478,32 @@ bool VM::findPrivateMember(ObjClass* cls, ObjInstance* inst, const std::string& 
     for (ObjClass* c : candidates) {
         const PropertyDescriptor* pd = c->ownPrivate(name);
         if (pd) {
-            // 实例私有字段的类表项只是字段声明登记（没有实例值）。
-            // 读取路径必须跳过；SET_PRIVATE 写入路径允许命中，随后在实例上建字段。
-            if (inst && pd->is_field_decl && !allowFieldDecl) continue;
-            foundVal = const_cast<Value*>(&pd->val);
-            foundFlags = ObjInstance::toFlags(*pd);
-            if (foundIn) *foundIn = c;
-            return true;
+            if (inst && pd->is_static) {
+                // An instance receiver cannot see a private static; keep
+                // looking for an instance member instead.
+            } else if (!inst && !pd->is_static) {
+                // A class receiver cannot see a private instance method; fall
+                // through to the class static bag.
+            } else {
+                // 实例私有字段的类表项只是字段声明登记（没有实例值）。
+                // 读取路径必须跳过；SET_PRIVATE 写入路径允许命中，随后在实例上建字段。
+                if (inst && pd->is_field_decl && !allowFieldDecl) continue;
+                foundVal = const_cast<Value*>(&pd->val);
+                foundFlags = ObjInstance::toFlags(*pd);
+                if (foundIn) *foundIn = c;
+                return true;
+            }
+        }
+        // Private static fields live in the class static bag with is_local.
+        // An instance receiver never sees this entry.
+        if (!inst) {
+            auto pit = c->properties.find(name);
+            if (pit != c->properties.end() && pit->second.is_local && pit->second.is_static && !pit->second.is_field_decl) {
+                foundVal = &pit->second.val;
+                foundFlags = ObjInstance::toFlags(pit->second);
+                if (foundIn) *foundIn = c;
+                return true;
+            }
         }
     }
     return false;
@@ -8770,13 +8789,13 @@ Value VM::run(int targetFrameDepth) {
                         *pdv = val;
                     } else {
                         if (val.isUninit()) {
-                            // ★ local 实例字段声明登记；none 是合法的显式初值。
+                            // Instance private field declaration registration.
                             cls->privateMembers[keyStr] = { Value::none(), op == OpCode::DEFINE_PRIVATE_CONST, true, false, false, true };
                             break;
                         }
-                        auto it = cls->privateMembers.find(keyStr);
-                        if (it != cls->privateMembers.end() && !it->second.is_field_decl) JC2_THROW(RuntimeError, "Private static property '" + keyStr + "' already defined.");
-                        cls->privateMembers[keyStr] = { val, op == OpCode::DEFINE_PRIVATE_CONST, true, false, true };
+                        auto it = cls->properties.find(keyStr);
+                        if (it != cls->properties.end() && !it->second.is_field_decl && it->second.is_local) JC2_THROW(RuntimeError, "Private static property '" + keyStr + "' already defined.");
+                        cls->properties[keyStr] = { val, op == OpCode::DEFINE_PRIVATE_CONST, true, false, true, false };
                     }
                 } else {
                     JC2_THROW(RuntimeError, "Cannot set private property on this type.");
@@ -12872,9 +12891,9 @@ void jc2_jit_define_private(uint64_t obj_bits, uint64_t val_bits, uint32_t icIdx
         inst->putPrivate(owner, keyVal.asString(), val, false);
     } else if (obj.isClass()) {
         auto cls = static_cast<ObjClass*>(obj.asObj());
-        auto it = cls->privateMembers.find(keyVal.asString());
-        if (it != cls->privateMembers.end()) JC2_THROW(RuntimeError, "Private static property '" + keyVal.asString() + "' already defined.");
-        cls->privateMembers[keyVal.asString()] = {val, false, true, false, true};
+        auto it = cls->properties.find(keyVal.asString());
+        if (it != cls->properties.end() && !it->second.is_field_decl && it->second.is_local) JC2_THROW(RuntimeError, "Private static property '" + keyVal.asString() + "' already defined.");
+        cls->properties[keyVal.asString()] = {val, false, true, false, true, false};
     } else {
         JC2_THROW(RuntimeError, "Cannot set private property on this type.");
     }
@@ -12901,9 +12920,9 @@ void jc2_jit_define_private_const(uint64_t obj_bits, uint64_t val_bits, uint32_t
         inst->putPrivate(owner, keyVal.asString(), val, true);
     } else if (obj.isClass()) {
         auto cls = static_cast<ObjClass*>(obj.asObj());
-        auto it = cls->privateMembers.find(keyVal.asString());
-        if (it != cls->privateMembers.end()) JC2_THROW(RuntimeError, "Private static property '" + keyVal.asString() + "' already defined.");
-        cls->privateMembers[keyVal.asString()] = {val, true, true, false, true};
+        auto it = cls->properties.find(keyVal.asString());
+        if (it != cls->properties.end() && !it->second.is_field_decl && it->second.is_local) JC2_THROW(RuntimeError, "Private static property '" + keyVal.asString() + "' already defined.");
+        cls->properties[keyVal.asString()] = {val, true, true, false, true, false};
     } else {
         JC2_THROW(RuntimeError, "Cannot set private property on this type.");
     }

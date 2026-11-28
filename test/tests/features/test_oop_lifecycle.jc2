@@ -359,3 +359,49 @@ test_bare_annotation_error() = {
 test_bare_annotation_error()
 }
 
+
+// trait private static stays private to the trait; host access is rejected.
+{
+trait PrivateStaticT {
+    static local const X = 1
+    getT() = class.X
+}
+class PrivateStaticHost with PrivateStaticT {
+    getU() = class.X
+}
+assert(PrivateStaticHost().getT() == 1, "trait private static must be visible in trait")
+assert(throws(() => PrivateStaticHost().getU()),
+       "trait private static must not be visible in host")
+}
+
+// Class-body initializer names remain lexical: members require class.X.
+{
+assert(throws(() => eval("class C { static local A = 5; static local B = A }")),
+       "unqualified class member in initializer must be rejected")
+}
+
+// private static through self follows the receiver kind.
+{
+class PrivateStaticReceiver {
+    static local X = 1
+    static getClass() = class.X
+    static getSelf() = self.X
+    inst() = self.X
+}
+assert(PrivateStaticReceiver.getClass() == 1, "class.X must read private static")
+assert(PrivateStaticReceiver.getSelf() == 1, "self as class may read private static")
+assert(throws(() => PrivateStaticReceiver().inst()),
+       "self as instance must not read private static")
+}
+
+// Private static fields and private instance methods may share a name.
+{
+class PrivateStaticSameName {
+    static local X = 7
+    local X() = 9
+    static getClass() = class.X
+    inst() = self.X()
+}
+assert(PrivateStaticSameName.getClass() == 7, "class.X must resolve private static")
+assert(PrivateStaticSameName().inst() == 9, "self.X() must resolve private instance method")
+}

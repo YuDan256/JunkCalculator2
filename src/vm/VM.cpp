@@ -3918,6 +3918,10 @@ void VM::finishExceptionUnwind() {
         includeNamespaceStack.resize(handler.includeStackDepth);
     }
     CallFrame* frame = &frames[frameCount - 1];
+    // 异常展开到注册处理器的这一帧时，该帧挂起的键查找已经中断，不能再被主循环
+    // 恢复执行；否则 catch 块会先把那次查找跑完，而不是执行异常处理。
+    frame->operation.reset();
+    frame->operationResult.reset();
     frame->ip = handler.ip;
     frame->registerBase = handler.registerBase;
     closeUpvalues(frame->registerBase + frame->function->localCount);
@@ -5085,6 +5089,199 @@ Value VM::callVMFunction(int fnIdx, const std::vector<Value>& args, ObjClosure* 
     invocation.args = args;
     invocation.sink = ReturnSink{};
     return invoke(invocation);
+}
+
+// ============================================================================
+// 可恢复的字典键查找
+//
+// 四个阶段：算哈希、扫描桶、比较候选、完成动作。用户的 __hash__ / __eq__ 需要
+// 脚本执行时返回 Suspend，由主循环压入普通字节码帧；结果经 operationResult 回灌。
+// 候选比较一旦跨越回调（表版本可能改变），就改为按元素下标线性推进，绝不重跑
+// 已经比较过的候选——否则回调里修改同一个字典会出现无限重入。
+// ============================================================================
+struct VM::KeyLookup {
+    enum class Phase { Hash, HashResume, Scan, Equal, EqualResume, Advance };
+
+    VM* vm = nullptr;
+    Value dict;
+    Value key;
+    Value value;          // InsertOrUpdate 的待写值
+    DictLookupMode mode = DictLookupMode::Get;
+    Phase phase = Phase::Hash;
+    bool noThrow = false;
+    bool linear = false;  // 表版本变过之后按下标推进
+    size_t idx = 0;       // 当前候选的元素下标
+    uint64_t hash = 0;
+    uint64_t version = 0;
+    KeyTable::Iterator it;
+
+    KeyLookup(VM* v, Value d, Value k, Value w, DictLookupMode m, bool nt)
+        : vm(v), dict(std::move(d)), key(std::move(k)), value(std::move(w)), mode(m), noThrow(nt) {}
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(dict);
+        heap.markValue(key);
+        heap.markValue(value);
+    }
+
+    ObjDict* map() const { return static_cast<ObjDict*>(dict.asObj()); }
+
+    Step suspend(const Value& receiver, const char* method, std::vector<Value> args) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = receiver;
+        s.method = method;
+        s.args = std::move(args);
+        return s;
+    }
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step finishFound() {
+        ObjDict* d = map();
+        if (mode == DictLookupMode::Get) return done(d->values[idx]);
+        d->checkModify();
+        vm->invalidateJITOnContainerReplace(d->values[idx], value);
+        d->values[idx] = value;
+        d->keyMap.compactIfNeeded();
+        return done(value);
+    }
+
+    Step finishMissing() {
+        ObjDict* d = map();
+        if (mode == DictLookupMode::InsertOrUpdate) {
+            // 与新键同旧行为：容器值时先清 JIT 缓存，再用扫描阶段的哈希落槽，
+            // 不重新计算哈希（否则会再次调用用户的 __hash__）。
+            vm->invalidateJITOnContainerReplace(Value::none(), value);
+            d->appendWithHash(key, value, hash);
+            d->keyMap.compactIfNeeded();
+            return done(value);
+        }
+        if (noThrow) return done(Value::uninit());
+        JC2_THROW(RuntimeError, "Key '" + key.toRepr() + "' not found.");
+    }
+
+    bool advanceCandidate() {
+        ObjDict* d = map();
+        if (linear) {
+            for (size_t i = idx + 1; i < d->storageSize(); ++i) {
+                if (!d->isAlive(i)) continue;
+                idx = i;
+                return true;
+            }
+            return false;
+        }
+        it = d->keyMap.nextHashed(it, hash);
+        if (it.atEnd) return false;
+        idx = it.second;
+        return true;
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            switch (phase) {
+            case Phase::Hash: {
+                auto [method, owner] = vm->findDunder(key, "__hash__");
+                (void)owner;
+                if (method) {
+                    phase = Phase::HashResume;
+                    return suspend(key, "__hash__", {});
+                }
+                hash = static_cast<uint64_t>(ValueHasher{}(key));
+                phase = Phase::Scan;
+                break;
+            }
+            case Phase::HashResume: {
+                size_t h = 0;
+                if (hashFromDunderResult(input, h)) {
+                    hash = h;
+                } else if (key.isInstance() && key.asInstance()->is_frozen) {
+                    hash = frozenInstanceHash(key.asInstance());
+                } else {
+                    errUnhashable();
+                }
+                phase = Phase::Scan;
+                break;
+            }
+            case Phase::Scan: {
+                ObjDict* d = map();
+                it = d->keyMap.findHashed(hash);
+                version = d->keyMap.version();
+                if (it.atEnd) return finishMissing();
+                idx = it.second;
+                phase = Phase::Equal;
+                break;
+            }
+            case Phase::Equal: {
+                Value candidate = map()->keyAt(idx);
+                if (key.isInstance()) {
+                    auto [method, owner] = vm->findDunder(key, "__eq__");
+                    (void)owner;
+                    if (method) {
+                        phase = Phase::EqualResume;
+                        return suspend(key, "__eq__", {candidate});
+                    }
+                }
+                if (candidate.isInstance()) {
+                    auto [method, owner] = vm->findDunder(candidate, "__eq__");
+                    (void)owner;
+                    if (method) {
+                        phase = Phase::EqualResume;
+                        return suspend(candidate, "__eq__", {key});
+                    }
+                }
+                if (Value::equals(key, candidate)) return finishFound();
+                phase = Phase::Advance;
+                break;
+            }
+            case Phase::EqualResume: {
+                // 与 Value::equals 同一口径：__eq__ 返回值按真值判定（__bool__ 仍同步）。
+                bool equal = input.truthy();
+                if (version != map()->keyMap.version()) {
+                    linear = true;   // 表变过：丢弃本次比较，从下一个下标重新开始
+                    phase = Phase::Advance;
+                    break;
+                }
+                if (equal) return finishFound();
+                phase = Phase::Advance;
+                break;
+            }
+            case Phase::Advance: {
+                if (!advanceCandidate()) return finishMissing();
+                phase = Phase::Equal;
+                break;
+            }
+            }
+        }
+    }
+};
+
+bool VM::dictLookupNeedsContinuation(const Value& dict, const Value& key) const {
+    if (key.isInstance()) return true;
+    return static_cast<ObjDict*>(dict.asObj())->instanceKeys > 0;
+}
+
+void VM::startKeyLookupFrame(CallFrame* frame, const Value& dict, const Value& key,
+                             const Value& value, DictLookupMode mode, bool noThrow,
+                             int sinkRegister, int resumeIp) {
+    auto lookup = std::make_shared<KeyLookup>(this, dict, key, value, mode, noThrow);
+    auto op = std::make_shared<Continuation>();
+    op->resume = [lookup](Value input) { return lookup->resume(std::move(input)); };
+    op->mark = [lookup]() { lookup->mark(); };
+    op->sinkRegister = sinkRegister;
+    op->resumeIp = resumeIp;
+    frame->operation = std::move(op);
+}
+
+void VM::deliverToOperationOwner(const Value& result) {
+    if (frameCount > 0 && frames[frameCount - 1].operation) {
+        frames[frameCount - 1].operationResult = result;
+    }
 }
 
 bool VM::scheduleProtocolDunder(const Value& self, ObjClosure* method, ObjClass* owner,
@@ -7420,6 +7617,12 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (dictLookupNeedsContinuation(obj, idx)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, obj, idx, Value::none(),
+                                                DictLookupMode::Get, noThrow, a, ip);
+                            break;
+                        }
                         auto it = dict->keyMap.find(idx);
                         if (it == dict->keyMap.end()) {
                             if (noThrow) result = Value::uninit();
@@ -7621,6 +7824,12 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (dictLookupNeedsContinuation(obj, idx)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, obj, idx, val,
+                                                DictLookupMode::InsertOrUpdate, false, -1, ip);
+                            break;
+                        }
                         Value oldVal = Value::none();
                         auto dit = dict->keyMap.find(idx);
                         if (dit != dict->keyMap.end()) oldVal = dict->values[dit->second];
@@ -9434,6 +9643,7 @@ Value VM::run(int targetFrameDepth) {
                     frame->classContext = Value::none();
 
                     frameCount--;
+                    deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
                     
                     frame = &frames[frameCount - 1];
@@ -9486,6 +9696,7 @@ Value VM::run(int targetFrameDepth) {
                     frame->classContext = Value::none();
 
                     frameCount--;
+                    deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
                     
                     frame = &frames[frameCount - 1];
@@ -9578,6 +9789,7 @@ Value VM::run(int targetFrameDepth) {
                     frame->classContext = Value::none();
 
                     frameCount--;
+                    deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
                     
                     frame = &frames[frameCount - 1];
@@ -9704,6 +9916,7 @@ Value VM::run(int targetFrameDepth) {
                     frame->classContext = Value::none();
 
                     frameCount--;
+                    deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
                     
                     frame = &frames[frameCount - 1];
@@ -9865,9 +10078,9 @@ Value VM::run(int targetFrameDepth) {
                 //   必须在【两条出口】之前算好 —— 否则 run(targetFrameDepth) 的调用方（如 JIT 的
                 //   jc2_jit_invoke）会拿到 init 的原始返回值（0），而不是构造出的实例。
                 Value frameResult = isInit ? (selfCtx.isNone() ? std::move(res) : selfCtx) : std::move(res);
-                if (frameCount > 0 && frames[frameCount - 1].operation) {
-                    frames[frameCount - 1].operationResult = frameResult;
-                }
+                // 挂起在调用者帧上的查找要拿到被调方的原始返回值；后面的协议转换
+                // 只针对 scheduleProtocolDunder 的 continuation，不改变这里的口径。
+                deliverToOperationOwner(frameResult);
                 int retryIp = -1;
                 int retryRegister = -1;
                 int iterInitRegister = -1;

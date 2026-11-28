@@ -547,3 +547,81 @@ test_dict_duplicate_keys() = {
     assert(o.values() == @[3, 2], "duplicate key updates the value in place")
 }
 test_dict_duplicate_keys()
+
+// ── 实例作为字典键：可挂起的 __hash__ / __eq__ ─────────────────────
+class InstanceKey {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(other) = {
+        if (!isinstance(other, InstanceKey)) { return false }
+        return self.v == other.v
+    }
+}
+
+test_dict_instance_keys() = {
+    d = %{}
+    a = InstanceKey(1)
+    b = InstanceKey(2)
+    d[a] = "one"
+    d[b] = "two"
+    assert(d.len() == 2, "instance keys inserted")
+    assert(d[a] == "one", "instance key read")
+    assert(d[b] == "two", "second instance key read")
+
+    c = InstanceKey(1)
+    assert(d[c] == "one", "equal instance key resolves to the existing entry")
+    d[c] = "uno"
+    assert(d.len() == 2, "overwrite keeps one entry")
+    assert(d[a] == "uno", "overwrite updated the value in place")
+
+    d.remove(a)
+    assert(d.len() == 1, "instance key removed")
+    threw = false
+    try { x = d[c] } catch (e) { threw = true }
+    assert(threw, "removed instance key is not found")
+}
+test_dict_instance_keys()
+
+// ── 比较过程中修改同一个字典：表版本变化后线性推进，不重入 ─────────
+reentrant_dict = %{}
+
+class ReentrantDictKey {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(other) = {
+        ref reentrant_dict
+        for (local i in range(50)) {
+            if (i == self.v) continue
+            reentrant_dict["k" + str(i)] = i
+        }
+        return false
+    }
+}
+
+test_dict_reentrant_eq() = {
+    ref reentrant_dict
+    reentrant_dict = %{}
+    reentrant_dict[ReentrantDictKey(7)] = "seed"
+    threw = false
+    try { x = reentrant_dict[ReentrantDictKey(7)] } catch (e) { threw = true }
+    assert(threw, "lookup after reentrant write reports a missing key")
+    assert(reentrant_dict.len() == 50, "reentrant writes commit")
+}
+test_dict_reentrant_eq()
+
+// ── 递归比较：应当得到可捕获的调用帧溢出，而不是进程崩溃 ──────────
+class RecursiveEqKey {
+    __hash__() = 1
+    __eq__(other) = { return self == other }
+}
+
+test_dict_recursive_eq_is_catchable() = {
+    d = %{}
+    d[RecursiveEqKey()] = 1
+    threw = false
+    try { d[RecursiveEqKey()] = 2 } catch (e) { threw = true }
+    assert(threw, "recursive __eq__ fails with a catchable error")
+    assert(d.len() == 1, "failed lookup leaves the dict unchanged")
+}
+test_dict_recursive_eq_is_catchable()
+

@@ -1516,6 +1516,20 @@ namespace jc {
             }
             return Iterator{};
         }
+        // 以调用方已经算好的哈希追加一个槽位；调用方保证键不存在。
+        size_t appendHashed(const Value& key, uint64_t hash) {
+            // 先扩容再落槽：rehash 只收已存在的活元素，否则新槽会被收一次、
+            // insertHash 再插一次，同一元素出现两个 bucket，删除只墓碑掉一个。
+            ensureCapacity(1);
+            size_t element = keys_.size();
+            keys_.push_back(key);
+            alive_.push_back(1);
+            hashes_.push_back(hash);
+            insertHash(hash, element);
+            live_++;
+            version_++;
+            return element;
+        }
         // 追加一个槽位；键已存在时不新增。返回元素索引，inserted 报告是否新增。
         size_t insertOrFind(const Value& key, bool& inserted) {
             Value stored = key;
@@ -1523,18 +1537,8 @@ namespace jc {
             uint64_t hash = static_cast<uint64_t>(ValueHasher{}(stored));
             Iterator it = findWithHash(stored, hash);
             if (!it.atEnd) { inserted = false; return it.second; }
-            // 先扩容再落槽：rehash 只收已存在的活元素，否则新槽会被收一次、
-            // insertHash 再插一次，同一元素出现两个 bucket，删除只墓碑掉一个。
-            ensureCapacity(1);
-            size_t element = keys_.size();
-            keys_.push_back(stored);
-            alive_.push_back(1);
-            hashes_.push_back(hash);
-            insertHash(hash, element);
-            live_++;
-            version_++;
             inserted = true;
-            return element;
+            return appendHashed(stored, hash);
         }
         void erase(const Iterator& it) {
             if (it.atEnd) return;
@@ -1658,13 +1662,16 @@ namespace jc {
         KeyTable keyMap;                // 键、活性与哈希
         std::vector<Value> values;      // 与 keyMap 同索引
         bool is_frozen = false;
+        // 只增不减：一旦插入过实例键，键查找就必须走可挂起路径，因为候选键的
+        // __eq__ 也可能需要挂起。删除键时不减，宁可多走几次慢路径。
+        uint32_t instanceKeys = 0;
         mutable bool is_hashable_cached = false;
         mutable bool has_cached_hash = false;
         mutable size_t cached_hash = 0;
         ObjDict() { type = ObjType::DICT; }
         void checkModify() const { if (is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen Dict."); }
         void clear() override { checkModify(); clearTotal(); }
-        void clearTotal() override { keyMap.clear(); values.clear(); }
+        void clearTotal() override { keyMap.clear(); values.clear(); instanceKeys = 0; }
         size_t liveSize() const { return keyMap.size(); }
         size_t storageSize() const { return keyMap.storageSize(); }
         bool isAlive(size_t i) const { return keyMap.isAlive(i); }
@@ -1672,12 +1679,24 @@ namespace jc {
         Value& valueAt(size_t i) { return values[i]; }
         const Value& valueAt(size_t i) const { return values[i]; }
         DictEntries entries() const;
+        // 以调用方已经算好的哈希追加键值；调用方保证键不存在（查找已扫完）。
+        size_t appendWithHash(const Value& key, const Value& val, uint64_t hash) {
+            checkModify();
+            size_t idx = keyMap.appendHashed(key, hash);
+            values.push_back(val);
+            if (key.isInstance()) instanceKeys++;
+            return idx;
+        }
         void set(const Value& key, const Value& val) {
             checkModify();
             bool inserted = false;
             size_t idx = keyMap.insertOrFind(key, inserted);
-            if (inserted) values.push_back(val);
-            else values[idx] = val;
+            if (inserted) {
+                values.push_back(val);
+                if (key.isInstance()) instanceKeys++;
+            } else {
+                values[idx] = val;
+            }
             keyMap.compactIfNeeded();
         }
         void remove(const Value& key) {
@@ -3532,6 +3551,53 @@ inline size_t hashCASValForValue(const CASVal& cv) {
     return h1 ^ (h2 + 0x9e3779b9 + (h1 << 6) + (h1 >> 2)) ^ 0xA38F6D2E1B7C54E0ULL;
 }
 
+// 用户 __hash__ 返回值对应的哈希；返回 false 表示返回值不是可哈希的标量。
+// 与 ValueHasher 的实例分支共用，避免两处口径各自演化。
+inline bool hashFromDunderResult(const Value& res, size_t& out) {
+    if (res.isNumber()) { out = sipHash24Double(res.asFloat()); return true; }
+    if (res.isString()) { out = sipHash24String(res.asString()); return true; }
+    // ★ BigInt 必须复用顶层那个哈希器，而不是另开一条字符串路径。
+    //   顶层对能塞进 ±2^53 的 BigInt 走 sipHash24Double，这里却一律
+    //   sipHash24String(十进制)，于是 hash(obj) != hash(obj.__hash__())：
+    //     __hash__() = hash(1001) 时，hash(obj) 走字符串、hash(1001) 走
+    //     双精度，两者不等（实测 hash(str(r)) == hash(obj) 才是 true）。
+    //   这是同一个哈希器内部的自我不一致，转交给它按类型自行分流即可。
+    if (res.isBigInt()) { out = ValueHasher{}(res); return true; }
+    return false;
+}
+
+// 冻结实例按 class 名与公开/私有属性计算的哈希；不调用用户方法。
+inline size_t frozenInstanceHash(ObjInstance* inst) {
+    if (inst->has_cached_hash) return inst->cached_hash;
+    std::string cname = inst->classDef ? inst->classDef->name : "";
+    size_t seed = sipHash24String(cname);
+    size_t sz = inst->ownSize() + inst->privateSize();
+    size_t fields_hash = sipHash24(&sz, sizeof(size_t)) ^ 0xE7B2A4D8F1C56039ULL;
+    inst->ownForEach([&](const std::string& k, const PropertyDescriptor& prop) {
+        size_t k_hash = sipHash24String(k);
+        size_t v_hash = ValueHasher{}(prop.val);
+        size_t kv_hash = k_hash ^ (v_hash + 0x9e3779b9 + (k_hash << 6) + (k_hash >> 2));
+        kv_hash *= 0xBF58476D1CE4E5B9ULL;
+        kv_hash ^= kv_hash >> 31;
+        kv_hash *= 0x94D049BB133111EBULL;
+        fields_hash += kv_hash;
+    });
+    // ★ 私有属性同样计入哈希（键 = 声明类 + 纯名字），与判等口径一致
+    inst->forEachPrivate([&](const ObjClass* owner, const std::string& k, const PropertyDescriptor& prop) {
+        size_t k_hash = sipHash24String(k) ^ static_cast<size_t>(reinterpret_cast<uintptr_t>(owner));
+        size_t v_hash = ValueHasher{}(prop.val);
+        size_t kv_hash = k_hash ^ (v_hash + 0x9e3779b9 + (k_hash << 6) + (k_hash >> 2));
+        kv_hash *= 0xBF58476D1CE4E5B9ULL;
+        kv_hash ^= kv_hash >> 31;
+        kv_hash *= 0x94D049BB133111EBULL;
+        fields_hash += kv_hash;
+    });
+    seed ^= fields_hash + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    inst->cached_hash = seed;
+    inst->has_cached_hash = true;
+    return seed;
+}
+
 inline size_t ValueHasher::operator()(const Value& v) const {
     // 统一将 int32, double, bool 转换为 double 进行哈希，确保 1 == 1.0 == true 时哈希值绝对一致
     if (v.isInt32()) return sipHash24Double(static_cast<double>(v.asInt32()));
@@ -3748,46 +3814,10 @@ inline size_t ValueHasher::operator()(const Value& v) const {
             auto inst = static_cast<ObjInstance*>(obj);
             auto [found, res] = invokeDunder(inst, "__hash__");
             if (found) {
-                if (res.isNumber()) return sipHash24Double(res.asFloat());
-                if (res.isString()) return sipHash24String(res.asString());
-                // ★ BigInt 必须复用顶层那个哈希器，而不是另开一条字符串路径。
-                //   顶层对能塞进 ±2^53 的 BigInt 走 sipHash24Double，这里却一律
-                //   sipHash24String(十进制)，于是 hash(obj) != hash(obj.__hash__())：
-                //     __hash__() = hash(1001) 时，hash(obj) 走字符串、hash(1001) 走
-                //     双精度，两者不等（实测 hash(str(r)) == hash(obj) 才是 true）。
-                //   这是同一个哈希器内部的自我不一致，转交给它按类型自行分流即可。
-                if (res.isBigInt()) return ValueHasher{}(res);
+                size_t h = 0;
+                if (hashFromDunderResult(res, h)) return h;
             }
-            if (inst->is_frozen) {
-                if (inst->has_cached_hash) return inst->cached_hash;
-                std::string cname = inst->classDef ? inst->classDef->name : "";
-                size_t seed = sipHash24String(cname);
-                size_t sz = inst->ownSize() + inst->privateSize();
-                size_t fields_hash = sipHash24(&sz, sizeof(size_t)) ^ 0xE7B2A4D8F1C56039ULL;
-                inst->ownForEach([&](const std::string& k, const PropertyDescriptor& prop) {
-                    size_t k_hash = sipHash24String(k);
-                    size_t v_hash = ValueHasher{}(prop.val);
-                    size_t kv_hash = k_hash ^ (v_hash + 0x9e3779b9 + (k_hash << 6) + (k_hash >> 2));
-                    kv_hash *= 0xBF58476D1CE4E5B9ULL;
-                    kv_hash ^= kv_hash >> 31;
-                    kv_hash *= 0x94D049BB133111EBULL;
-                    fields_hash += kv_hash;
-                });
-                // ★ 私有属性同样计入哈希（键 = 声明类 + 纯名字），与判等口径一致
-                inst->forEachPrivate([&](const ObjClass* owner, const std::string& k, const PropertyDescriptor& prop) {
-                    size_t k_hash = sipHash24String(k) ^ static_cast<size_t>(reinterpret_cast<uintptr_t>(owner));
-                    size_t v_hash = ValueHasher{}(prop.val);
-                    size_t kv_hash = k_hash ^ (v_hash + 0x9e3779b9 + (k_hash << 6) + (k_hash >> 2));
-                    kv_hash *= 0xBF58476D1CE4E5B9ULL;
-                    kv_hash ^= kv_hash >> 31;
-                    kv_hash *= 0x94D049BB133111EBULL;
-                    fields_hash += kv_hash;
-                });
-                seed ^= fields_hash + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-                inst->cached_hash = seed;
-                inst->has_cached_hash = true;
-                return seed;
-            }
+            if (inst->is_frozen) return frozenInstanceHash(inst);
             errUnhashable();
         }
         default: return sipHash24(&obj, sizeof(void*));

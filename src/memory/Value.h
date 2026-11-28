@@ -1481,6 +1481,9 @@ namespace jc {
         const Value& keyAt(size_t i) const { return keys_[i]; }
         bool isAlive(size_t i) const { return i < alive_.size() && alive_[i] != 0; }
         uint64_t version() const { return version_; }
+        // 只增不减：一旦插入过实例键，查找就必须走可挂起路径，因为候选键的 __eq__
+        // 也可能需要挂起。删除键时不减，宁可多走几次慢路径。
+        bool hasInstanceKeys() const { return instanceKeys_ != 0; }
 
         Iterator find(const Value& key) const {
             Value lookupKey = key;
@@ -1525,6 +1528,7 @@ namespace jc {
             keys_.push_back(key);
             alive_.push_back(1);
             hashes_.push_back(hash);
+            if (key.isInstance()) instanceKeys_++;
             insertHash(hash, element);
             live_++;
             version_++;
@@ -1576,7 +1580,7 @@ namespace jc {
         }
         // 集合语义的插入：键已存在时什么也不做。
         void insert(const Value& key) { bool inserted = false; insertOrFind(key, inserted); }
-        void clear() { keys_.clear(); alive_.clear(); hashes_.clear(); buckets_.clear(); live_ = 0; tombstones_ = 0; version_++; }
+        void clear() { keys_.clear(); alive_.clear(); hashes_.clear(); buckets_.clear(); live_ = 0; tombstones_ = 0; instanceKeys_ = 0; version_++; }
         void reserve(size_t count) { if (count) rehash(count); }
         size_t size() const { return live_; }
         void compactIfNeeded() {
@@ -1592,6 +1596,7 @@ namespace jc {
         uint64_t version_ = 0;
         uint32_t live_ = 0;
         uint32_t tombstones_ = 0;
+        uint32_t instanceKeys_ = 0;
 
         // 按已算好的哈希做一次完整比较；版本在回调中改变时重头再找。
         Iterator findWithHash(const Value& lookupKey, uint64_t hash) const {
@@ -1659,19 +1664,16 @@ namespace jc {
     class SetEntries;
 
     struct ObjDict : public Obj {
-        KeyTable keyMap;                // 键、活性与哈希
+        KeyTable keyMap;                // 键、活性与哈希（实例键计数由键表维护）
         std::vector<Value> values;      // 与 keyMap 同索引
         bool is_frozen = false;
-        // 只增不减：一旦插入过实例键，键查找就必须走可挂起路径，因为候选键的
-        // __eq__ 也可能需要挂起。删除键时不减，宁可多走几次慢路径。
-        uint32_t instanceKeys = 0;
         mutable bool is_hashable_cached = false;
         mutable bool has_cached_hash = false;
         mutable size_t cached_hash = 0;
         ObjDict() { type = ObjType::DICT; }
         void checkModify() const { if (is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen Dict."); }
         void clear() override { checkModify(); clearTotal(); }
-        void clearTotal() override { keyMap.clear(); values.clear(); instanceKeys = 0; }
+        void clearTotal() override { keyMap.clear(); values.clear(); }
         size_t liveSize() const { return keyMap.size(); }
         size_t storageSize() const { return keyMap.storageSize(); }
         bool isAlive(size_t i) const { return keyMap.isAlive(i); }
@@ -1684,7 +1686,6 @@ namespace jc {
             checkModify();
             size_t idx = keyMap.appendHashed(key, hash);
             values.push_back(val);
-            if (key.isInstance()) instanceKeys++;
             return idx;
         }
         void set(const Value& key, const Value& val) {
@@ -1693,7 +1694,6 @@ namespace jc {
             size_t idx = keyMap.insertOrFind(key, inserted);
             if (inserted) {
                 values.push_back(val);
-                if (key.isInstance()) instanceKeys++;
             } else {
                 values[idx] = val;
             }

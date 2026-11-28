@@ -655,3 +655,76 @@ test_dict_recursive_eq_is_catchable() = {
 }
 test_dict_recursive_eq_is_catchable()
 
+// ── 实例作为集合元素：可挂起的 __hash__ / __eq__ ───────────────────
+class SetElemKey {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(other) = {
+        if (!isinstance(other, SetElemKey)) { return false }
+        return self.v == other.v
+    }
+}
+
+test_set_instance_elements() = {
+    s = @{}
+    a = SetElemKey(1)
+    b = SetElemKey(2)
+    s.add(a)
+    s.add(b)
+    assert(s.len() == 2, "instance elements inserted")
+    assert(a in s, "instance element membership")
+    assert(SetElemKey(1) in s, "equal instance element is a member")
+    assert(!(SetElemKey(3) in s), "missing instance element is not a member")
+
+    literal = @{a, b}
+    assert(literal.len() == 2, "set literal accepts instance elements")
+    assert(SetElemKey(2) in literal, "literal membership uses instance equality")
+
+    s.remove(a)
+    assert(!(a in s), "removed instance element is gone")
+    assert(b in s, "other element survives removal")
+}
+test_set_instance_elements()
+
+// ── 集合成员判断中修改同一集合：版本变化后线性推进 ─────────────────
+reentrant_set_key = @{}
+
+class SetReentrantKey {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(other) = {
+        ref reentrant_set_key
+        reentrant_set_key.add(-1000 - self.v)
+        return false
+    }
+}
+
+test_set_reentrant_contains() = {
+    ref reentrant_set_key
+    reentrant_set_key = @{}
+    reentrant_set_key.add(SetReentrantKey(7))
+    assert(!(SetReentrantKey(7) in reentrant_set_key), "reentrant compare does not match")
+    assert(reentrant_set_key.len() == 2, "write from __eq__ commits")
+}
+test_set_reentrant_contains()
+
+// ── 集合元素递归比较：可捕获的调用帧溢出 ───────────────────────────
+class SetRecursiveKey {
+    __hash__() = 1
+    __eq__(other) = { return self == other }
+}
+
+test_set_recursive_eq_is_catchable() = {
+    s = @{}
+    s.add(SetRecursiveKey())
+    threw = false
+    try {
+        found = SetRecursiveKey() in s
+        assert(!found, "recursive membership must not resolve to a value")
+    } catch (e) {
+        threw = true
+    }
+    assert(threw, "recursive set membership fails with a catchable error")
+}
+test_set_recursive_eq_is_catchable()
+

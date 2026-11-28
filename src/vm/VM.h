@@ -357,13 +357,15 @@ private:
     Value execImport(std::string name, bool packagePath = false);
     Value execPackageImport(const std::string& name);
 
-    // 可恢复的字典键查找（定义见 VM.cpp）：只有涉及实例键的查找才走这条路，
-    // 原始值键仍走同步快路径。
+    // 可恢复的键查找（定义见 VM.cpp）：字典与集合共用一套状态机。只有涉及实例键或
+    // 实例元素的查找才走这条路，原始值仍走同步快路径。
     struct KeyLookup;
-    enum class DictLookupMode : uint8_t { Get, InsertOrUpdate };
-    bool dictLookupNeedsContinuation(const Value& dict, const Value& key) const;
-    void startKeyLookupFrame(CallFrame* frame, const Value& dict, const Value& key, const Value& value,
-                             DictLookupMode mode, bool noThrow, int sinkRegister, int resumeIp);
+    enum class LookupContainer : uint8_t { Dict, Set };
+    enum class LookupMode : uint8_t { Find, Insert };
+    bool lookupNeedsContinuation(LookupContainer kind, const Value& container, const Value& key) const;
+    void startKeyLookupFrame(CallFrame* frame, LookupContainer kind, const Value& container,
+                             const Value& key, const Value& value, LookupMode mode,
+                             bool noThrow, int sinkRegister, int resumeIp);
     // 把被调方的返回值交给挂起在调用者帧上的操作。所有从被调方返回并弹帧的路径
     // （RETURN 与四种尾调用）都必须经过这里，否则挂起的查找会拿到空输入。
     void deliverToOperationOwner(const Value& result);

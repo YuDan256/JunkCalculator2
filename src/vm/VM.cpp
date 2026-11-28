@@ -5103,10 +5103,11 @@ struct VM::KeyLookup {
     enum class Phase { Hash, HashResume, Scan, Equal, EqualResume, Advance };
 
     VM* vm = nullptr;
-    Value dict;
+    LookupContainer kind = LookupContainer::Dict;
+    Value container;
     Value key;
-    Value value;          // InsertOrUpdate 的待写值
-    DictLookupMode mode = DictLookupMode::Get;
+    Value value;          // 插入模式下要写入的值；集合模式不使用
+    LookupMode mode = LookupMode::Find;
     Phase phase = Phase::Hash;
     bool noThrow = false;
     bool linear = false;  // 表版本变过之后按下标推进
@@ -5115,17 +5116,23 @@ struct VM::KeyLookup {
     uint64_t version = 0;
     KeyTable::Iterator it;
 
-    KeyLookup(VM* v, Value d, Value k, Value w, DictLookupMode m, bool nt)
-        : vm(v), dict(std::move(d)), key(std::move(k)), value(std::move(w)), mode(m), noThrow(nt) {}
+    KeyLookup(VM* v, LookupContainer k, Value c, Value keyVal, Value writeVal, LookupMode m, bool nt)
+        : vm(v), kind(k), container(std::move(c)), key(std::move(keyVal)),
+          value(std::move(writeVal)), mode(m), noThrow(nt) {}
 
     void mark() {
         GcHeap& heap = GcHeap::get();
-        heap.markValue(dict);
+        heap.markValue(container);
         heap.markValue(key);
         heap.markValue(value);
     }
 
-    ObjDict* map() const { return static_cast<ObjDict*>(dict.asObj()); }
+    KeyTable& table() const {
+        if (kind == LookupContainer::Set) return static_cast<ObjSet*>(container.asObj())->keys;
+        return static_cast<ObjDict*>(container.asObj())->keyMap;
+    }
+    ObjDict* dict() const { return static_cast<ObjDict*>(container.asObj()); }
+    ObjSet* set() const { return static_cast<ObjSet*>(container.asObj()); }
 
     Step suspend(const Value& receiver, const char* method, std::vector<Value> args) {
         Step s;
@@ -5143,8 +5150,14 @@ struct VM::KeyLookup {
     }
 
     Step finishFound() {
-        ObjDict* d = map();
-        if (mode == DictLookupMode::Get) return done(d->values[idx]);
+        if (kind == LookupContainer::Set) {
+            // 集合的命中：包含判断返回真；插入表示元素已存在，只做只读性检查。
+            if (mode == LookupMode::Find) return done(Value(true));
+            set()->checkModify();
+            return done(Value::none());
+        }
+        ObjDict* d = dict();
+        if (mode == LookupMode::Find) return done(d->values[idx]);
         d->checkModify();
         vm->invalidateJITOnContainerReplace(d->values[idx], value);
         d->values[idx] = value;
@@ -5153,8 +5166,16 @@ struct VM::KeyLookup {
     }
 
     Step finishMissing() {
-        ObjDict* d = map();
-        if (mode == DictLookupMode::InsertOrUpdate) {
+        if (kind == LookupContainer::Set) {
+            if (mode == LookupMode::Find) return done(Value(false));
+            ObjSet* s = set();
+            s->checkModify();
+            s->keys.appendHashed(key, hash);
+            s->keys.compactIfNeeded();
+            return done(Value::none());
+        }
+        ObjDict* d = dict();
+        if (mode == LookupMode::Insert) {
             // 与新键同旧行为：容器值时先清 JIT 缓存，再用扫描阶段的哈希落槽，
             // 不重新计算哈希（否则会再次调用用户的 __hash__）。
             vm->invalidateJITOnContainerReplace(Value::none(), value);
@@ -5167,16 +5188,15 @@ struct VM::KeyLookup {
     }
 
     bool advanceCandidate() {
-        ObjDict* d = map();
         if (linear) {
-            for (size_t i = idx + 1; i < d->storageSize(); ++i) {
-                if (!d->isAlive(i)) continue;
+            for (size_t i = idx + 1; i < table().storageSize(); ++i) {
+                if (!table().isAlive(i)) continue;
                 idx = i;
                 return true;
             }
             return false;
         }
-        it = d->keyMap.nextHashed(it, hash);
+        it = table().nextHashed(it, hash);
         if (it.atEnd) return false;
         idx = it.second;
         return true;
@@ -5209,16 +5229,15 @@ struct VM::KeyLookup {
                 break;
             }
             case Phase::Scan: {
-                ObjDict* d = map();
-                it = d->keyMap.findHashed(hash);
-                version = d->keyMap.version();
+                it = table().findHashed(hash);
+                version = table().version();
                 if (it.atEnd) return finishMissing();
                 idx = it.second;
                 phase = Phase::Equal;
                 break;
             }
             case Phase::Equal: {
-                Value candidate = map()->keyAt(idx);
+                Value candidate = table().keyAt(idx);
                 if (key.isInstance()) {
                     auto [method, owner] = vm->findDunder(key, "__eq__");
                     (void)owner;
@@ -5242,7 +5261,7 @@ struct VM::KeyLookup {
             case Phase::EqualResume: {
                 // 与 Value::equals 同一口径：__eq__ 返回值按真值判定（__bool__ 仍同步）。
                 bool equal = input.truthy();
-                if (version != map()->keyMap.version()) {
+                if (version != table().version()) {
                     linear = true;   // 表变过：丢弃本次比较，从下一个下标重新开始
                     phase = Phase::Advance;
                     break;
@@ -5261,15 +5280,18 @@ struct VM::KeyLookup {
     }
 };
 
-bool VM::dictLookupNeedsContinuation(const Value& dict, const Value& key) const {
+bool VM::lookupNeedsContinuation(LookupContainer kind, const Value& container, const Value& key) const {
     if (key.isInstance()) return true;
-    return static_cast<ObjDict*>(dict.asObj())->instanceKeys > 0;
+    const KeyTable& t = (kind == LookupContainer::Set)
+        ? static_cast<ObjSet*>(container.asObj())->keys
+        : static_cast<ObjDict*>(container.asObj())->keyMap;
+    return t.hasInstanceKeys();
 }
 
-void VM::startKeyLookupFrame(CallFrame* frame, const Value& dict, const Value& key,
-                             const Value& value, DictLookupMode mode, bool noThrow,
-                             int sinkRegister, int resumeIp) {
-    auto lookup = std::make_shared<KeyLookup>(this, dict, key, value, mode, noThrow);
+void VM::startKeyLookupFrame(CallFrame* frame, LookupContainer kind, const Value& container,
+                             const Value& key, const Value& value, LookupMode mode,
+                             bool noThrow, int sinkRegister, int resumeIp) {
+    auto lookup = std::make_shared<KeyLookup>(this, kind, container, key, value, mode, noThrow);
     auto op = std::make_shared<Continuation>();
     op->resume = [lookup](Value input) { return lookup->resume(std::move(input)); };
     op->mark = [lookup]() { lookup->mark(); };
@@ -7375,7 +7397,14 @@ Value VM::run(int targetFrameDepth) {
                         helpers::spreadPositional(sp->value, spreadValues);
                         for (const auto& item : spreadValues) static_cast<ObjSet*>(setVal.asObj())->add(item);
                     } else {
-                        static_cast<ObjSet*>(setVal.asObj())->add(v);
+                        auto* targetSet = static_cast<ObjSet*>(setVal.asObj());
+                        if (lookupNeedsContinuation(LookupContainer::Set, setVal, v)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, LookupContainer::Set, setVal, v, Value::none(),
+                                                LookupMode::Insert, false, -1, ip);
+                            break;
+                        }
+                        targetSet->add(v);
                     }
                 } else {
                     JC2_THROW(RuntimeError, "SET_APPEND target is not a set.");
@@ -7617,10 +7646,10 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
-                        if (dictLookupNeedsContinuation(obj, idx)) {
+                        if (lookupNeedsContinuation(LookupContainer::Dict, obj, idx)) {
                             frame->ip = ip;
-                            startKeyLookupFrame(frame, obj, idx, Value::none(),
-                                                DictLookupMode::Get, noThrow, a, ip);
+                            startKeyLookupFrame(frame, LookupContainer::Dict, obj, idx, Value::none(),
+                                                LookupMode::Find, noThrow, a, ip);
                             break;
                         }
                         auto it = dict->keyMap.find(idx);
@@ -7824,10 +7853,10 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
-                        if (dictLookupNeedsContinuation(obj, idx)) {
+                        if (lookupNeedsContinuation(LookupContainer::Dict, obj, idx)) {
                             frame->ip = ip;
-                            startKeyLookupFrame(frame, obj, idx, val,
-                                                DictLookupMode::InsertOrUpdate, false, -1, ip);
+                            startKeyLookupFrame(frame, LookupContainer::Dict, obj, idx, val,
+                                                LookupMode::Insert, false, -1, ip);
                             break;
                         }
                         Value oldVal = Value::none();
@@ -8249,6 +8278,12 @@ Value VM::run(int targetFrameDepth) {
                     }
                 } else if (haystack.isObjType(ObjType::SET)) {
                     auto s = static_cast<ObjSet*>(haystack.asObj());
+                    if (lookupNeedsContinuation(LookupContainer::Set, haystack, needle)) {
+                        frame->ip = ip;
+                        startKeyLookupFrame(frame, LookupContainer::Set, haystack, needle, Value::none(),
+                                            LookupMode::Find, false, a, ip);
+                        break;
+                    }
                     found = s->keys.find(needle) != s->keys.end();
                 } else if (haystack.isObjType(ObjType::REAL_MATRIX)) {
                     const auto& m = static_cast<ObjRealMatrix*>(haystack.asObj())->mat;

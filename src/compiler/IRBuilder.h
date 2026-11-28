@@ -29,6 +29,7 @@ private:
     // 变量名 -> 当前定义该变量的 IRNode
     std::vector<std::unordered_map<std::string, IRNode*>> envStack;
     std::vector<int> deferCounts;
+    std::unordered_set<const DestructAssign*> discardedDestructAssigns;
     int activeTryCount = 0;
     // ★ 当前正在求值 `return f(...)` 的被调表达式：下一次 visitCall 若命中，
     //   就把这次调用标成 TailCall（EOF 后由 VM 做帧复用）。

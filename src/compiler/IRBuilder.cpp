@@ -2227,6 +2227,11 @@ void IRBuilder::visitBlock(Block* expr) {
         link(lastValue);
     } else {
         for (size_t i = 0; i < expr->statements.size(); ++i) {
+            if (i + 1 < expr->statements.size()) {
+                if (auto* da = dynamic_cast<DestructAssign*>(expr->statements[i].get())) {
+                    discardedDestructAssigns.insert(da);
+                }
+            }
             expr->statements[i]->accept(*this);
             
             bool isTerminal = dynamic_cast<ReturnExpr*>(expr->statements[i].get()) ||
@@ -5123,6 +5128,59 @@ void IRBuilder::visitDestructAssign(DestructAssign* expr) {
             if (std::get<1>(varTuple) == ScopeModifier::State) { usesState = true; break; }
         }
         if (usesState) error("Syntax Error: 'state' modifier cannot be used at the top level.");
+    }
+
+    // Fast path for a discarded tuple assignment such as:
+    //     @[a, b] = @[b, a + b]
+    // The RHS is a ListPattern-shaped literal, so no shape/match machinery is
+    // needed. We only take this path for a direct non-final Block statement,
+    // where the assignment result cannot be observed.
+    auto* simpleListPattern = dynamic_cast<ListPattern*>(expr->pattern.get());
+    auto* simpleListValue = dynamic_cast<ListNode*>(expr->value.get());
+    if (discardedDestructAssigns.count(expr) &&
+        !expr->isRef && !expr->isState && !expr->isLocal && !expr->isConst &&
+        simpleListPattern && simpleListValue &&
+        !simpleListPattern->rest &&
+        simpleListValue->elements.size() == 1 &&
+        simpleListValue->elements[0].size() == simpleListPattern->elements.size()) {
+        bool supported = true;
+        for (auto& element : simpleListPattern->elements) {
+            auto* vp = dynamic_cast<VariablePattern*>(element.get());
+            if (!vp || vp->modifier != ScopeModifier::None || vp->isConst || vp->typeHint) {
+                supported = false;
+                break;
+            }
+        }
+        for (auto& value : simpleListValue->elements[0]) {
+            if (dynamic_cast<SpreadExpr*>(value.get())) {
+                supported = false;
+                break;
+            }
+        }
+        if (supported) {
+            for (auto& element : simpleListPattern->elements) {
+                auto* vp = static_cast<VariablePattern*>(element.get());
+                if (vp->name.lexeme != "_" && currentConstVars.count(vp->name.lexeme)) {
+                    error("Runtime Error: Cannot redefine const variable '" + vp->name.lexeme + "'.");
+                }
+            }
+            std::vector<IRNode*> values;
+            values.reserve(simpleListValue->elements[0].size());
+            for (auto& value : simpleListValue->elements[0]) {
+                value->accept(*this);
+                values.push_back(lastValue);
+            }
+            for (size_t i = 0; i < simpleListPattern->elements.size(); ++i) {
+                auto* vp = static_cast<VariablePattern*>(simpleListPattern->elements[i].get());
+                if (vp->name.lexeme == "_") continue;
+                auto it = patternSymbols->find(vp);
+                ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
+                writeVariable(vp->name.lexeme, values[i], sym, false, false);
+            }
+            lastValue = graph->createConstant(Value::none());
+            link(lastValue);
+            return;
+        }
     }
 
     // Two-phase destructuring: match into a staging scope, then commit only

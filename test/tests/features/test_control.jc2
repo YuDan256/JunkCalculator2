@@ -500,3 +500,19 @@ test_auto_local_branch_uninit() = {
 }
 test_auto_local_branch_uninit()
 }
+
+// Discarded tuple assignment may lower directly, but the expression result
+// must remain the RHS list when it is actually used.
+{
+test_tuple_assignment_fast_path() = {
+    local a = 1
+    local b = 2
+    @[a, b] = @[b, a + b]
+    assert(a == 2 && b == 3, "tuple swap must read old values before writing")
+
+    local r = (@[a, b] = @[4, 5])
+    assert(r == @[4, 5], "tuple assignment result must remain observable")
+    assert(a == 4 && b == 5, "tuple assignment must commit both targets")
+}
+test_tuple_assignment_fast_path()
+}

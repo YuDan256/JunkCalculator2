@@ -5512,6 +5512,38 @@ Value VM::run(int targetFrameDepth) {
     while (true) {
         try {
             while (true) {
+                if (frame->operation) {
+                    auto operation = frame->operation;
+                    Value input = frame->operationResult ? *frame->operationResult : Value::none();
+                    frame->operationResult.reset();
+                    Step step = operation->resume(input);
+                    if (step.kind == StepKind::Done) {
+                        if (operation->sinkRegister >= 0) {
+                            getReg(operation->sinkRegister) = step.value;
+                        }
+                        frame->operation.reset();
+                        ip = operation->resumeIp;
+                        frame->ip = ip;
+                        continue;
+                    }
+                    auto [method, owner] = findDunder(step.receiver, step.method);
+                    if (!method || !method->isBytecode()) {
+                        JC2_THROW(RuntimeError, "Dunder '" + step.method + "' is not callable.");
+                    }
+                    Invocation invocation;
+                    invocation.fnIdx = method->compiledFnIndex;
+                    invocation.closure = method;
+                    invocation.self = step.receiver;
+                    invocation.ownerClass = Value(owner);
+                    invocation.args = std::move(step.args);
+                    int depth = pushInvocationFrame(invocation);
+                    frame = &frames[depth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
                 int currentLine = (ip < static_cast<int>(chunk->lines.size())) ? chunk->lines[ip] : 0;
                 if (currentLine != prevLine) {
                     prevLine = currentLine;
@@ -9835,6 +9867,9 @@ Value VM::run(int targetFrameDepth) {
                 //   必须在【两条出口】之前算好 —— 否则 run(targetFrameDepth) 的调用方（如 JIT 的
                 //   jc2_jit_invoke）会拿到 init 的原始返回值（0），而不是构造出的实例。
                 Value frameResult = isInit ? (selfCtx.isNone() ? std::move(res) : selfCtx) : std::move(res);
+                if (frameCount > 0 && frames[frameCount - 1].operation) {
+                    frames[frameCount - 1].operationResult = frameResult;
+                }
                 int retryIp = -1;
                 int retryRegister = -1;
                 int iterInitRegister = -1;

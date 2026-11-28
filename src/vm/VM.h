@@ -11,6 +11,7 @@
 #include <deque>
 #include <unordered_map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -79,6 +80,7 @@ struct TaskFrameSnapshot {
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
     std::shared_ptr<Continuation> operation;
+    std::optional<Value> operationResult;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -125,6 +127,7 @@ struct CallFrame {
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
     std::shared_ptr<Continuation> operation;
+    std::optional<Value> operationResult;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;

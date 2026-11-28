@@ -577,3 +577,18 @@ s = @{SetContinuationKey(1)}
 assert(SetContinuationKey(1) in s, "custom set key membership must resume after __hash__/__eq__")
 assert(!(SetContinuationKey(2) in s), "missing custom set key must be false")
 }
+
+// Set literals append through SET_APPEND so recursive hashes use JC2 frames.
+{
+class RecursiveSetElement {
+    __hash__() = hash(self)
+    __eq__(other) = false
+}
+try {
+    s = @{RecursiveSetElement()}
+    assert(false, "recursive set hash must exhaust JC2 frames")
+} catch (e) {
+    assert("CallFrame stack overflow" in e.message,
+           "wrong recursive set hash error: " + e.message)
+}
+}

@@ -4727,8 +4727,10 @@ VM::VM() {
             ObjDict* d = GcHeap::get().allocate<ObjDict>();
             GcObjGuard guard(d);
             for (size_t i = 0; i < items.size(); i += 2) {
-                d->keyMap[items[i]] = d->elements.size();
-                d->elements.push_back({items[i], items[i + 1]});
+                // 重复键按"末值生效"合并：与字面量、d[k]=v、dict+dict 的语义一致。
+                // 曾经直接写 keyMap[k]=size 再 elements.push_back，键已存在时 setIndex
+                // 静默早退，值却照样入表，留下一个不被索引、却被 GC 标记的死槽。
+                d->set(items[i], items[i + 1]);
             }
             return Value(d);
         }, "pairs");

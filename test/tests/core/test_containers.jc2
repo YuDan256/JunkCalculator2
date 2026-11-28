@@ -532,3 +532,18 @@ test_dict_set_remove_holes() = {
     assert(seen2 == @[1, 3], "set iteration skips removed slots")
 }
 test_dict_set_remove_holes()
+
+test_dict_duplicate_keys() = {
+    d = dict("a", 1, "a", 2)
+    assert(d.len() == 1, "duplicate key keeps a single entry")
+    assert(d["a"] == 2, "duplicate key keeps the last value")
+
+    n = dict(1, "x", 1, "y")
+    assert(n.len() == 1, "numeric duplicate key keeps a single entry")
+    assert(n[1] == "y", "numeric duplicate key keeps the last value")
+
+    o = dict("a", 1, "b", 2, "a", 3)
+    assert(o.fields() == @["a", "b"], "duplicate key keeps its first position")
+    assert(o.values() == @[3, 2], "duplicate key updates the value in place")
+}
+test_dict_duplicate_keys()

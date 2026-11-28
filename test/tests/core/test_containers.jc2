@@ -728,3 +728,50 @@ test_set_recursive_eq_is_catchable() = {
 }
 test_set_recursive_eq_is_catchable()
 
+// ── 未被使用的成员判断仍然要派发协议方法（不能被死代码消除） ────────
+membership_calls = 0
+
+class CountingKey {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(other) = {
+        ref membership_calls
+        membership_calls += 1
+        return isinstance(other, CountingKey) && self.v == other.v
+    }
+}
+
+test_unused_membership_dispatches() = {
+    ref membership_calls
+    membership_calls = 0
+    s = @{}
+    s.add(CountingKey(1))
+    unused_set = CountingKey(1) in s
+    assert(membership_calls > 0, "unused set membership must still compare")
+
+    membership_calls = 0
+    d = %{}
+    d[CountingKey(2)] = "x"
+    unused_dict = CountingKey(2) in d
+    assert(membership_calls > 0, "unused dict membership must still compare")
+}
+test_unused_membership_dispatches()
+
+subset_calls = 0
+
+class SubsetProbe {
+    __subsets__(other) = {
+        ref subset_calls
+        subset_calls += 1
+        return true
+    }
+}
+
+test_unused_subset_dispatches() = {
+    ref subset_calls
+    subset_calls = 0
+    unused_subset = SubsetProbe() <: @{1}
+    assert(subset_calls > 0, "unused subset test must still dispatch __subsets__")
+}
+test_unused_subset_dispatches()
+

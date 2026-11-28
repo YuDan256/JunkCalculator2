@@ -57,6 +57,8 @@ bool IROptimizer::hasSideEffects(IROp op) {
         case IROp::Mod: case IROp::Pow: case IROp::LeftDivide:
         case IROp::Eq: case IROp::Neq: case IROp::Lt: case IROp::Le:
         case IROp::Gt: case IROp::Ge: case IROp::Cmp:
+        // 成员与子集判断可能调用 __contains__、__eq__、__subsets__，不能当纯运算删掉。
+        case IROp::In: case IROp::IsSubset:
         case IROp::Not: case IROp::Neg: case IROp::ToBool:
         case IROp::BitAnd: case IROp::BitOr: case IROp::BitXor: case IROp::BitNot:
         case IROp::Shl: case IROp::Shr:

@@ -1,6 +1,6 @@
 # 编译器 / VM TODO
 
-> 基线：`e983a4a7`。工作区干净。解释器与 `--jit` 测试通过。
+> 基线：`9b2913e8`。工作区干净。解释器与 `--jit` 测试通过。
 >
 > 本文是完整待办，不只包含 dunder 显式帧。旧 `7a9cd95` 清单的行号已变化，
 > 只记录可核验的代码位置。
@@ -286,14 +286,15 @@ self.A = 9
 self.g()
 ```
 
-当前可用，但帮助写“Static members are NOT reachable through an instance”。
-
-需要决定：
+已决定：按接收者种类判断。
 
 ```text
-禁止
-或允许并文档化 private 例外
+self 是 class      -> 允许 private static
+self 是 instance   -> 禁止 private static
+class.X            -> 始终允许
 ```
+
+实现于 `9b2913e8`。
 
 ## private static 与实例方法同名
 
@@ -302,7 +303,13 @@ static local X = 1
 local X() = 2
 ```
 
-当前报重复；公开版本可共存。需要统一规则。
+已决定：允许共存。
+
+```text
+private static 字段存类 static 域
+private 实例方法存 privateMembers
+查找按接收者种类过滤
+```
 
 ## trait private static 的宿主可见性
 
@@ -316,12 +323,7 @@ class U with T {
 }
 ```
 
-需要决定：
-
-```text
-trait-private
-或复制/提升到宿主
-```
+已决定：保持 trait-private，宿主不可见。
 
 ## 类体初始化器无限定名
 
@@ -339,7 +341,7 @@ static local B = A
 local D = A
 ```
 
-需要决定是否把类成员名作为初始化器无限定名。
+已决定：不解析无限定名，初始化器继续要求 `class.A`。
 
 ## state / static 合并
 
@@ -357,10 +359,10 @@ local D = A
 # 缺失测试
 
 ```text
-self 访问 private static
-private static 字段 / 实例方法同名
-trait private static 可见性
-初始化器无限定名
+self 访问 private static           已覆盖
+private static 字段 / 实例方法同名  已覆盖
+trait private static 可见性          已覆盖
+初始化器无限定名                     已覆盖
 dunder 显式帧（dict/set key）
 native len/str/print 递归 dunder
 JIT callout 递归 dunder
@@ -371,10 +373,10 @@ JIT callout 递归 dunder
 # 建议顺序
 
 ```text
-1. P3/P4/P5 语义决定                  先定规范
-2. Value::equals / hash               核心 P0
-3. dict/set 索引                     依赖 2
-4. native builtin / JIT               依赖 2
+1. Value::equals / hash               核心 P0
+2. dict/set 索引                     依赖 1
+3. native builtin / JIT               依赖 1
+4. state 叶子检查 / state-static 合并  需新规范
 ```
 
 ---
@@ -382,4 +384,5 @@ JIT callout 递归 dunder
 # 已确认的预期行为
 
 `LOAD_NONE` 不是缺陷；它对应 `FreeReg` 的 GC 生命周期清理。
+
 

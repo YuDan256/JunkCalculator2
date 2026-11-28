@@ -104,7 +104,10 @@ inline void jc2_jit_gc_pin(SavedRegisters* regs, uint32_t bailoutId) {
                                        obj->type == ObjType::UPVALUE || obj->type == ObjType::STRING ||
                                        obj->type == ObjType::TYPE_DEF;
             if (isContainerOrString) {
-                GcHeap::get().markObj(obj);
+                // 容器与字符串用临时根保命。这里不能调用 markObj：标记位只属于回收内部，
+                // 在回收之外设置它，会让随后一次回收把该对象当成“已标记”而跳过其子对象。
+                GcHeap::get().pushTempRoot(obj);
+                vm->jitRootList.push_back(obj);
             } else {
                 obj->refCount++;
                 vm->jitPinList.push_back(obj);
@@ -120,6 +123,10 @@ inline void jc2_jit_gc_unpin() {
         obj->refCount--;
     }
     vm->jitPinList.clear();
+    for (size_t i = 0; i < vm->jitRootList.size(); ++i) {
+        GcHeap::get().popTempRoot();
+    }
+    vm->jitRootList.clear();
 }
 
 // 主动同步运行时函数 (Eager Sync)

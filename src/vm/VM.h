@@ -399,6 +399,9 @@ public:
     Value jit_exception_value = Value::none();
     // ★ JIT GC pin 列表：callout 期间由 jc2_jit_gc_pin 记录 +1 的纯数据对象，jc2_jit_gc_unpin 时 -1
     std::vector<Obj*> jitPinList;
+    // ★ JIT 临时根列表：callout 期间需要保命的容器/字符串。不能借用 markObj——
+    //   标记位只在回收内部有效，在回收之外设置会让随后一次回收跳过该对象的子对象。
+    std::vector<Obj*> jitRootList;
     bool evaluateTruthiness(const Value& val);
     bool checkValueType(const Value& val, ObjTypeDef* td);
     bool opIn(Value needle, Value haystack);

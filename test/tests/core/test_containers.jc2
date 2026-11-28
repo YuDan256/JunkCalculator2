@@ -1,3 +1,5 @@
+import sys
+
 import math
 
 // ═══════════════════════════════════════════════════════════════
@@ -823,3 +825,52 @@ test_protocol_builtins_dispatch() = {
 }
 test_protocol_builtins_dispatch()
 
+
+// ── 任务在键协议方法中让出，并在恢复之间回收 ──────────────────────
+class YieldingKey {
+    init(v) = { self.v = v }
+    __hash__() = { yield "hash"; return self.v }
+    __eq__(o) = { yield "eq"; return isinstance(o, YieldingKey) && self.v == o.v }
+}
+
+test_task_yields_inside_key_protocol() = {
+    d = %{}
+    k = YieldingKey(5)
+    job = spawn {
+        d[k] = "x"
+        return d[YieldingKey(5)]
+    }
+    a = job.resume()
+    assert(a == "hash", "hash suspends the task")
+    b = job.resume()
+    assert(b == "hash", "the second lookup suspends in hash again")
+    sys.gc()
+    c = job.resume()
+    assert(c == "eq", "comparison suspends the task after gc")
+    v = job.join()
+    assert(v == "x", "lookup completes after the task resumes")
+}
+test_task_yields_inside_key_protocol()
+
+// ── JIT 的 callout 保命不得污染标记位 ────────────────────────────
+class PinKey {
+    init(id) = { self.id = id }
+    __hash__() = 42
+    __eq__(o) = { return isinstance(o, PinKey) && self.id == o.id }
+}
+
+test_jit_pin_does_not_poison_marks() = {
+    d = %{}
+    k = PinKey(1)
+    d[k] = 0
+    total = 0
+    for (i = 0; i < 5000; i = i + 1) {
+        d[k] = i
+        total = total + d[k]
+    }
+    sys.gc()
+    assert(d[k] == 4999, "key survives gc")
+    assert(d.len() == 1, "dict keeps a single live key")
+    assert(total == 12497500, "reads stay correct")
+}
+test_jit_pin_does_not_poison_marks()

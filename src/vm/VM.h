@@ -32,33 +32,27 @@ enum class ProtocolContinuation : uint8_t {
     InvokeGetattr,
     UnpackSpread,
     ComparePredicate,
-    NativeDunder,
 };
 
-// Native code that needs a script dunder returns through this continuation
-// instead of calling back into run() on the C++ stack. Implementations own
-// their intermediate Values and must expose them to the GC.
-struct DunderContinuation {
-    virtual ~DunderContinuation() = default;
-    virtual Value resume(Value result) = 0;
-    virtual void mark() const = 0;
-};
+// A resumable operation is one closure-driven state machine. VM calls
+// resume(none) for the first step and resume(result) after each dunder.
+enum class StepKind : uint8_t { Done, Suspend };
 
-struct DunderRequest : public std::exception {
-    Value receiver;
+struct Step {
+    StepKind kind = StepKind::Done;
+    Value value = Value::none();
+
+    Value receiver = Value::none();
     std::string method;
     std::vector<Value> args;
-    std::shared_ptr<DunderContinuation> continuation;
+};
 
-    DunderRequest(Value receiver, std::string method,
-                  std::vector<Value> args,
-                  std::shared_ptr<DunderContinuation> continuation)
-        : receiver(std::move(receiver)), method(std::move(method)),
-          args(std::move(args)), continuation(std::move(continuation)) {}
+struct Continuation {
+    std::function<Step(Value)> resume;
+    std::function<void()> mark;
 
-    const char* what() const noexcept override {
-        return "DunderRequest";
-    }
+    int sinkRegister = -1;
+    int resumeIp = -1;
 };
 
 struct TaskExceptionHandler {
@@ -84,8 +78,7 @@ struct TaskFrameSnapshot {
     int yieldRegister = -1;
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
-    int dunderContinuationIndex = -1;
-    std::shared_ptr<DunderContinuation> dunderContinuation;
+    std::shared_ptr<Continuation> operation;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -131,8 +124,7 @@ struct CallFrame {
     int continuationCompareOp = 0;
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
-    int dunderContinuationIndex = -1;
-    std::shared_ptr<DunderContinuation> dunderContinuation;
+    std::shared_ptr<Continuation> operation;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -224,10 +216,6 @@ private:
 
     std::vector<PendingRef> pendingCallRefs;
     std::vector<ObjClosure*> deferStack;
-    std::vector<std::shared_ptr<DunderContinuation>> activeContinuations;
-    std::shared_ptr<DunderContinuation> currentDunderContinuation;
-    int dunderSinkRegister = -1;
-    int dunderResumeIp = -1;
     void runDefersDownTo(int targetBase, Value* currentException = nullptr);
 
     std::unordered_map<std::string, NativeCallable> nativeBuiltins;
@@ -799,3 +787,4 @@ uint64_t jc2_jit_match_init(uint64_t b_bits);
 } // namespace jc
 
 #endif // JC2_VM_H
+

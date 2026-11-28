@@ -2106,7 +2106,7 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         snap.jitReturnSlot = f->jitReturnSlot;
         snap.pendingReturnValue = f->pendingReturnValue;
         snap.hasPendingReturn = f->hasPendingReturn;
-        snap.dunderContinuationIndex = f->dunderContinuationIndex;
+        snap.operation = f->operation;
         snap.pendingDefers = f->pendingDefers;
         snap.deferRunActive = f->deferRunActive;
         snap.exceptionDeferFrame = f->exceptionDeferFrame;
@@ -2166,7 +2166,7 @@ void VM::restoreTaskFrames(ObjTask* task) {
         f.jitReturnSlot = snap.jitReturnSlot;
         f.pendingReturnValue = snap.pendingReturnValue;
         f.hasPendingReturn = snap.hasPendingReturn;
-        f.dunderContinuationIndex = snap.dunderContinuationIndex;
+        f.operation = snap.operation;
         f.pendingDefers = snap.pendingDefers;
         f.deferRunActive = snap.deferRunActive;
         f.exceptionDeferFrame = snap.exceptionDeferFrame;
@@ -3908,14 +3908,11 @@ void VM::finishExceptionUnwind() {
         f->jitReturnSlot = Value::none();
         f->closure = nullptr;
         f->refParamsBase = -1;
-        f->dunderContinuation.reset();
+        f->operation.reset();
         frameCount--;
     }
     // An exception aborts any native operation that owned a continuation.
     // The popped frames may still be referenced by the fixed frame array.
-    currentDunderContinuation.reset();
-    dunderSinkRegister = -1;
-    dunderResumeIp = -1;
     pendingCallRefs.clear();
     if (includeNamespaceStack.size() > handler.includeStackDepth) {
         includeNamespaceStack.resize(handler.includeStackDepth);
@@ -4328,6 +4325,7 @@ VM::VM() {
                 GcHeap::get().markValue(frame.selfContext);
                 GcHeap::get().markValue(frame.classContext);
                 GcHeap::get().markValue(frame.jitReturnSlot);
+                if (frame.operation && frame.operation->mark) frame.operation->mark();
                 for (auto& v : frame.registers) GcHeap::get().markValue(v);
             }
             for (ObjClosure* closure : state->defers) GcHeap::get().markObj(closure);
@@ -4399,8 +4397,8 @@ VM::VM() {
         for (auto* closure : deferStack) {
             GcHeap::get().markObj(closure);
         }
-        for (auto& continuation : activeContinuations) {
-            if (continuation) continuation->mark();
+        for (int i = 0; i < frameCount; ++i) {
+            if (frames[i].operation && frames[i].operation->mark) frames[i].operation->mark();
         }
         if (pendingExceptionUnwind.active) {
             GcHeap::get().markValue(pendingExceptionUnwind.error);
@@ -13185,5 +13183,6 @@ uint64_t jc2_jit_match_shape(uint64_t b_bits, uint32_t shapeIdx, const Chunk* ch
 }
 
 } // namespace jc
+
 
 

@@ -1698,48 +1698,9 @@ namespace jc {
         }
     };
 
-    class SetKeyIndex {
+    class SetKeyIndex : public KeyTable<ObjSet> {
     public:
-        enum class BucketState : uint8_t { Empty = 0, Used = 1, Tomb = 2 };
-        struct Bucket {
-            uint64_t hash = 0;
-            int32_t element = -1;
-            BucketState state = BucketState::Empty;
-        };
-        struct Iterator {
-            size_t second = 0;
-            bool atEnd = true;
-            size_t slot = 0;
-            Iterator* operator->() { return this; }
-            const Iterator* operator->() const { return this; }
-            bool operator==(const Iterator& other) const {
-                return atEnd == other.atEnd && (atEnd || second == other.second);
-            }
-            bool operator!=(const Iterator& other) const { return !(*this == other); }
-        };
-
-        explicit SetKeyIndex(ObjSet* owner) : owner_(owner) {}
-        Iterator find(const Value& value) const;
-        Iterator end() const { return Iterator{}; }
-        void insert(const Value& value);
-        void erase(const Iterator& it);
-        void erase(const Value& value);
-        void clear();
-        void reserve(size_t count);
-        size_t size() const { return live_; }
-        void compactIfNeeded();
-
-    private:
-        ObjSet* owner_;
-        std::vector<Bucket> buckets_;
-        std::vector<uint64_t> hashes_;
-        uint64_t version_ = 0;
-        uint32_t live_ = 0;
-        uint32_t tombstones_ = 0;
-
-        void insertHash(uint64_t hash, size_t element);
-        void rehash(size_t capacity, bool compact);
-        void ensureCapacity(size_t extra);
+        using KeyTable<ObjSet>::KeyTable;
     };
 
     struct ObjSet : public Obj {
@@ -1756,6 +1717,10 @@ namespace jc {
         void clearTotal() override { elements.clear(); alive.clear(); keys.clear(); }
         size_t liveSize() const { return keys.size(); }
         bool isAlive(size_t i) const { return i < alive.size() && alive[i] != 0; }
+        const Value& keyAt(size_t i) const { return elements[i]; }
+        void setAlive(size_t i) { if (alive.size() <= i) alive.resize(i + 1, 0); alive[i] = 1; }
+        void clearAlive(size_t i) { if (i < alive.size()) alive[i] = 0; }
+        size_t storageSize() const { return elements.size(); }
         void add(const Value& val) {
             checkModify();
             if (keys.find(val) == keys.end()) {
@@ -1789,177 +1754,6 @@ namespace jc {
             JC2_THROW(RuntimeError, "setPop() on empty Set.");
         }
     };
-
-    inline SetKeyIndex::Iterator SetKeyIndex::find(const Value& value) const {
-        Value lookupValue = value;
-        GcValueGuard lookupGuard(lookupValue);
-        uint64_t hash = static_cast<uint64_t>(ValueHasher{}(lookupValue));
-
-        for (;;) {
-            if (buckets_.empty()) return Iterator{};
-            uint64_t version = version_;
-            const size_t mask = buckets_.size() - 1;
-            size_t pos = static_cast<size_t>(hash) & mask;
-
-            for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-                if (version_ != version) break;
-                Bucket bucket = buckets_[pos];
-                if (bucket.state == BucketState::Empty) return Iterator{};
-                if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                    Value candidate = owner_->elements[static_cast<size_t>(bucket.element)];
-                    GcValueGuard candidateGuard(candidate);
-                    bool equal = ValueEqual{}(lookupValue, candidate);
-                    if (version_ != version) break;
-                    if (equal) return Iterator{static_cast<size_t>(bucket.element), false, pos};
-                }
-                pos = (pos + 1) & mask;
-            }
-            if (version_ == version) return Iterator{};
-        }
-    }
-
-    inline void SetKeyIndex::insert(const Value& value) {
-        Value lookupValue = value;
-        GcValueGuard lookupGuard(lookupValue);
-        if (!find(lookupValue).atEnd) return;
-        uint64_t hash = static_cast<uint64_t>(ValueHasher{}(lookupValue));
-        ensureCapacity(1);
-        size_t element = owner_->elements.size();
-        if (hashes_.size() <= element) hashes_.resize(element + 1, 0);
-        if (owner_->alive.size() <= element) owner_->alive.resize(element + 1, 0);
-        owner_->alive[element] = 1;
-        hashes_[element] = hash;
-        insertHash(hash, element);
-        live_++;
-        version_++;
-    }
-
-    inline void SetKeyIndex::insertHash(uint64_t hash, size_t element) {
-        const size_t mask = buckets_.size() - 1;
-        size_t pos = static_cast<size_t>(hash) & mask;
-        size_t tomb = static_cast<size_t>(-1);
-        for (;;) {
-            Bucket& bucket = buckets_[pos];
-            if (bucket.state == BucketState::Empty) {
-                size_t target = tomb == static_cast<size_t>(-1) ? pos : tomb;
-                buckets_[target] = {hash, static_cast<int32_t>(element), BucketState::Used};
-                if (tomb != static_cast<size_t>(-1)) tombstones_--;
-                return;
-            }
-            if (bucket.state == BucketState::Tomb && tomb == static_cast<size_t>(-1)) tomb = pos;
-            pos = (pos + 1) & mask;
-        }
-    }
-
-    inline void SetKeyIndex::rehash(size_t capacity, bool compact) {
-        size_t cap = 8;
-        while (cap < capacity) cap <<= 1;
-
-        if (!compact) {
-            std::vector<Bucket> next(cap);
-            for (size_t i = 0; i < owner_->elements.size(); ++i) {
-                if (!owner_->isAlive(i)) continue;
-                uint64_t hash = i < hashes_.size() ? hashes_[i] : 0;
-                size_t pos = static_cast<size_t>(hash) & (cap - 1);
-                while (next[pos].state == BucketState::Used) pos = (pos + 1) & (cap - 1);
-                next[pos] = {hash, static_cast<int32_t>(i), BucketState::Used};
-            }
-            buckets_.swap(next);
-            tombstones_ = 0;
-            version_++;
-            return;
-        }
-
-        std::vector<Value> compacted;
-        std::vector<uint8_t> compactedAlive;
-        std::vector<uint64_t> compactedHashes;
-        for (size_t i = 0; i < owner_->elements.size(); ++i) {
-            if (!owner_->isAlive(i)) continue;
-            compacted.push_back(owner_->elements[i]);
-            compactedAlive.push_back(1);
-            compactedHashes.push_back(i < hashes_.size() ? hashes_[i] : 0);
-        }
-
-        std::vector<Bucket> next(cap);
-        for (size_t i = 0; i < compactedHashes.size(); ++i) {
-            size_t pos = static_cast<size_t>(compactedHashes[i]) & (cap - 1);
-            while (next[pos].state == BucketState::Used) pos = (pos + 1) & (cap - 1);
-            next[pos] = {compactedHashes[i], static_cast<int32_t>(i), BucketState::Used};
-        }
-        owner_->elements.swap(compacted);
-        owner_->alive.swap(compactedAlive);
-        hashes_.swap(compactedHashes);
-        buckets_.swap(next);
-        tombstones_ = 0;
-        version_++;
-    }
-
-    inline void SetKeyIndex::compactIfNeeded() {
-        const size_t total = owner_->elements.size();
-        if (total <= live_ + 8) return;
-        if (total > live_ * 3 / 2) rehash(live_ * 2 + 8, true);
-    }
-
-    inline void SetKeyIndex::ensureCapacity(size_t extra) {
-        if (buckets_.empty()) {
-            rehash(8, false);
-            return;
-        }
-        const size_t need = static_cast<size_t>(live_) + tombstones_ + extra;
-        if (need * 4 >= buckets_.size() * 3) rehash(need * 2 + 8, false);
-    }
-
-    inline void SetKeyIndex::erase(const Iterator& it) {
-        if (it.atEnd) return;
-        const size_t element = it.second;
-        bool removed = false;
-        if (it.slot < buckets_.size()) {
-            Bucket& bucket = buckets_[it.slot];
-            if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
-                bucket.state = BucketState::Tomb;
-                bucket.element = -1;
-                bucket.hash = 0;
-                live_--;
-                tombstones_++;
-                removed = true;
-            }
-        }
-        if (!removed) {
-            for (auto& bucket : buckets_) {
-                if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
-                    bucket.state = BucketState::Tomb;
-                    bucket.element = -1;
-                    bucket.hash = 0;
-                    live_--;
-                    tombstones_++;
-                    break;
-                }
-            }
-        }
-        if (element < owner_->alive.size()) owner_->alive[element] = 0;
-        if (element < owner_->elements.size()) owner_->elements[element] = Value::none();
-        version_++;
-    }
-
-    inline void SetKeyIndex::erase(const Value& value) {
-        auto it = find(value);
-        if (!it.atEnd) erase(it);
-    }
-
-    inline void SetKeyIndex::clear() {
-        buckets_.clear();
-        hashes_.clear();
-        live_ = 0;
-        tombstones_ = 0;
-        version_++;
-    }
-
-    inline void SetKeyIndex::reserve(size_t count) {
-        if (count == 0) return;
-        if (count * 4 >= buckets_.size() * 3) rehash(count * 2 + 8, true);
-    }
-
-
 
     inline Value operator*(const Value& lhs, const Value& rhs) {
         bool lIsInt = lhs.isInt32() || lhs.isBool();

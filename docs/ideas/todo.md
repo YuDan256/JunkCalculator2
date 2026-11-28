@@ -1,6 +1,6 @@
 # 编译器 / VM TODO
 
-> 基线：`a788dc77`。工作区干净。解释器与 `--jit` 测试通过。
+> 基线：`e983a4a7`。工作区干净。解释器与 `--jit` 测试通过。
 >
 > 本文是完整待办，不只包含 dunder 显式帧。旧 `7a9cd95` 清单的行号已变化，
 > 只记录可核验的代码位置。
@@ -200,7 +200,7 @@ for-in / comprehension 的 buildPatternMatch 不再重复发射 IS_UNINIT。
 
 # P1：ListPattern 元组脱糖
 
-状态：未做。
+状态：**已完成**（`e983a4a7`）。
 
 ```jc2
 @[a, b] = @[b, a + b]
@@ -231,6 +231,14 @@ state 首次初始化
 失败原子性
 const/ref/state 写入规则
 自定义 __match__
+```
+
+已实现保守快速路径：
+
+```text
+仅 Block 非末尾的直接 DestructAssign
+仅简单 VariablePattern + 等长单行 ListNode
+结果被使用时保留原 MATCH 路径
 ```
 
 ---
@@ -363,13 +371,10 @@ JIT callout 递归 dunder
 # 建议顺序
 
 ```text
-1. for-in 重复 IS_UNINIT              小、确定
-2. 合成索引 double -> int             小、低风险
-3. ListPattern 元组脱糖               收益最大，需设计
-4. P3/P4/P5 语义决定                  先定规范
-5. Value::equals / hash               核心 P0
-6. dict/set 索引                     依赖 5
-7. native builtin / JIT               依赖 5
+1. P3/P4/P5 语义决定                  先定规范
+2. Value::equals / hash               核心 P0
+3. dict/set 索引                     依赖 2
+4. native builtin / JIT               依赖 2
 ```
 
 ---
@@ -377,3 +382,4 @@ JIT callout 递归 dunder
 # 已确认的预期行为
 
 `LOAD_NONE` 不是缺陷；它对应 `FreeReg` 的 GC 生命周期清理。
+

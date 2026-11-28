@@ -58,3 +58,7 @@ out\build\x64-release\jc2.exe --jit test test\tests
 - Before claiming a bug, establish what correct behavior looks like.
 - Do not change tests to make a failing change pass unless the user explicitly approves the specification change.
 - If a change is not verified, say so explicitly.
+
+## Communication
+
+- Never state that the context is exhausted, that the context window is full, or that there is not enough context left as a reason to stop, defer, or hand off work. Continue with the smallest next verifiable step.

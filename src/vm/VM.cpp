@@ -1196,7 +1196,7 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
                     if (!kwDictVal.isObjType(ObjType::DICT)) JC2_THROW(TypeError, "__mapping__() must return a dict for keyword spread.");
                     upGuard = std::make_unique<GcValueGuard>(kwDictVal);
                 }
-                for (auto& [k, v] : static_cast<ObjDict*>(kwDictVal.asObj())->elements) {
+                for (const auto& [k, v] : static_cast<ObjDict*>(kwDictVal.asObj())->entries()) {
                     if (!k.isString()) JC2_THROW(TypeError, "keyword spread key must be a string.");
                     spreadKwNames.push_back(k);
                     spreadKwVals.push_back(v);
@@ -2557,7 +2557,7 @@ void VM::execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, i
         auto d = static_cast<ObjDict*>(obj.asObj());
         auto it = d->keyMap.find(keyVal);
         if (it != d->keyMap.end()) {
-            Value fv = d->elements[it->second].second;
+            Value fv = d->values[it->second];
             if (fv.isFunctionClosure()) {
                 method = fv.asFunction();
             } else {
@@ -4741,10 +4741,7 @@ VM::VM() {
             ObjSet* s = GcHeap::get().allocate<ObjSet>();
             GcObjGuard guard(s);
             for (const auto& a : items) {
-                if (s->keys.find(a) == s->keys.end()) {
-                    s->keys.insert(a);
-                    s->elements.push_back(a);
-                }
+                s->keys.insert(a);
             }
             return Value(s);
         }, "elements");
@@ -7035,7 +7032,7 @@ Value VM::run(int targetFrameDepth) {
                                 upGuard = std::make_unique<GcValueGuard>(kwDictVal);
                             }
                         }
-                        for (auto& [kk, vv] : static_cast<ObjDict*>(kwDictVal.asObj())->elements) {
+                        for (const auto& [kk, vv] : static_cast<ObjDict*>(kwDictVal.asObj())->entries()) {
                             dict->set(kk, vv);
                         }
                     } else {
@@ -7428,7 +7425,7 @@ Value VM::run(int targetFrameDepth) {
                             if (noThrow) result = Value::uninit();
                             else JC2_THROW(RuntimeError, "Key '" + idx.toRepr() + "' not found.");
                         } else {
-                            result = dict->elements[it->second].second;
+                            result = dict->values[it->second];
                         }
                     } else if (obj.isObjType(ObjType::NAMESPACE)) {
                         auto ns = static_cast<ObjNamespace*>(obj.asObj());
@@ -7626,7 +7623,7 @@ Value VM::run(int targetFrameDepth) {
                         auto dict = static_cast<ObjDict*>(obj.asObj());
                         Value oldVal = Value::none();
                         auto dit = dict->keyMap.find(idx);
-                        if (dit != dict->keyMap.end()) oldVal = dict->elements[dit->second].second;
+                        if (dit != dict->keyMap.end()) oldVal = dict->values[dit->second];
                         invalidateJITOnContainerReplace(oldVal, val);
                         dict->set(idx, val);
                     } else if (obj.isObjType(ObjType::NAMESPACE)) {
@@ -7769,7 +7766,7 @@ Value VM::run(int targetFrameDepth) {
                 if (iterable.isObjType(ObjType::DICT)) {
                     const auto* d = static_cast<ObjDict*>(iterable.asObj());
                     if (destructFlag) {
-                        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [key, val] = d->elements[_i];
+                        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i); const Value& val = d->values[_i];
                             ObjList* pair = GcHeap::get().allocate<ObjList>();
                             pair->vec.push_back(key);
                             pair->vec.push_back(val);
@@ -7777,7 +7774,7 @@ Value VM::run(int targetFrameDepth) {
                             elements->vec.push_back(Value(pair));
                         }
                     } else {
-                        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [key, val] = d->elements[_i];
+                        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i);
                             elements->vec.push_back(key);
                         }
                     }
@@ -7823,7 +7820,7 @@ Value VM::run(int targetFrameDepth) {
                     }
                 } else if (iterable.isObjType(ObjType::SET)) {
                     const auto* s = static_cast<ObjSet*>(iterable.asObj());
-                    for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& val = s->elements[_i];
+                    for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
                         elements->vec.push_back(val);
                     }
                 } else if (iterable.isInstance()) {
@@ -8346,15 +8343,15 @@ Value VM::run(int targetFrameDepth) {
 
                 } else if (obj.isObjType(ObjType::DICT)) {
                     auto d = static_cast<ObjDict*>(obj.asObj());
-                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-                        if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                            getReg(a) = d->elements[ic.cachedFieldIndex].second;
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            getReg(a) = d->values[ic.cachedFieldIndex];
                             break;
                         }
                     }
                     auto it = d->keyMap.find(keyVal);
                     if (it != d->keyMap.end()) {
-                        getReg(a) = d->elements[it->second].second;
+                        getReg(a) = d->values[it->second];
                         ic.cachedBuiltinType = BuiltinType::DICT;
                         ic.cachedFieldIndex = static_cast<int>(it->second);
                         break;
@@ -8592,15 +8589,15 @@ Value VM::run(int targetFrameDepth) {
 
                 } else if (obj.isObjType(ObjType::DICT)) {
                     auto d = static_cast<ObjDict*>(obj.asObj());
-                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-                        if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                            getReg(a) = d->elements[ic.cachedFieldIndex].second;
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            getReg(a) = d->values[ic.cachedFieldIndex];
                             break;
                         }
                     }
                     auto it = d->keyMap.find(keyVal);
                     if (it != d->keyMap.end()) {
-                        getReg(a) = d->elements[it->second].second;
+                        getReg(a) = d->values[it->second];
                         ic.cachedBuiltinType = BuiltinType::DICT;
                         ic.cachedFieldIndex = static_cast<int>(it->second);
                         break;
@@ -8944,26 +8941,25 @@ Value VM::run(int targetFrameDepth) {
                     }
                 } else if (obj.isObjType(ObjType::DICT)) {
                     auto d = static_cast<ObjDict*>(obj.asObj());
-                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-                        if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                            invalidateJITOnContainerReplace(d->elements[ic.cachedFieldIndex].second, val);
-                            d->elements[ic.cachedFieldIndex].second = val;
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            invalidateJITOnContainerReplace(d->values[ic.cachedFieldIndex], val);
+                            d->values[ic.cachedFieldIndex] = val;
                             goto set_prop_dict_done;
                         }
                     }
                     {
                         auto it = d->keyMap.find(keyVal);
                         if (it != d->keyMap.end()) {
-                            invalidateJITOnContainerReplace(d->elements[it->second].second, val);
-                            d->elements[it->second].second = val;
+                            invalidateJITOnContainerReplace(d->values[it->second], val);
+                            d->values[it->second] = val;
                             ic.cachedBuiltinType = BuiltinType::DICT;
                             ic.cachedFieldIndex = static_cast<int>(it->second);
                         } else {
                             invalidateJITOnContainerReplace(Value::none(), val);
                             ic.cachedBuiltinType = BuiltinType::DICT;
-                            ic.cachedFieldIndex = static_cast<int>(d->elements.size());
-                            d->keyMap[keyVal] = d->elements.size();
-                            d->elements.push_back({keyVal, val});
+                            ic.cachedFieldIndex = static_cast<int>(d->storageSize());
+                            d->set(keyVal, val);
                         }
                     }
                 set_prop_dict_done:;
@@ -9031,7 +9027,7 @@ Value VM::run(int targetFrameDepth) {
                 getReg(a) = Value(restDict); // ★ 立即 Root 防止 GC 误杀
                 if (obj.isObjType(ObjType::DICT)) {
                     auto d = static_cast<ObjDict*>(obj.asObj());
-                    for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+                    for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
                         if (k.isString() && excludeKeys.count(k.asString())) continue;
                         restDict->set(k, v);
                     }
@@ -10112,7 +10108,7 @@ uint64_t jc2_jit_build_dict(uint64_t* values, uint32_t count) {
     ObjDict* dict = GcHeap::get().allocate<ObjDict>();
     Value res(dict);
     GcValueGuard guard(res);
-    dict->elements.reserve(count);
+    dict->values.reserve(count);
     dict->keyMap.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         dict->set(Value::fromRawBits(values[i * 2]), Value::fromRawBits(values[i * 2 + 1]));
@@ -10128,7 +10124,6 @@ uint64_t jc2_jit_build_set(uint64_t* values, uint32_t count) {
     ObjSet* set = GcHeap::get().allocate<ObjSet>();
     Value res(set);
     GcValueGuard guard(res);
-    set->elements.reserve(count);
     set->keys.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         set->add(Value::fromRawBits(values[i]));
@@ -10508,18 +10503,18 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
 
     } else if (obj.isObjType(ObjType::DICT)) {
         auto d = static_cast<ObjDict*>(obj.asObj());
-        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-            if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                vm->getCurrentFrame()->jitReturnSlot = d->elements[ic.cachedFieldIndex].second;
-                return d->elements[ic.cachedFieldIndex].second.as_bits;
+        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+            if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                vm->getCurrentFrame()->jitReturnSlot = d->values[ic.cachedFieldIndex];
+                return d->values[ic.cachedFieldIndex].as_bits;
             }
         }
         auto it = d->keyMap.find(keyVal);
         if (it != d->keyMap.end()) {
             ic.cachedBuiltinType = BuiltinType::DICT;
             ic.cachedFieldIndex = static_cast<int>(it->second);
-            vm->getCurrentFrame()->jitReturnSlot = d->elements[it->second].second;
-            return d->elements[it->second].second.as_bits;
+            vm->getCurrentFrame()->jitReturnSlot = d->values[it->second];
+            return d->values[it->second].as_bits;
         }
     }
 
@@ -10705,18 +10700,18 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
 
     } else if (obj.isObjType(ObjType::DICT)) {
         auto d = static_cast<ObjDict*>(obj.asObj());
-        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-            if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                vm->getCurrentFrame()->jitReturnSlot = d->elements[ic.cachedFieldIndex].second;
-                return d->elements[ic.cachedFieldIndex].second.as_bits;
+        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+            if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                vm->getCurrentFrame()->jitReturnSlot = d->values[ic.cachedFieldIndex];
+                return d->values[ic.cachedFieldIndex].as_bits;
             }
         }
         auto it = d->keyMap.find(keyVal);
         if (it != d->keyMap.end()) {
             ic.cachedBuiltinType = BuiltinType::DICT;
             ic.cachedFieldIndex = static_cast<int>(it->second);
-            vm->getCurrentFrame()->jitReturnSlot = d->elements[it->second].second;
-            return d->elements[it->second].second.as_bits;
+            vm->getCurrentFrame()->jitReturnSlot = d->values[it->second];
+            return d->values[it->second].as_bits;
         }
     }
 
@@ -10943,7 +10938,7 @@ Value VM::opIterInit(Value iterable, uint8_t destructFlag) {
     if (iterable.isObjType(ObjType::DICT)) {
         const auto* d = static_cast<ObjDict*>(iterable.asObj());
         if (destructFlag) {
-            for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [key, val] = d->elements[_i];
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i); const Value& val = d->values[_i];
                 ObjList* pair = GcHeap::get().allocate<ObjList>();
                 pair->vec.push_back(key);
                 pair->vec.push_back(val);
@@ -10951,7 +10946,7 @@ Value VM::opIterInit(Value iterable, uint8_t destructFlag) {
                 elements->vec.push_back(Value(pair));
             }
         } else {
-            for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [key, val] = d->elements[_i];
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i);
                 elements->vec.push_back(key);
             }
         }
@@ -10997,7 +10992,7 @@ Value VM::opIterInit(Value iterable, uint8_t destructFlag) {
         }
     } else if (iterable.isObjType(ObjType::SET)) {
         const auto* s = static_cast<ObjSet*>(iterable.asObj());
-        for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& val = s->elements[_i];
+        for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
             elements->vec.push_back(val);
         }
     } else if (iterable.isInstance()) {
@@ -11321,7 +11316,7 @@ Value VM::opIsSubset(Value a, Value b) {
     if (a.isObjType(ObjType::SET) && b.isObjType(ObjType::SET)) {
         auto sa = static_cast<ObjSet*>(a.asObj());
         auto sb = static_cast<ObjSet*>(b.asObj());
-        for (size_t _i = 0; _i < sa->elements.size(); ++_i) { if (!sa->isAlive(_i)) continue; const auto& k = sa->elements[_i];
+        for (size_t _i = 0; _i < sa->storageSize(); ++_i) { if (!sa->isAlive(_i)) continue; const Value& k = sa->keyAt(_i);
             if (sb->keys.find(k) == sb->keys.end()) return Value(false);
         }
         return Value(true);
@@ -11494,7 +11489,7 @@ uint64_t jc2_jit_index_get(uint64_t* values, uint32_t dims, uint32_t noThrow) {
                 if (noThrow) result = Value::uninit();
                 else JC2_THROW(RuntimeError, "Key '" + idx.toRepr() + "' not found.");
             } else {
-                result = dict->elements[it->second].second;
+                result = dict->values[it->second];
             }
         } else if (obj.isObjType(ObjType::NAMESPACE)) {
             auto ns = static_cast<ObjNamespace*>(obj.asObj());
@@ -11673,7 +11668,7 @@ static Value vmIndexSetCore(VM* vm, Value obj, std::vector<Value>& args, Value v
             auto dict = static_cast<ObjDict*>(obj.asObj());
             Value oldVal = Value::none();
             auto dit = dict->keyMap.find(idx);
-            if (dit != dict->keyMap.end()) oldVal = dict->elements[dit->second].second;
+            if (dit != dict->keyMap.end()) oldVal = dict->values[dit->second];
             vm->invalidateJITOnContainerReplace(oldVal, val);
             dict->set(idx, val);
         } else if (obj.isObjType(ObjType::NAMESPACE)) {
@@ -11937,25 +11932,24 @@ void jc2_jit_set_prop(uint64_t obj_bits, uint64_t val_bits, uint32_t icIdx, cons
         }
     } else if (obj.isObjType(ObjType::DICT)) {
         auto d = static_cast<ObjDict*>(obj.asObj());
-        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->elements.size()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
-            if (d->elements[ic.cachedFieldIndex].first.as_bits == keyVal.as_bits) {
-                vm->invalidateJITOnContainerReplace(d->elements[ic.cachedFieldIndex].second, val);
-                d->elements[ic.cachedFieldIndex].second = val;
+        if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+            if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                vm->invalidateJITOnContainerReplace(d->values[ic.cachedFieldIndex], val);
+                d->values[ic.cachedFieldIndex] = val;
                 return;
             }
         }
         auto it = d->keyMap.find(keyVal);
         if (it != d->keyMap.end()) {
-            vm->invalidateJITOnContainerReplace(d->elements[it->second].second, val);
-            d->elements[it->second].second = val;
+            vm->invalidateJITOnContainerReplace(d->values[it->second], val);
+            d->values[it->second] = val;
             ic.cachedBuiltinType = BuiltinType::DICT;
             ic.cachedFieldIndex = static_cast<int>(it->second);
         } else {
             vm->invalidateJITOnContainerReplace(Value::none(), val);
             ic.cachedBuiltinType = BuiltinType::DICT;
-            ic.cachedFieldIndex = static_cast<int>(d->elements.size());
-            d->keyMap[keyVal] = d->elements.size();
-            d->elements.push_back({keyVal, val});
+            ic.cachedFieldIndex = static_cast<int>(d->storageSize());
+            d->set(keyVal, val);
         }
     } else if (obj.isObjType(ObjType::NAMESPACE)) {
         auto ns = static_cast<ObjNamespace*>(obj.asObj());
@@ -12022,7 +12016,7 @@ uint64_t jc2_jit_dict_rest(uint64_t obj_bits, uint64_t exclude_bits) {
     
     if (obj.isObjType(ObjType::DICT)) {
         auto d = static_cast<ObjDict*>(obj.asObj());
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             if (k.isString() && excludeKeys.count(k.asString())) continue;
             restDict->set(k, v);
         }

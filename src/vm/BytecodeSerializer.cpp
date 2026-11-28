@@ -862,7 +862,7 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
                 auto d = static_cast<ObjDict*>(obj);
                 write8(os, d->is_frozen ? 1 : 0);
                 write32(os, static_cast<uint32_t>(d->liveSize()));
-                for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+                for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
                     self(k, self); self(v, self);
                 }
                 break;
@@ -871,7 +871,7 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
                 auto s = static_cast<ObjSet*>(obj);
                 write8(os, s->is_frozen ? 1 : 0);
                 write32(os, static_cast<uint32_t>(s->liveSize()));
-                for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& v = s->elements[_i]; self(v, self); }
+                for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& v = s->keyAt(_i); self(v, self); }
                 break;
             }
             case ObjType::UPVALUE: {
@@ -1208,10 +1208,9 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
                         Value k = self(self); Value v = self(self);
                         auto it = d->keyMap.find(k);
                         if (it != d->keyMap.end()) {
-                            d->elements[it->second].second = v;
+                            d->values[it->second] = v;
                         } else {
-                            d->keyMap[k] = d->elements.size();
-                            d->elements.push_back({k, v});
+                            d->set(k, v);
                         }
                     }
                     break;
@@ -1226,7 +1225,6 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
                         Value v = self(self);
                         if (s->keys.find(v) == s->keys.end()) {
                             s->keys.insert(v);
-                            s->elements.push_back(v);
                         }
                     }
                     break;

@@ -374,7 +374,7 @@ static JC2_ValueHandle host_dict_get(JC2_VMContext, JC2_ValueHandle dict, JC2_Va
         ObjDict* obj = static_cast<ObjDict*>(d.asObj());
         Value k = from_handle(key);
         auto it = obj->keyMap.find(k);
-        if (it != obj->keyMap.end()) return protect(obj->elements[it->second].second);
+        if (it != obj->keyMap.end()) return protect(obj->values[it->second]);
     }
     return Value::none().as_bits;
 }
@@ -398,7 +398,7 @@ static void host_dict_remove(JC2_VMContext, JC2_ValueHandle dict, JC2_ValueHandl
 static size_t host_dict_size(JC2_VMContext, JC2_ValueHandle dict) {
     Value d = from_handle(dict);
     if (d.isObjType(ObjType::DICT)) {
-        return static_cast<ObjDict*>(d.asObj())->elements.size();
+        return static_cast<ObjDict*>(d.asObj())->storageSize();
     }
     return 0;
 }
@@ -688,7 +688,7 @@ static bool host_set_has(JC2_VMContext, JC2_ValueHandle set, JC2_ValueHandle val
 static size_t host_set_size(JC2_VMContext, JC2_ValueHandle set) {
     Value s = from_handle(set);
     if (s.isObjType(ObjType::SET)) {
-        return static_cast<ObjSet*>(s.asObj())->elements.size();
+        return static_cast<ObjSet*>(s.asObj())->storageSize();
     }
     return 0;
 }
@@ -697,7 +697,7 @@ static JC2_ValueHandle host_set_elements(JC2_VMContext, JC2_ValueHandle set) {
     Value s = from_handle(set);
     if (s.isObjType(ObjType::SET)) {
         ObjList* list = GcHeap::get().allocate<ObjList>();
-        for (const auto& val : static_cast<ObjSet*>(s.asObj())->elements) {
+        for (const auto& val : static_cast<ObjSet*>(s.asObj())->entries()) {
             list->vec.push_back(val);
         }
         return protect(Value(list));
@@ -903,7 +903,7 @@ static JC2_ValueHandle host_dict_keys(JC2_VMContext, JC2_ValueHandle dict) {
     Value d = from_handle(dict);
     if (d.isObjType(ObjType::DICT)) {
         ObjList* list = GcHeap::get().allocate<ObjList>();
-        for (const auto& kv : static_cast<ObjDict*>(d.asObj())->elements) {
+        for (const auto& kv : static_cast<ObjDict*>(d.asObj())->entries()) {
             list->vec.push_back(kv.first);
         }
         return protect(Value(list));

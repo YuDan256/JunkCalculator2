@@ -63,7 +63,7 @@ static std::string helpPathArg(const Value& v) {
 
 static Value helpDictGet(const Value& d, const std::string& key) {
     if (!d.isObjType(ObjType::DICT)) return Value::none();
-    for (const auto& [k, v] : static_cast<ObjDict*>(d.asObj())->elements) {
+    for (const auto& [k, v] : static_cast<ObjDict*>(d.asObj())->entries()) {
         if (k.isString() && k.asString() == key) return v;
     }
     return Value::none();
@@ -175,7 +175,7 @@ static Value fieldsOfValue(const Value& self, const char* what) {
         ObjDict* d = helpers::getDictMap(self, what);
         ObjList* L = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(L);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i]; L->vec.push_back(k); }
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); L->vec.push_back(k); }
         return Value(L);
 }
 // ★ getFieldInfo(objOrClass, name)：公开属性的元信息，找不到或私有则返回 none。
@@ -224,7 +224,7 @@ static Value fieldInfoOfValue(const Value& self, const Value& key, const char* w
             ObjDict* d = helpers::getDictMap(self, what);
             auto it = d->keyMap.find(key);
             if (it == d->keyMap.end()) return Value::none();
-            return build(d->elements[it->second].second, false, false, false);
+            return build(d->values[it->second], false, false, false);
         }
         JC2_THROW(TypeError, std::string(what) + "() expects a Dict, Instance, Namespace, or Class.");
 }
@@ -362,7 +362,7 @@ static Value staticsOfValue(const Value& self, const char* what) {
             RecursionGuard guard(visited, d);
             if (guard.isCycle) { oss << "CYCLE"; return oss.str(); }
             std::vector<std::string> pairs;
-            for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, val] = d->elements[_i];
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& val = d->values[_i];
                 pairs.push_back(setValueKey(k) + ":" + setValueKey(val));
             }
             std::sort(pairs.begin(), pairs.end());
@@ -375,7 +375,7 @@ static Value staticsOfValue(const Value& self, const char* what) {
             RecursionGuard guard(visited, s);
             if (guard.isCycle) { oss << "CYCLE"; return oss.str(); }
             std::vector<std::string> elems;
-            for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& val = s->elements[_i];
+            for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
                 elems.push_back(setValueKey(val));
             }
             std::sort(elems.begin(), elems.end());
@@ -1536,12 +1536,12 @@ void BuiltinRegistry::registerMatrixOps() {
             return listSum;
         }
         if (self.isObjType(ObjType::SET)) {
-            const auto& S = static_cast<ObjSet*>(self.asObj())->elements;
-            if (S.empty()) return Value::fromInt32(0);
-            Value setSum = S[0];
+            ObjSet* S = static_cast<ObjSet*>(self.asObj());
+            if (S->storageSize() == 0) return Value::fromInt32(0);
+            Value setSum = S->keyAt(0);
             GcValueGuard setSumGuard(setSum);
-            for (size_t i = 1; i < S.size(); ++i) {
-                setSum = setSum + S[i];
+            for (size_t i = 1; i < S->storageSize(); ++i) {
+                setSum = setSum + S->keyAt(i);
             }
             return setSum;
         }
@@ -1575,12 +1575,12 @@ void BuiltinRegistry::registerMatrixOps() {
             return listProd;
         }
         if (self.isObjType(ObjType::SET)) {
-            const auto& S = static_cast<ObjSet*>(self.asObj())->elements;
-            if (S.empty()) return Value(1.0);
-            Value setProd = S[0];
+            ObjSet* S = static_cast<ObjSet*>(self.asObj());
+            if (S->storageSize() == 0) return Value(1.0);
+            Value setProd = S->keyAt(0);
             GcValueGuard setProdGuard(setProd);
-            for (size_t i = 1; i < S.size(); ++i) {
-                setProd = setProd * S[i];
+            for (size_t i = 1; i < S->storageSize(); ++i) {
+                setProd = setProd * S->keyAt(i);
             }
             return setProd;
         }
@@ -2056,8 +2056,7 @@ void BuiltinRegistry::registerLinearSolvers() {
         GcObjGuard guard(d);
         auto setField = [&](const std::string& k, Value v) {
             Value key(k);
-            d->keyMap[key] = d->elements.size();
-            d->elements.push_back({key, v});
+            d->set(key, v);
         };
 
         if (self.isObjType(ObjType::SYM_MATRIX) || args[0].isObjType(ObjType::SYM_MATRIX)) {
@@ -2298,8 +2297,7 @@ void BuiltinRegistry::registerNumberTheory() {
         for (const auto& f : factors) {
             Value k(f.first);
             Value v = Value::fromInt32(f.second);
-            d->keyMap[k] = d->elements.size();
-            d->elements.push_back({k, v});
+            d->set(k, v);
         }
         return Value(d);
     }, {"n"});
@@ -2354,12 +2352,12 @@ void BuiltinRegistry::registerStatistics() {
             return listMx;
         }
         if (self.isObjType(ObjType::SET)) {
-            const auto& S = static_cast<ObjSet*>(self.asObj())->elements;
-            if (S.empty()) JC2_THROW(MathError, "Cannot compute max of empty set.");
-            Value setMx = S[0];
+            ObjSet* S = static_cast<ObjSet*>(self.asObj());
+            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute max of empty set.");
+            Value setMx = S->keyAt(0);
             GcValueGuard setMxGuard(setMx);
-            for (size_t i = 1; i < S.size(); ++i) {
-                Value v = S[i];
+            for (size_t i = 1; i < S->storageSize(); ++i) {
+                Value v = S->keyAt(i);
                 if (VM::activeVM->compareValues(v, setMx) > 0) setMx = v;
             }
             return setMx;
@@ -2396,12 +2394,12 @@ void BuiltinRegistry::registerStatistics() {
             return listMn;
         }
         if (self.isObjType(ObjType::SET)) {
-            const auto& S = static_cast<ObjSet*>(self.asObj())->elements;
-            if (S.empty()) JC2_THROW(MathError, "Cannot compute min of empty set.");
-            Value setMn = S[0];
+            ObjSet* S = static_cast<ObjSet*>(self.asObj());
+            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute min of empty set.");
+            Value setMn = S->keyAt(0);
             GcValueGuard setMnGuard(setMn);
-            for (size_t i = 1; i < S.size(); ++i) {
-                Value v = S[i];
+            for (size_t i = 1; i < S->storageSize(); ++i) {
+                Value v = S->keyAt(i);
                 if (VM::activeVM->compareValues(v, setMn) < 0) setMn = v;
             }
             return setMn;
@@ -2445,14 +2443,14 @@ void BuiltinRegistry::registerStatistics() {
             return listMx - listMn;
         }
         if (self.isObjType(ObjType::SET)) {
-            const auto& S = static_cast<ObjSet*>(self.asObj())->elements;
-            if (S.empty()) JC2_THROW(MathError, "Cannot compute span of empty set.");
-            Value setMn = S[0];
-            Value setMx = S[0];
+            ObjSet* S = static_cast<ObjSet*>(self.asObj());
+            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute span of empty set.");
+            Value setMn = S->keyAt(0);
+            Value setMx = S->keyAt(0);
             GcValueGuard setSpanMnGuard(setMn);
             GcValueGuard setSpanMxGuard(setMx);
-            for (size_t i = 1; i < S.size(); ++i) {
-                Value v = S[i];
+            for (size_t i = 1; i < S->storageSize(); ++i) {
+                Value v = S->keyAt(i);
                 if (VM::activeVM->compareValues(v, setMx) > 0) setMx = v;
                 if (VM::activeVM->compareValues(v, setMn) < 0) setMn = v;
             }
@@ -2590,8 +2588,7 @@ void BuiltinRegistry::registerSystemUtils() {
             if (!VM::activeVM->getBuiltinValue(name).isNone()) continue;
             if (VM::activeVM->getNativeBuiltins().count(name)) continue;
             Value key(name);
-            d->keyMap[key] = d->elements.size();
-            d->elements.push_back({key, val});
+            d->set(key, val);
         }
         return Value(d);
     }, {});
@@ -2731,11 +2728,10 @@ void BuiltinRegistry::registerSystemUtils() {
                 GcObjGuard guard(newDict);
                 Value newVal(newDict);
                 visited[d] = newVal;
-                for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, val] = d->elements[_i];
+                for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& val = d->values[_i];
                     Value newK = deepCopyExact(k);
                     Value newV = deepCopyExact(val);
-                    newDict->keyMap[newK] = newDict->elements.size();
-                    newDict->elements.push_back({newK, newV});
+                    newDict->set(newK, newV);
                 }
                 setFrozen(newDict->is_frozen, d->is_frozen);
                 return newVal;
@@ -2747,10 +2743,9 @@ void BuiltinRegistry::registerSystemUtils() {
                 GcObjGuard guard(newSet);
                 Value newVal(newSet);
                 visited[s] = newVal;
-                for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& val = s->elements[_i];
+                for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
                     Value newV = deepCopyExact(val);
                     newSet->keys.insert(newV);
-                    newSet->elements.push_back(newV);
                 }
                 setFrozen(newSet->is_frozen, s->is_frozen);
                 return newVal;
@@ -2812,8 +2807,7 @@ void BuiltinRegistry::registerSystemUtils() {
             GcObjGuard guard(d);
             auto setField = [&](const std::string& k, Value v) {
                 Value key(k);
-                d->keyMap[key] = d->elements.size();
-                d->elements.push_back({key, v});
+                d->set(key, v);
             };
             setField("maxExpandTerms", Value(BigInt(SymConfig::maxExpandTerms)));
             setField("maxAstNodes", Value::fromInt32(SymConfig::maxAstNodes));
@@ -2838,7 +2832,7 @@ void BuiltinRegistry::registerSystemUtils() {
         auto d = static_cast<ObjDict*>(args[0].asObj());
         auto getField = [&](const std::string& k) -> Value* {
             auto it = d->keyMap.find(Value(k));
-            if (it != d->keyMap.end()) return &d->elements[it->second].second;
+            if (it != d->keyMap.end()) return &d->values[it->second];
             return nullptr;
         };
         if (auto v = getField("maxExpandTerms")) SymConfig::maxExpandTerms = static_cast<int64_t>(v->asFloat());
@@ -2909,7 +2903,7 @@ void BuiltinRegistry::registerSystemUtils() {
         static const std::set<std::string> allowed = {
             "kind", "title", "summary", "signature", "desc", "examples", "aliases", "see_also"
         };
-        for (const auto& [k, v] : static_cast<ObjDict*>(args[1].asObj())->elements) {
+        for (const auto& [k, v] : static_cast<ObjDict*>(args[1].asObj())->entries()) {
             if (!k.isString() || !allowed.count(k.asString()))
                 JC2_THROW(TypeError, "Unknown help field: '" + (k.isString() ? k.asString() : k.toRepr()) + "'");
         }
@@ -2943,7 +2937,7 @@ void BuiltinRegistry::registerSystemUtils() {
         if (!args[1].isObjType(ObjType::DICT))
             JC2_THROW(TypeError, "registerDirectory expects a spec dict.");
         static const std::set<std::string> allowed = { "title", "summary", "order" };
-        for (const auto& [k, v] : static_cast<ObjDict*>(args[1].asObj())->elements) {
+        for (const auto& [k, v] : static_cast<ObjDict*>(args[1].asObj())->entries()) {
             if (!k.isString() || !allowed.count(k.asString()))
                 JC2_THROW(TypeError, "Unknown help field: '" + (k.isString() ? k.asString() : k.toRepr()) + "'");
         }
@@ -3786,10 +3780,10 @@ void BuiltinRegistry::registerArrayFunctions() {
             if (s->liveSize() == 0) return Value(std::string(""));
             std::ostringstream setOss;
             bool firstElem = true;
-            for (size_t i = 0; i < s->elements.size(); ++i) {
+            for (size_t i = 0; i < s->storageSize(); ++i) {
                 if (!s->isAlive(i)) continue;
                 if (!firstElem) setOss << delim;
-                setOss << s->elements[i];
+                setOss << s->keyAt(i);
                 firstElem = false;
             }
             return Value(setOss.str());
@@ -4007,7 +4001,7 @@ void BuiltinRegistry::registerDictFunctions() {
         ObjDict* d = helpers::getDictMap(self, "values");
         ObjList* L = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(L);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i]; L->vec.push_back(v); }
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& v = d->values[_i]; L->vec.push_back(v); }
         return Value(L);
     };
     regMethod(VM::activeVM->dictProto, "values", {}, valuesFn);
@@ -4074,7 +4068,7 @@ void BuiltinRegistry::registerDictFunctions() {
         ObjDict* d = helpers::getDictMap(self, "get");
         auto it = d->keyMap.find(args[0]);
         if (it == d->keyMap.end()) return fallback;
-        return d->elements[it->second].second;
+        return d->values[it->second];
     };
     regMethod(VM::activeVM->dictProto, "get", {"key", "default"}, dictGetFn, 1);
 
@@ -4104,7 +4098,7 @@ void BuiltinRegistry::registerDictFunctions() {
         ObjDict* d = helpers::getDictMap(self, "pop");
         auto it = d->keyMap.find(args[0]);
         if (it == d->keyMap.end()) JC2_THROW(RuntimeError, "Key not found: " + args[0].toRepr());
-        Value out = d->elements[it->second].second;
+        Value out = d->values[it->second];
         GcValueGuard guard(out);
         d->remove(args[0]);
         return out;
@@ -4149,7 +4143,12 @@ void BuiltinRegistry::registerDictFunctions() {
                 return res;
             }
             ObjDict* d = helpers::getDictMap(v, "dictMerge");
-            return d->elements;
+            std::vector<std::pair<Value, Value>> out;
+            out.reserve(d->storageSize());
+            for (size_t i = 0; i < d->storageSize(); ++i) {
+                out.push_back({d->keyAt(i), d->values[i]});
+            }
+            return out;
         };
         
         if (self.isObjType(ObjType::NAMESPACE)) {
@@ -4213,7 +4212,7 @@ void BuiltinRegistry::registerDictFunctions() {
         ObjDict* d = helpers::getDictMap(self, "dictPairs");
         ObjList* L = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(L);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             ObjList* pair = GcHeap::get().allocate<ObjList>();
             pair->vec.push_back(k);
             pair->vec.push_back(v);
@@ -4305,7 +4304,7 @@ void BuiltinRegistry::registerListConversion() {
         }
         if (arg.isObjType(ObjType::SET)) {
             ObjList* L = GcHeap::get().allocate<ObjList>();
-            for (const auto& val : static_cast<ObjSet*>(arg.asObj())->elements) L->vec.push_back(val);
+            for (const auto& val : static_cast<ObjSet*>(arg.asObj())->entries()) L->vec.push_back(val);
             return Value(L);
         }
         ObjList* L = GcHeap::get().allocate<ObjList>();
@@ -4468,7 +4467,7 @@ void BuiltinRegistry::registerListConversion() {
         }
         
         if (self.isObjType(ObjType::SET)) {
-            for (const auto& e : static_cast<ObjSet*>(self.asObj())->elements) {
+            for (const auto& e : static_cast<ObjSet*>(self.asObj())->entries()) {
                 ObjList* pair = GcHeap::get().allocate<ObjList>();
                 pair->vec.push_back(Value::fromInt32(idx++));
                 pair->vec.push_back(e);
@@ -4541,12 +4540,11 @@ void BuiltinRegistry::registerListConversion() {
             Value key = safeCallValue(f, { val });
             auto it = result->keyMap.find(key);
             if (it != result->keyMap.end()) {
-                static_cast<ObjList*>(result->elements[it->second].second.asObj())->vec.push_back(val);
+                static_cast<ObjList*>(result->values[it->second].asObj())->vec.push_back(val);
             } else {
                 ObjList* groupList = GcHeap::get().allocate<ObjList>();
                 groupList->vec.push_back(val);
-                result->keyMap[key] = result->elements.size();
-                result->elements.push_back({key, Value(groupList)});
+                result->set(key, Value(groupList));
             }
         };
 
@@ -4558,7 +4556,7 @@ void BuiltinRegistry::registerListConversion() {
         }
         
         if (argList.isObjType(ObjType::SET)) {
-            for (const auto& e : static_cast<ObjSet*>(argList.asObj())->elements) processElement(e);
+            for (const auto& e : static_cast<ObjSet*>(argList.asObj())->entries()) processElement(e);
         } else if (argList.isObjType(ObjType::LIST)) {
             for (const auto& e : static_cast<ObjList*>(argList.asObj())->vec) processElement(e);
         } else if (argList.isObjType(ObjType::REAL_MATRIX)) {
@@ -4955,7 +4953,7 @@ void BuiltinRegistry::registerHigherOrder() {
         if (iterable.isObjType(ObjType::SET)) {
             ObjSet* setResult = GcHeap::get().allocate<ObjSet>();
             GcObjGuard setGuard(setResult);
-            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->elements) {
+            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->entries()) {
                 jc::checkInterrupt();
                 setResult->add(safeCallValue(f, { e }));
             }
@@ -5072,7 +5070,7 @@ void BuiltinRegistry::registerHigherOrder() {
         if (iterable.isObjType(ObjType::SET)) {
             ObjSet* setResult = GcHeap::get().allocate<ObjSet>();
             GcObjGuard setGuard(setResult);
-            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->elements) {
+            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->entries()) {
                 jc::checkInterrupt();
                 if (safeCallValue(f, { e }).truthy()) setResult->add(e);
             }
@@ -5154,9 +5152,9 @@ void BuiltinRegistry::registerHigherOrder() {
             if (haveAcc) {
                 setAcc = initVal;
             } else {
-                for (size_t i = 0; i < s->elements.size(); ++i) {
+                for (size_t i = 0; i < s->storageSize(); ++i) {
                     if (!s->isAlive(i)) continue;
-                    setAcc = s->elements[i];
+                    setAcc = s->keyAt(i);
                     startIdx = i + 1;
                     haveAcc = true;
                     break;
@@ -5164,10 +5162,10 @@ void BuiltinRegistry::registerHigherOrder() {
                 if (!haveAcc) JC2_THROW(RuntimeError, "reduce() on empty.");
             }
             GcValueGuard setGuard(setAcc);
-            for (size_t i = startIdx; i < s->elements.size(); ++i) {
+            for (size_t i = startIdx; i < s->storageSize(); ++i) {
                 if (!s->isAlive(i)) continue;
                 jc::checkInterrupt();
-                setAcc = safeCallValue(f, { setAcc, s->elements[i] });
+                setAcc = safeCallValue(f, { setAcc, s->keyAt(i) });
             }
             return setAcc;
         } else if (iterable.isObjType(ObjType::LIST)) {
@@ -5240,7 +5238,7 @@ void BuiltinRegistry::registerHigherOrder() {
                 if (checkFn(safeCallValue(f, { Value(x) }).truthy())) return Value(true);
             }
         } else if (iterable.isObjType(ObjType::SET)) {
-            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->elements) {
+            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->entries()) {
                 jc::checkInterrupt();
                 if (checkFn(safeCallValue(f, { e }).truthy())) return Value(true);
             }
@@ -5292,7 +5290,7 @@ void BuiltinRegistry::registerHigherOrder() {
         if (argList.isObjType(ObjType::LIST)) {
             for (const auto& e : static_cast<ObjList*>(argList.asObj())->vec) { jc::checkInterrupt(); if (safeCallValue(f, { e }).truthy()) c++; }
         } else if (argList.isObjType(ObjType::SET)) {
-            for (const auto& e : static_cast<ObjSet*>(argList.asObj())->elements) { jc::checkInterrupt(); if (safeCallValue(f, { e }).truthy()) c++; }
+            for (const auto& e : static_cast<ObjSet*>(argList.asObj())->entries()) { jc::checkInterrupt(); if (safeCallValue(f, { e }).truthy()) c++; }
         } else if (argList.isObjType(ObjType::REAL_MATRIX)) {
             for (const auto& x : static_cast<ObjRealMatrix*>(argList.asObj())->mat.rawData()) { jc::checkInterrupt(); if (safeCallValue(f, { Value(x) }).truthy()) c++; }
         } else if (argList.isObjType(ObjType::COMPLEX_MATRIX)) {
@@ -5420,7 +5418,7 @@ void BuiltinRegistry::registerHigherOrder() {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         ObjDict* result = GcHeap::get().allocate<ObjDict>();
         GcObjGuard resultGuard(result);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             Value pairVal = makeDictPair(k, v);
             GcValueGuard pairGuard(pairVal);
@@ -5445,7 +5443,7 @@ void BuiltinRegistry::registerHigherOrder() {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         ObjDict* result = GcHeap::get().allocate<ObjDict>();
         GcObjGuard resultGuard(result);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             result->set(k, safeCallValue(f, { v }));
         }
@@ -5462,7 +5460,7 @@ void BuiltinRegistry::registerHigherOrder() {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         ObjDict* result = GcHeap::get().allocate<ObjDict>();
         GcObjGuard resultGuard(result);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             result->set(safeCallValue(f, { k }), v);
         }
@@ -5479,7 +5477,7 @@ void BuiltinRegistry::registerHigherOrder() {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         ObjDict* result = GcHeap::get().allocate<ObjDict>();
         GcObjGuard resultGuard(result);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             Value pairVal = makeDictPair(k, v);
             GcValueGuard pairGuard(pairVal);
@@ -5500,7 +5498,7 @@ void BuiltinRegistry::registerHigherOrder() {
         bool first = true;
         if (!initVal.isNone()) { acc = initVal; first = false; }
         GcValueGuard guard(acc);
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             Value pairVal = makeDictPair(k, v);
             GcValueGuard pairGuard(pairVal);
@@ -5520,7 +5518,7 @@ void BuiltinRegistry::registerHigherOrder() {
     auto dictAnyAllCore = [this, makeDictPair](const Value& argList, const Value& f, auto checkFn) -> Value {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         bool found = false;
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             Value pairVal = makeDictPair(k, v);
             GcValueGuard pairGuard(pairVal);
@@ -5546,7 +5544,7 @@ void BuiltinRegistry::registerHigherOrder() {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "countIf() requires a single-parameter function.");
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
         int c = 0;
-        for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, v] = d->elements[_i];
+        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
             jc::checkInterrupt();
             Value pairVal = makeDictPair(k, v);
             GcValueGuard pairGuard(pairVal);
@@ -5734,7 +5732,7 @@ void BuiltinRegistry::registerCalculus() {
             static const std::set<std::string> allowed = {
                 "h", "rtol", "atol", "maxSteps", "method", "dense"
             };
-            for (const auto& [k, v] : static_cast<ObjDict*>(args[4].asObj())->elements) {
+            for (const auto& [k, v] : static_cast<ObjDict*>(args[4].asObj())->entries()) {
                 if (!k.isString() || !allowed.count(k.asString()))
                     JC2_THROW(TypeError, "Unknown ode option: '" + k.toRepr() + "'");
             }
@@ -6347,7 +6345,7 @@ void BuiltinRegistry::registerSystemShell() {
             if (!v.isObjType(ObjType::DICT))
                 JC2_THROW(TypeError, "sys.exec() options must be a dict.");
             static const std::set<std::string> allowed = {"cwd", "env", "stdin", "timeoutMs", "shell", "encoding"};
-            for (const auto& [k, val] : static_cast<ObjDict*>(v.asObj())->elements) {
+            for (const auto& [k, val] : static_cast<ObjDict*>(v.asObj())->entries()) {
                 if (!k.isString() || !allowed.count(k.asString()))
                     JC2_THROW(TypeError, "Unknown sys.exec option: '" + k.toRepr() + "'");
             }
@@ -6380,7 +6378,7 @@ void BuiltinRegistry::registerSystemShell() {
             x = helpDictGet(v, "env");
             if (!x.isNone()) {
                 if (!x.isObjType(ObjType::DICT)) JC2_THROW(TypeError, "sys.exec env must be a dict.");
-                for (const auto& [k, val] : static_cast<ObjDict*>(x.asObj())->elements) {
+                for (const auto& [k, val] : static_cast<ObjDict*>(x.asObj())->entries()) {
                     if (!k.isString() || !val.isString())
                         JC2_THROW(TypeError, "sys.exec env keys and values must be strings.");
                     env[k.asString()] = val.asString();
@@ -6891,19 +6889,19 @@ void BuiltinRegistry::registerSetFunctions() {
         GcObjGuard guard(s);
         if (args[0].isObjType(ObjType::LIST)) {
             for (const auto& v : static_cast<ObjList*>(args[0].asObj())->vec) {
-                if (s->keys.find(v) == s->keys.end()) { s->keys.insert(v); s->elements.push_back(v); }
+                s->keys.insert(v);
             }
         }
         else if (args[0].isObjType(ObjType::REAL_MATRIX)) {
             for (double d : static_cast<ObjRealMatrix*>(args[0].asObj())->mat.rawData()) {
                 Value v(d);
-                if (s->keys.find(v) == s->keys.end()) { s->keys.insert(v); s->elements.push_back(v); }
+                s->keys.insert(v);
             }
         }
         else if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) {
             for (const auto& c : static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.rawData()) {
                 Value v(c);
-                if (s->keys.find(v) == s->keys.end()) { s->keys.insert(v); s->elements.push_back(v); }
+                s->keys.insert(v);
             }
         }
         else if (args[0].isString()) {
@@ -6912,13 +6910,13 @@ void BuiltinRegistry::registerSetFunctions() {
             if (objStr->isAscii) {
                 for (char c : str) {
                     Value v(std::string(1, c));
-                    if (s->keys.find(v) == s->keys.end()) { s->keys.insert(v); s->elements.push_back(v); }
+                    s->keys.insert(v);
                 }
             } else {
                 size_t len = objStr->charLength;
                 for (size_t i = 0; i < len; ++i) {
                     Value v(utf8::substring(str, i, 1, false));
-                    if (s->keys.find(v) == s->keys.end()) { s->keys.insert(v); s->elements.push_back(v); }
+                    s->keys.insert(v);
                 }
             }
         }
@@ -6932,13 +6930,13 @@ void BuiltinRegistry::registerSetFunctions() {
                     while (true) {
                         Value nextVal = iterInst->c_nativeNext(iterInst);
                         if (nextVal.isUninit()) break;
-                        if (s->keys.find(nextVal) == s->keys.end()) { s->keys.insert(nextVal); s->elements.push_back(nextVal); }
+                        s->keys.insert(nextVal);
                     }
                 } else {
                     while (true) {
                         auto [hasNext, nextVal] = invokeDunder(iterInst, DUNDER_NEXT, {});
                         if (!hasNext || nextVal.isNone()) break;
-                        if (s->keys.find(nextVal) == s->keys.end()) { s->keys.insert(nextVal); s->elements.push_back(nextVal); }
+                        s->keys.insert(nextVal);
                     }
                 }
                 return Value(s);
@@ -7034,10 +7032,9 @@ void BuiltinRegistry::registerSetFunctions() {
         auto b = static_cast<ObjSet*>(args[0].asObj());
         ObjSet* result = GcHeap::get().allocate<ObjSet>();
         GcObjGuard guard(result);
-        for (size_t _i = 0; _i < a->elements.size(); ++_i) { if (!a->isAlive(_i)) continue; const auto& val = a->elements[_i];
+        for (size_t _i = 0; _i < a->storageSize(); ++_i) { if (!a->isAlive(_i)) continue; const Value& val = a->keyAt(_i);
             if (b->keys.find(val) == b->keys.end()) {
                 result->keys.insert(val);
-                result->elements.push_back(val);
             }
         }
         return Value(result);
@@ -7059,7 +7056,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "issubset() expects two Sets.");
         auto a = static_cast<ObjSet*>(self.asObj());
         auto b = static_cast<ObjSet*>(args[0].asObj());
-        for (size_t _i = 0; _i < a->elements.size(); ++_i) { if (!a->isAlive(_i)) continue; const auto& val = a->elements[_i];
+        for (size_t _i = 0; _i < a->storageSize(); ++_i) { if (!a->isAlive(_i)) continue; const Value& val = a->keyAt(_i);
             if (b->keys.find(val) == b->keys.end()) return Value(false);
         }
         return Value(true);
@@ -7072,7 +7069,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "issuperset() expects two Sets.");
         auto a = static_cast<ObjSet*>(self.asObj());
         auto b = static_cast<ObjSet*>(args[0].asObj());
-        for (size_t _i = 0; _i < b->elements.size(); ++_i) { if (!b->isAlive(_i)) continue; const auto& val = b->elements[_i];
+        for (size_t _i = 0; _i < b->storageSize(); ++_i) { if (!b->isAlive(_i)) continue; const Value& val = b->keyAt(_i);
             if (a->keys.find(val) == a->keys.end()) return Value(false);
         }
         return Value(true);
@@ -7085,7 +7082,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "isdisjoint() expects two Sets.");
         auto a = static_cast<ObjSet*>(self.asObj());
         auto b = static_cast<ObjSet*>(args[0].asObj());
-        for (size_t _i = 0; _i < a->elements.size(); ++_i) { if (!a->isAlive(_i)) continue; const auto& val = a->elements[_i];
+        for (size_t _i = 0; _i < a->storageSize(); ++_i) { if (!a->isAlive(_i)) continue; const Value& val = a->keyAt(_i);
             if (b->keys.find(val) != b->keys.end()) return Value(false);
         }
         return Value(true);
@@ -7111,8 +7108,8 @@ void BuiltinRegistry::registerSetFunctions() {
         auto s = static_cast<ObjSet*>(self.asObj());
         std::vector<Value> values;
         values.reserve(s->liveSize());
-        for (size_t i = 0; i < s->elements.size(); ++i) {
-            if (s->isAlive(i)) values.push_back(s->elements[i]);
+        for (size_t i = 0; i < s->storageSize(); ++i) {
+            if (s->isAlive(i)) values.push_back(s->keyAt(i));
         }
         int n = static_cast<int>(values.size());
         if (n > 20)
@@ -7129,14 +7126,12 @@ void BuiltinRegistry::registerSetFunctions() {
             for (int i = 0; i < n; ++i) {
                 if (mask & (1 << i)) {
                     sub->keys.insert(raw[i]);
-                    sub->elements.push_back(raw[i]);
                 }
             }
             sub->is_frozen = true;
             sub->is_hashable_cached = true;
             Value subVal(sub);
             result->keys.insert(subVal);
-            result->elements.push_back(subVal);
         }
         return Value(result);
     };
@@ -7652,8 +7647,7 @@ void BuiltinRegistry::registerCAS() {
         GcObjGuard guard(d);
         for (const auto& kv : SymAssume::list()) {
             Value key(kv.first);
-            d->keyMap[key] = d->elements.size();
-            d->elements.push_back({key, Value(std::string(SymAssume::tagName(kv.second)))});
+            d->set(key, Value(std::string(SymAssume::tagName(kv.second))));
         }
         return Value(d);
     }, {});

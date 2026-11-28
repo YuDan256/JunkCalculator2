@@ -103,211 +103,6 @@ namespace jc {
     inline std::unordered_map<std::string, ObjString*> g_internedStrings;
     ObjString* internString(const std::string& str);
 
-    // Reentrancy-safe key index for ObjDict.  Hash values are cached so rehash
-    // never calls user __hash__; lookups restart when a callback changes the
-    // table version.
-    // Hash index over keys owned by a container. The table never stores values;
-    // Owner exposes keyAt(i), isAlive(i), setAlive(i) and storageSize().
-    template<class Owner>
-    class KeyTable {
-    public:
-        enum class BucketState : uint8_t { Empty = 0, Used = 1, Tomb = 2 };
-        struct Bucket {
-            uint64_t hash = 0;
-            int32_t element = -1;
-            BucketState state = BucketState::Empty;
-        };
-        struct Iterator {
-            size_t second = 0;
-            bool atEnd = true;
-            size_t slot = 0;
-            Iterator* operator->() { return this; }
-            const Iterator* operator->() const { return this; }
-            bool operator==(const Iterator& other) const {
-                return atEnd == other.atEnd && (atEnd || second == other.second);
-            }
-            bool operator!=(const Iterator& other) const { return !(*this == other); }
-        };
-        struct Ref {
-            KeyTable* index = nullptr;
-            const Value* key = nullptr;
-            Ref& operator=(size_t element) {
-                index->setIndex(*key, element);
-                return *this;
-            }
-        };
-
-        explicit KeyTable(Owner* owner = nullptr) : owner_(owner) {}
-        Iterator end() const { return Iterator{}; }
-        Iterator find(const Value& key) const {
-            Value lookupKey = key;
-            GcValueGuard guard(lookupKey);
-            uint64_t hash = static_cast<uint64_t>(ValueHasher{}(lookupKey));
-            for (;;) {
-                if (buckets_.empty()) return Iterator{};
-                uint64_t version = version_;
-                const size_t mask = buckets_.size() - 1;
-                size_t pos = static_cast<size_t>(hash) & mask;
-                for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-                    if (version_ != version) break;
-                    Bucket bucket = buckets_[pos];
-                    if (bucket.state == BucketState::Empty) return Iterator{};
-                    if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                        Value candidate = owner_->keyAt(static_cast<size_t>(bucket.element));
-                        GcValueGuard candidateGuard(candidate);
-                        bool equal = ValueEqual{}(lookupKey, candidate);
-                        if (version_ != version) break;
-                        if (equal) return Iterator{static_cast<size_t>(bucket.element), false, pos};
-                    }
-                    pos = (pos + 1) & mask;
-                }
-                if (version_ == version) return Iterator{};
-            }
-        }
-        Iterator findHashed(uint64_t hash) const {
-            if (buckets_.empty()) return Iterator{};
-            const size_t mask = buckets_.size() - 1;
-            size_t pos = static_cast<size_t>(hash) & mask;
-            for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-                const Bucket& bucket = buckets_[pos];
-                if (bucket.state == BucketState::Empty) return Iterator{};
-                if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                    return Iterator{static_cast<size_t>(bucket.element), false, pos};
-                }
-                pos = (pos + 1) & mask;
-            }
-            return Iterator{};
-        }
-        Iterator nextHashed(Iterator it, uint64_t hash) const {
-            if (buckets_.empty() || it.atEnd) return Iterator{};
-            const size_t mask = buckets_.size() - 1;
-            size_t pos = (it.slot + 1) & mask;
-            for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-                const Bucket& bucket = buckets_[pos];
-                if (bucket.state == BucketState::Empty) return Iterator{};
-                if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                    return Iterator{static_cast<size_t>(bucket.element), false, pos};
-                }
-                pos = (pos + 1) & mask;
-            }
-            return Iterator{};
-        }
-        void insertHashed(const Value& key, size_t element, uint64_t hash) {
-            (void)key;
-            ensureCapacity(1);
-            if (hashes_.size() <= element) hashes_.resize(element + 1, 0);
-            owner_->setAlive(element);
-            hashes_[element] = hash;
-            insertHash(hash, element);
-            live_++;
-            version_++;
-        }
-        void insert(const Value& key) {
-            if (!find(key).atEnd) return;
-            uint64_t hash = static_cast<uint64_t>(ValueHasher{}(key));
-            insertHashed(key, owner_->storageSize(), hash);
-        }
-        void setIndex(const Value& key, size_t element) {
-            if (!find(key).atEnd) return;
-            uint64_t hash = static_cast<uint64_t>(ValueHasher{}(key));
-            insertHashed(key, element, hash);
-        }
-        Ref operator[](const Value& key) { return Ref{this, &key}; }
-        void erase(const Iterator& it) {
-            if (it.atEnd) return;
-            const size_t element = it.second;
-            owner_->clearAlive(element);
-            bool removed = false;
-            if (it.slot < buckets_.size()) {
-                Bucket& bucket = buckets_[it.slot];
-                if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
-                    bucket.state = BucketState::Tomb;
-                    bucket.element = -1;
-                    bucket.hash = 0;
-                    live_--;
-                    tombstones_++;
-                    removed = true;
-                }
-            }
-            if (!removed) {
-                for (auto& bucket : buckets_) {
-                    if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
-                        bucket.state = BucketState::Tomb;
-                        bucket.element = -1;
-                        bucket.hash = 0;
-                        live_--;
-                        tombstones_++;
-                        break;
-                    }
-                }
-            }
-            version_++;
-        }
-        void erase(const Value& key) {
-            auto it = find(key);
-            if (!it.atEnd) erase(it);
-        }
-        void clear() { buckets_.clear(); hashes_.clear(); live_ = 0; tombstones_ = 0; version_++; }
-        void reserve(size_t count) { if (count) rehash(count, false); }
-        size_t size() const { return live_; }
-        uint64_t version() const { return version_; }
-        void compactIfNeeded() {
-            const size_t total = owner_->storageSize();
-            if (total > live_ * 2 + 8) rehash(total + 8, false);
-        }
-
-    private:
-        Owner* owner_;
-        std::vector<Bucket> buckets_;
-        std::vector<uint64_t> hashes_;
-        uint64_t version_ = 0;
-        uint32_t live_ = 0;
-        uint32_t tombstones_ = 0;
-
-        void insertHash(uint64_t hash, size_t element) {
-            const size_t mask = buckets_.size() - 1;
-            size_t pos = static_cast<size_t>(hash) & mask;
-            size_t tomb = static_cast<size_t>(-1);
-            for (;;) {
-                Bucket& bucket = buckets_[pos];
-                if (bucket.state == BucketState::Empty) {
-                    size_t target = tomb == static_cast<size_t>(-1) ? pos : tomb;
-                    buckets_[target] = {hash, static_cast<int32_t>(element), BucketState::Used};
-                    if (tomb != static_cast<size_t>(-1)) tombstones_--;
-                    return;
-                }
-                if (bucket.state == BucketState::Tomb && tomb == static_cast<size_t>(-1)) tomb = pos;
-                pos = (pos + 1) & mask;
-            }
-        }
-        void ensureCapacity(size_t extra) {
-            if (buckets_.empty()) { rehash(8, false); return; }
-            const size_t need = static_cast<size_t>(live_) + tombstones_ + extra;
-            if (need * 4 >= buckets_.size() * 3) rehash(need * 2 + 8, false);
-        }
-        void rehash(size_t capacity, bool compact) {
-            (void)compact;
-            size_t cap = 8;
-            while (cap < capacity) cap <<= 1;
-            std::vector<Bucket> next(cap);
-            for (size_t i = 0; i < owner_->storageSize(); ++i) {
-                if (!owner_->isAlive(i)) continue;
-                uint64_t hash = i < hashes_.size() ? hashes_[i] : 0;
-                size_t pos = static_cast<size_t>(hash) & (cap - 1);
-                while (next[pos].state == BucketState::Used) pos = (pos + 1) & (cap - 1);
-                next[pos] = {hash, static_cast<int32_t>(i), BucketState::Used};
-            }
-            buckets_.swap(next);
-            tombstones_ = 0;
-            version_++;
-        }
-    };
-
-    class DictKeyIndex : public KeyTable<ObjDict> {
-    public:
-        using KeyTable<ObjDict>::KeyTable;
-    };
-
     struct ObjTypeDef;
     inline std::unordered_map<std::string, ObjTypeDef*> g_internedTypes;
     ObjTypeDef* internType(std::vector<std::variant<BuiltinType, ObjClass*>> types);
@@ -1654,36 +1449,236 @@ namespace jc {
         void clear() override { checkModify(); clearTotal(); }
         void clearTotal() override { vec.clear(); }
     };
+
+    // 键表：自持 key、活性与缓存哈希；dict 的值放在同索引的平行数组里。
+    //
+    // 哈希值缓存下来，rehash 绝不调用用户 __hash__；回调改动表版本时查找重新开始。
+    // 元素槽只追加、删除只打墓碑并保留索引，因此一次挂起的查找可以持有一个索引。
+    class KeyTable {
+    public:
+        enum class BucketState : uint8_t { Empty = 0, Used = 1, Tomb = 2 };
+        struct Bucket {
+            uint64_t hash = 0;
+            int32_t element = -1;
+            BucketState state = BucketState::Empty;
+        };
+        struct Iterator {
+            size_t second = 0;
+            bool atEnd = true;
+            size_t slot = 0;
+            Iterator* operator->() { return this; }
+            const Iterator* operator->() const { return this; }
+            bool operator==(const Iterator& other) const {
+                return atEnd == other.atEnd && (atEnd || second == other.second);
+            }
+            bool operator!=(const Iterator& other) const { return !(*this == other); }
+        };
+
+        explicit KeyTable() = default;
+        Iterator end() const { return Iterator{}; }
+
+        size_t storageSize() const { return keys_.size(); }
+        const Value& keyAt(size_t i) const { return keys_[i]; }
+        bool isAlive(size_t i) const { return i < alive_.size() && alive_[i] != 0; }
+        uint64_t version() const { return version_; }
+
+        Iterator find(const Value& key) const {
+            Value lookupKey = key;
+            GcValueGuard guard(lookupKey);
+            uint64_t hash = static_cast<uint64_t>(ValueHasher{}(lookupKey));
+            return findWithHash(lookupKey, hash);
+        }
+        Iterator findHashed(uint64_t hash) const {
+            if (buckets_.empty()) return Iterator{};
+            const size_t mask = buckets_.size() - 1;
+            size_t pos = static_cast<size_t>(hash) & mask;
+            for (size_t probes = 0; probes < buckets_.size(); ++probes) {
+                const Bucket& bucket = buckets_[pos];
+                if (bucket.state == BucketState::Empty) return Iterator{};
+                if (bucket.state == BucketState::Used && bucket.hash == hash) {
+                    return Iterator{static_cast<size_t>(bucket.element), false, pos};
+                }
+                pos = (pos + 1) & mask;
+            }
+            return Iterator{};
+        }
+        Iterator nextHashed(Iterator it, uint64_t hash) const {
+            if (buckets_.empty() || it.atEnd) return Iterator{};
+            const size_t mask = buckets_.size() - 1;
+            size_t pos = (it.slot + 1) & mask;
+            for (size_t probes = 0; probes < buckets_.size(); ++probes) {
+                const Bucket& bucket = buckets_[pos];
+                if (bucket.state == BucketState::Empty) return Iterator{};
+                if (bucket.state == BucketState::Used && bucket.hash == hash) {
+                    return Iterator{static_cast<size_t>(bucket.element), false, pos};
+                }
+                pos = (pos + 1) & mask;
+            }
+            return Iterator{};
+        }
+        // 追加一个槽位；键已存在时不新增。返回元素索引，inserted 报告是否新增。
+        size_t insertOrFind(const Value& key, bool& inserted) {
+            Value stored = key;
+            GcValueGuard guard(stored);
+            uint64_t hash = static_cast<uint64_t>(ValueHasher{}(stored));
+            Iterator it = findWithHash(stored, hash);
+            if (!it.atEnd) { inserted = false; return it.second; }
+            // 先扩容再落槽：rehash 只收已存在的活元素，否则新槽会被收一次、
+            // insertHash 再插一次，同一元素出现两个 bucket，删除只墓碑掉一个。
+            ensureCapacity(1);
+            size_t element = keys_.size();
+            keys_.push_back(stored);
+            alive_.push_back(1);
+            hashes_.push_back(hash);
+            insertHash(hash, element);
+            live_++;
+            version_++;
+            inserted = true;
+            return element;
+        }
+        void erase(const Iterator& it) {
+            if (it.atEnd) return;
+            const size_t element = it.second;
+            if (element < alive_.size()) alive_[element] = 0;
+            bool removed = false;
+            if (it.slot < buckets_.size()) {
+                Bucket& bucket = buckets_[it.slot];
+                if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
+                    bucket.state = BucketState::Tomb;
+                    bucket.element = -1;
+                    bucket.hash = 0;
+                    live_--;
+                    tombstones_++;
+                    removed = true;
+                }
+            }
+            if (!removed) {
+                for (auto& bucket : buckets_) {
+                    if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
+                        bucket.state = BucketState::Tomb;
+                        bucket.element = -1;
+                        bucket.hash = 0;
+                        live_--;
+                        tombstones_++;
+                        break;
+                    }
+                }
+            }
+            version_++;
+        }
+        void erase(const Value& key) {
+            auto it = find(key);
+            if (!it.atEnd) erase(it);
+        }
+        // 集合语义的插入：键已存在时什么也不做。
+        void insert(const Value& key) { bool inserted = false; insertOrFind(key, inserted); }
+        void clear() { keys_.clear(); alive_.clear(); hashes_.clear(); buckets_.clear(); live_ = 0; tombstones_ = 0; version_++; }
+        void reserve(size_t count) { if (count) rehash(count); }
+        size_t size() const { return live_; }
+        void compactIfNeeded() {
+            const size_t total = keys_.size();
+            if (total > live_ * 2 + 8) rehash(total + 8);
+        }
+
+    private:
+        std::vector<Value> keys_;
+        std::vector<uint8_t> alive_;
+        std::vector<uint64_t> hashes_;
+        std::vector<Bucket> buckets_;
+        uint64_t version_ = 0;
+        uint32_t live_ = 0;
+        uint32_t tombstones_ = 0;
+
+        // 按已算好的哈希做一次完整比较；版本在回调中改变时重头再找。
+        Iterator findWithHash(const Value& lookupKey, uint64_t hash) const {
+            for (;;) {
+                if (buckets_.empty()) return Iterator{};
+                uint64_t version = version_;
+                const size_t mask = buckets_.size() - 1;
+                size_t pos = static_cast<size_t>(hash) & mask;
+                for (size_t probes = 0; probes < buckets_.size(); ++probes) {
+                    if (version_ != version) break;
+                    Bucket bucket = buckets_[pos];
+                    if (bucket.state == BucketState::Empty) return Iterator{};
+                    if (bucket.state == BucketState::Used && bucket.hash == hash) {
+                        Value candidate = keys_[static_cast<size_t>(bucket.element)];
+                        GcValueGuard candidateGuard(candidate);
+                        bool equal = ValueEqual{}(lookupKey, candidate);
+                        if (version_ != version) break;
+                        if (equal) return Iterator{static_cast<size_t>(bucket.element), false, pos};
+                    }
+                    pos = (pos + 1) & mask;
+                }
+                if (version_ == version) return Iterator{};
+            }
+        }
+
+        void insertHash(uint64_t hash, size_t element) {
+            const size_t mask = buckets_.size() - 1;
+            size_t pos = static_cast<size_t>(hash) & mask;
+            size_t tomb = static_cast<size_t>(-1);
+            for (;;) {
+                Bucket& bucket = buckets_[pos];
+                if (bucket.state == BucketState::Empty) {
+                    size_t target = tomb == static_cast<size_t>(-1) ? pos : tomb;
+                    buckets_[target] = {hash, static_cast<int32_t>(element), BucketState::Used};
+                    if (tomb != static_cast<size_t>(-1)) tombstones_--;
+                    return;
+                }
+                if (bucket.state == BucketState::Tomb && tomb == static_cast<size_t>(-1)) tomb = pos;
+                pos = (pos + 1) & mask;
+            }
+        }
+        void ensureCapacity(size_t extra) {
+            if (buckets_.empty()) { rehash(8); return; }
+            const size_t need = static_cast<size_t>(live_) + tombstones_ + extra;
+            if (need * 4 >= buckets_.size() * 3) rehash(need * 2 + 8);
+        }
+        void rehash(size_t capacity) {
+            size_t cap = 8;
+            while (cap < capacity) cap <<= 1;
+            std::vector<Bucket> next(cap);
+            for (size_t i = 0; i < keys_.size(); ++i) {
+                if (!isAlive(i)) continue;
+                uint64_t hash = i < hashes_.size() ? hashes_[i] : 0;
+                size_t pos = static_cast<size_t>(hash) & (cap - 1);
+                while (next[pos].state == BucketState::Used) pos = (pos + 1) & (cap - 1);
+                next[pos] = {hash, static_cast<int32_t>(i), BucketState::Used};
+            }
+            buckets_.swap(next);
+            tombstones_ = 0;
+            version_++;
+        }
+    };
+
+    class DictEntries;
+    class SetEntries;
+
     struct ObjDict : public Obj {
-        std::vector<std::pair<Value, Value>> elements;
-        std::vector<uint8_t> alive;
-        DictKeyIndex keyMap;
+        KeyTable keyMap;                // 键、活性与哈希
+        std::vector<Value> values;      // 与 keyMap 同索引
         bool is_frozen = false;
         mutable bool is_hashable_cached = false;
         mutable bool has_cached_hash = false;
         mutable size_t cached_hash = 0;
-        ObjDict() : keyMap(this) { type = ObjType::DICT; }
+        ObjDict() { type = ObjType::DICT; }
         void checkModify() const { if (is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen Dict."); }
         void clear() override { checkModify(); clearTotal(); }
-        void clearTotal() override { elements.clear(); alive.clear(); keyMap.clear(); }
+        void clearTotal() override { keyMap.clear(); values.clear(); }
         size_t liveSize() const { return keyMap.size(); }
-        bool isAlive(size_t i) const { return i < alive.size() && alive[i] != 0; }
-        const Value& keyAt(size_t i) const { return elements[i].first; }
-        void setAlive(size_t i) { if (alive.size() <= i) alive.resize(i + 1, 0); alive[i] = 1; }
-        void clearAlive(size_t i) { if (i < alive.size()) alive[i] = 0; }
-        size_t storageSize() const { return elements.size(); }
+        size_t storageSize() const { return keyMap.storageSize(); }
+        bool isAlive(size_t i) const { return keyMap.isAlive(i); }
+        const Value& keyAt(size_t i) const { return keyMap.keyAt(i); }
+        Value& valueAt(size_t i) { return values[i]; }
+        const Value& valueAt(size_t i) const { return values[i]; }
+        DictEntries entries() const;
         void set(const Value& key, const Value& val) {
             checkModify();
-            auto it = keyMap.find(key);
-            if (it != keyMap.end()) {
-                elements[it->second].second = val;
-            } else {
-                size_t idx = elements.size();
-                keyMap[key] = idx;
-                elements.push_back({key, val});
-                alive.push_back(1);
-                keyMap.compactIfNeeded();
-            }
+            bool inserted = false;
+            size_t idx = keyMap.insertOrFind(key, inserted);
+            if (inserted) values.push_back(val);
+            else values[idx] = val;
+            keyMap.compactIfNeeded();
         }
         void remove(const Value& key) {
             checkModify();
@@ -1698,37 +1693,26 @@ namespace jc {
         }
     };
 
-    class SetKeyIndex : public KeyTable<ObjSet> {
-    public:
-        using KeyTable<ObjSet>::KeyTable;
-    };
-
     struct ObjSet : public Obj {
-        std::vector<Value> elements;
-        std::vector<uint8_t> alive;
-        SetKeyIndex keys;
+        KeyTable keys;                  // 元素即键
         bool is_frozen = false;
         mutable bool is_hashable_cached = false;
         mutable bool has_cached_hash = false;
         mutable size_t cached_hash = 0;
-        ObjSet() : keys(this) { type = ObjType::SET; }
+        ObjSet() { type = ObjType::SET; }
         void checkModify() const { if (is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen Set."); }
         void clear() override { checkModify(); clearTotal(); }
-        void clearTotal() override { elements.clear(); alive.clear(); keys.clear(); }
+        void clearTotal() override { keys.clear(); }
         size_t liveSize() const { return keys.size(); }
-        bool isAlive(size_t i) const { return i < alive.size() && alive[i] != 0; }
-        const Value& keyAt(size_t i) const { return elements[i]; }
-        void setAlive(size_t i) { if (alive.size() <= i) alive.resize(i + 1, 0); alive[i] = 1; }
-        void clearAlive(size_t i) { if (i < alive.size()) alive[i] = 0; }
-        size_t storageSize() const { return elements.size(); }
+        size_t storageSize() const { return keys.storageSize(); }
+        bool isAlive(size_t i) const { return keys.isAlive(i); }
+        const Value& keyAt(size_t i) const { return keys.keyAt(i); }
+        SetEntries entries() const;
         void add(const Value& val) {
             checkModify();
-            if (keys.find(val) == keys.end()) {
-                keys.insert(val);
-                elements.push_back(val);
-                alive.push_back(1);
-                keys.compactIfNeeded();
-            }
+            bool inserted = false;
+            keys.insertOrFind(val, inserted);
+            keys.compactIfNeeded();
         }
         void remove(const Value& val) {
             checkModify();
@@ -1743,17 +1727,53 @@ namespace jc {
         }
         Value pop() {
             checkModify();
-            for (size_t i = elements.size(); i > 0; --i) {
+            for (size_t i = keys.storageSize(); i > 0; --i) {
                 size_t idx = i - 1;
-                if (!isAlive(idx)) continue;
-                Value result = elements[idx];
-                auto it = keys.find(result);
-                if (it != keys.end()) keys.erase(it);
+                if (!keys.isAlive(idx)) continue;
+                Value result = keys.keyAt(idx);
+                keys.erase(keys.find(result));
                 return result;
             }
             JC2_THROW(RuntimeError, "setPop() on empty Set.");
         }
     };
+
+    // range-for 视图：按原始槽位顺序遍历（含已删除槽位），不分配。
+    // 这个视图刻意与 len/for-in 不同：它复刻旧 elements 数组的遍历口径。
+    class DictEntries {
+    public:
+        struct It {
+            ObjDict* d = nullptr;
+            size_t i = 0;
+            std::pair<Value, Value> operator*() const { return {d->keyAt(i), d->values[i]}; }
+            It& operator++() { ++i; return *this; }
+            bool operator!=(const It& other) const { return i != other.i; }
+        };
+        explicit DictEntries(ObjDict* dict) : d(dict) {}
+        It begin() const { return It{d, 0}; }
+        It end() const { return It{d, d ? d->storageSize() : 0}; }
+    private:
+        ObjDict* d;
+    };
+
+    class SetEntries {
+    public:
+        struct It {
+            ObjSet* s = nullptr;
+            size_t i = 0;
+            Value operator*() const { return s->keyAt(i); }
+            It& operator++() { ++i; return *this; }
+            bool operator!=(const It& other) const { return i != other.i; }
+        };
+        explicit SetEntries(ObjSet* set) : s(set) {}
+        It begin() const { return It{s, 0}; }
+        It end() const { return It{s, s ? s->storageSize() : 0}; }
+    private:
+        ObjSet* s;
+    };
+
+    inline DictEntries ObjDict::entries() const { return DictEntries(const_cast<ObjDict*>(this)); }
+    inline SetEntries ObjSet::entries() const { return SetEntries(const_cast<ObjSet*>(this)); }
 
     inline Value operator*(const Value& lhs, const Value& rhs) {
         bool lIsInt = lhs.isInt32() || lhs.isBool();
@@ -1822,8 +1842,8 @@ namespace jc {
                 ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
                 ObjSet* res = GcHeap::get().allocate<ObjSet>();
                 GcObjGuard guard(res);
-                for (size_t _i = 0; _i < s1->elements.size(); ++_i) { if (!s1->isAlive(_i)) continue; const auto& v1 = s1->elements[_i];
-                    for (size_t _j = 0; _j < s2->elements.size(); ++_j) { if (!s2->isAlive(_j)) continue; const auto& v2 = s2->elements[_j];
+                for (size_t _i = 0; _i < s1->storageSize(); ++_i) { if (!s1->isAlive(_i)) continue; const Value& v1 = s1->keyAt(_i);
+                    for (size_t _j = 0; _j < s2->storageSize(); ++_j) { if (!s2->isAlive(_j)) continue; const Value& v2 = s2->keyAt(_j);
                         ObjList* pair = GcHeap::get().allocate<ObjList>();
                         pair->vec.push_back(v1);
                         pair->vec.push_back(v2);
@@ -2173,7 +2193,7 @@ namespace jc {
             ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
             ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
             ObjSet* res = GcHeap::get().allocate<ObjSet>();
-            for (size_t _i = 0; _i < s1->elements.size(); ++_i) { if (!s1->isAlive(_i)) continue; const auto& val = s1->elements[_i];
+            for (size_t _i = 0; _i < s1->storageSize(); ++_i) { if (!s1->isAlive(_i)) continue; const Value& val = s1->keyAt(_i);
                 if (s2->keys.find(val) != s2->keys.end()) {
                     res->add(val);
                 }
@@ -2256,8 +2276,8 @@ namespace jc {
             ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
             ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
             ObjSet* res = GcHeap::get().allocate<ObjSet>();
-            for (size_t _i = 0; _i < s1->elements.size(); ++_i) { if (!s1->isAlive(_i)) continue; const auto& val = s1->elements[_i]; res->add(val); }
-            for (size_t _i = 0; _i < s2->elements.size(); ++_i) { if (!s2->isAlive(_i)) continue; const auto& val = s2->elements[_i]; res->add(val); }
+            for (size_t _i = 0; _i < s1->storageSize(); ++_i) { if (!s1->isAlive(_i)) continue; const Value& val = s1->keyAt(_i); res->add(val); }
+            for (size_t _i = 0; _i < s2->storageSize(); ++_i) { if (!s2->isAlive(_i)) continue; const Value& val = s2->keyAt(_i); res->add(val); }
             return Value(res);
         }
         
@@ -2281,12 +2301,12 @@ namespace jc {
             ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
             ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
             ObjSet* res = GcHeap::get().allocate<ObjSet>();
-            for (size_t _i = 0; _i < s1->elements.size(); ++_i) { if (!s1->isAlive(_i)) continue; const auto& val = s1->elements[_i];
+            for (size_t _i = 0; _i < s1->storageSize(); ++_i) { if (!s1->isAlive(_i)) continue; const Value& val = s1->keyAt(_i);
                 if (s2->keys.find(val) == s2->keys.end()) {
                     res->add(val);
                 }
             }
-            for (size_t _i = 0; _i < s2->elements.size(); ++_i) { if (!s2->isAlive(_i)) continue; const auto& val = s2->elements[_i];
+            for (size_t _i = 0; _i < s2->storageSize(); ++_i) { if (!s2->isAlive(_i)) continue; const Value& val = s2->keyAt(_i);
                 if (s1->keys.find(val) == s1->keys.end()) {
                     res->add(val);
                 }
@@ -2526,7 +2546,7 @@ namespace jc {
                 if (dict->is_hashable_cached) return true;
                 RecursionGuard guard(visited, dict);
                 if (guard.isCycle) return true;
-                for (size_t _i = 0; _i < dict->elements.size(); ++_i) { if (!dict->isAlive(_i)) continue; const auto& [k, v] = dict->elements[_i];
+                for (size_t _i = 0; _i < dict->storageSize(); ++_i) { if (!dict->isAlive(_i)) continue; const Value& v = dict->values[_i];
                     try { if (!v.isHashable()) return false; } catch (...) { return false; }
                 }
                 dict->is_hashable_cached = true;
@@ -2538,7 +2558,7 @@ namespace jc {
                 if (set->is_hashable_cached) return true;
                 RecursionGuard guard(visited, set);
                 if (guard.isCycle) return true;
-                for (size_t _i = 0; _i < set->elements.size(); ++_i) { if (!set->isAlive(_i)) continue; const auto& v = set->elements[_i];
+                for (size_t _i = 0; _i < set->storageSize(); ++_i) { if (!set->isAlive(_i)) continue; const Value& v = set->keyAt(_i);
                     try { if (!v.isHashable()) return false; } catch (...) { return false; }
                 }
                 set->is_hashable_cached = true;
@@ -2772,10 +2792,10 @@ namespace jc {
                     if (std::find(comparingPairs.begin(), comparingPairs.end(), pair) != comparingPairs.end()) return true;
                     CompGuard guard(comparingPairs, pair);
                     bool eq = true;
-                    for (size_t _i = 0; _i < a->elements.size(); ++_i) { if (!a->isAlive(_i)) continue; const auto& [key, val] = a->elements[_i];
+                    for (size_t _i = 0; _i < a->storageSize(); ++_i) { if (!a->isAlive(_i)) continue; const Value& key = a->keyAt(_i); const Value& val = a->values[_i];
                         auto it = b->keyMap.find(key);
                         if (it == b->keyMap.end()) { eq = false; break; }
-                        try { if (!equals(val, b->elements[it->second].second)) { eq = false; break; } }
+                        try { if (!equals(val, b->values[it->second])) { eq = false; break; } }
                         catch (...) { eq = false; break; }
                     }
                     return eq;
@@ -2784,7 +2804,7 @@ namespace jc {
                     auto a = static_cast<ObjSet*>(lobj);
                     auto b = static_cast<ObjSet*>(robj);
                     if (a->liveSize() != b->liveSize()) return false;
-                    for (size_t _i = 0; _i < a->elements.size(); ++_i) { if (!a->isAlive(_i)) continue; const auto& val = a->elements[_i];
+                    for (size_t _i = 0; _i < a->storageSize(); ++_i) { if (!a->isAlive(_i)) continue; const Value& val = a->keyAt(_i);
                         if (b->keys.find(val) == b->keys.end()) return false;
                     }
                     return true;
@@ -3041,10 +3061,10 @@ namespace jc {
             ObjDict* d1 = static_cast<ObjDict*>(lhs.asObj());
             ObjDict* d2 = static_cast<ObjDict*>(rhs.asObj());
             ObjDict* res = GcHeap::get().allocate<ObjDict>();
-            for (size_t _i = 0; _i < d1->elements.size(); ++_i) { if (!d1->isAlive(_i)) continue; const auto& [k, v] = d1->elements[_i];
+            for (size_t _i = 0; _i < d1->storageSize(); ++_i) { if (!d1->isAlive(_i)) continue; const Value& k = d1->keyAt(_i); const Value& v = d1->values[_i];
                 res->set(k, v);
             }
-            for (size_t _i = 0; _i < d2->elements.size(); ++_i) { if (!d2->isAlive(_i)) continue; const auto& [k, v] = d2->elements[_i];
+            for (size_t _i = 0; _i < d2->storageSize(); ++_i) { if (!d2->isAlive(_i)) continue; const Value& k = d2->keyAt(_i); const Value& v = d2->values[_i];
                 res->set(k, v);
             }
             return Value(res);
@@ -3138,19 +3158,19 @@ namespace jc {
                 
                 if (rhs.isObjType(ObjType::SET)) {
                     ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
-                    for (size_t _i = 0; _i < d1->elements.size(); ++_i) { if (!d1->isAlive(_i)) continue; const auto& [k, v] = d1->elements[_i];
+                    for (size_t _i = 0; _i < d1->storageSize(); ++_i) { if (!d1->isAlive(_i)) continue; const Value& k = d1->keyAt(_i); const Value& v = d1->values[_i];
                         if (s2->keys.find(k) == s2->keys.end()) res->set(k, v);
                     }
                 } else if (rhs.isObjType(ObjType::LIST)) {
                     ObjList* l2 = static_cast<ObjList*>(rhs.asObj());
                     std::unordered_set<Value, ValueHasher, ValueEqual> toRemove;
                     for (const auto& k : l2->vec) toRemove.insert(k);
-                    for (size_t _i = 0; _i < d1->elements.size(); ++_i) { if (!d1->isAlive(_i)) continue; const auto& [k, v] = d1->elements[_i];
+                    for (size_t _i = 0; _i < d1->storageSize(); ++_i) { if (!d1->isAlive(_i)) continue; const Value& k = d1->keyAt(_i); const Value& v = d1->values[_i];
                         if (toRemove.find(k) == toRemove.end()) res->set(k, v);
                     }
                 } else if (rhs.isObjType(ObjType::DICT)) {
                     ObjDict* d2 = static_cast<ObjDict*>(rhs.asObj());
-                    for (size_t _i = 0; _i < d1->elements.size(); ++_i) { if (!d1->isAlive(_i)) continue; const auto& [k, v] = d1->elements[_i];
+                    for (size_t _i = 0; _i < d1->storageSize(); ++_i) { if (!d1->isAlive(_i)) continue; const Value& k = d1->keyAt(_i); const Value& v = d1->values[_i];
                         if (d2->keyMap.find(k) == d2->keyMap.end()) res->set(k, v);
                     }
                 }
@@ -3224,7 +3244,7 @@ namespace jc {
                 ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
                 ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
                 ObjSet* res = GcHeap::get().allocate<ObjSet>();
-                for (size_t _i = 0; _i < s1->elements.size(); ++_i) { if (!s1->isAlive(_i)) continue; const auto& val = s1->elements[_i];
+                for (size_t _i = 0; _i < s1->storageSize(); ++_i) { if (!s1->isAlive(_i)) continue; const Value& val = s1->keyAt(_i);
                     if (s2->keys.find(val) == s2->keys.end()) {
                         res->add(val);
                     }
@@ -3356,13 +3376,13 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             if (guard.isCycle) { os << "%{...}"; break; }
             os << "%{";
             size_t shown = 0;
-            for (size_t i = 0; i < dict->elements.size(); ++i) {
+            for (size_t i = 0; i < dict->storageSize(); ++i) {
                 if (!dict->isAlive(i)) continue;
                 if (!full && shown == kMaxPrintElements) { os << ", ..."; break; }
                 if (shown > 0) os << ", ";
-                try { printNested(dict->elements[i].first); } catch (...) { os << "?"; }
+                try { printNested(dict->keyAt(i)); } catch (...) { os << "?"; }
                 os << ": ";
-                try { printNested(dict->elements[i].second); } catch (...) { os << "?"; }
+                try { printNested(dict->values[i]); } catch (...) { os << "?"; }
                 ++shown;
             }
             os << "}";
@@ -3374,11 +3394,11 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             if (guard.isCycle) { os << "@{...}"; break; }
             os << "@{";
             size_t shown = 0;
-            for (size_t i = 0; i < set->elements.size(); ++i) {
+            for (size_t i = 0; i < set->storageSize(); ++i) {
                 if (!set->isAlive(i)) continue;
                 if (!full && shown == kMaxPrintElements) { os << ", ..."; break; }
                 if (shown > 0) os << ", ";
-                try { printNested(set->elements[i]); } catch (...) { os << "?"; }
+                try { printNested(set->keyAt(i)); } catch (...) { os << "?"; }
                 ++shown;
             }
             os << "}";
@@ -3690,7 +3710,7 @@ inline size_t ValueHasher::operator()(const Value& v) const {
             if (d->has_cached_hash) return d->cached_hash;
             size_t sz = d->liveSize();
             size_t seed = sipHash24(&sz, sizeof(size_t)) ^ 0x3B8E7A1F5D2C6049ULL;
-            for (size_t _i = 0; _i < d->elements.size(); ++_i) { if (!d->isAlive(_i)) continue; const auto& [k, val] = d->elements[_i];
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& val = d->values[_i];
                 size_t k_hash = ValueHasher{}(k);
                 size_t v_hash = ValueHasher{}(val);
                 size_t kv_hash = k_hash ^ (v_hash + 0x9e3779b9 + (k_hash << 6) + (k_hash >> 2));
@@ -3708,7 +3728,7 @@ inline size_t ValueHasher::operator()(const Value& v) const {
             if (s->has_cached_hash) return s->cached_hash;
             size_t sz = s->liveSize();
             size_t seed = sipHash24(&sz, sizeof(size_t)) ^ 0x5C9D2E4F1A8B7063ULL;
-            for (size_t _i = 0; _i < s->elements.size(); ++_i) { if (!s->isAlive(_i)) continue; const auto& e = s->elements[_i];
+            for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& e = s->keyAt(_i);
                 size_t h = ValueHasher{}(e);
                 h *= 0xBF58476D1CE4E5B9ULL;
                 h ^= h >> 31;
@@ -3788,13 +3808,15 @@ inline void GcHeap::markObj(Obj* obj) {
             break;
         }
         case ObjType::DICT: {
-            for (auto& [k, v] : static_cast<ObjDict*>(obj)->elements) {
-                markValue(k); markValue(v);
+            auto* d = static_cast<ObjDict*>(obj);
+            for (size_t i = 0; i < d->storageSize(); ++i) {
+                markValue(d->keyAt(i)); markValue(d->values[i]);
             }
             break;
         }
         case ObjType::SET: {
-            for (auto& v : static_cast<ObjSet*>(obj)->elements) markValue(v);
+            auto* s = static_cast<ObjSet*>(obj);
+            for (size_t i = 0; i < s->storageSize(); ++i) markValue(s->keyAt(i));
             break;
         }
         case ObjType::CLOSURE: {

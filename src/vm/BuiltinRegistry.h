@@ -203,7 +203,7 @@ namespace helpers {
             return true;
         }
         if (iterable.isObjType(ObjType::SET)) {
-            for (auto& e : static_cast<ObjSet*>(iterable.asObj())->elements) out.push_back(e);
+            for (const auto& e : static_cast<ObjSet*>(iterable.asObj())->entries()) out.push_back(e);
             return true;
         }
         if (iterable.isObjType(ObjType::REAL_MATRIX)) {

@@ -564,3 +564,16 @@ try {
            "wrong recursive __hash__ error: " + e.message)
 }
 }
+
+// Set membership uses the same explicit dunder continuation.
+{
+class SetContinuationKey {
+    k = 0
+    init(k) = { self.k = k }
+    __hash__() = self.k
+    __eq__(other) = self.k == other.k
+}
+s = @{SetContinuationKey(1)}
+assert(SetContinuationKey(1) in s, "custom set key membership must resume after __hash__/__eq__")
+assert(!(SetContinuationKey(2) in s), "missing custom set key must be false")
+}

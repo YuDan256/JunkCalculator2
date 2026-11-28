@@ -2407,6 +2407,79 @@ struct DictKeyContinuation : DunderContinuation {
         return result;
     }
 };
+
+struct SetKeyContinuation : DunderContinuation {
+    enum class Mode { Contains, Add, Remove };
+    ObjSet* set;
+    Value key;
+    Mode mode;
+    int phase = 0;
+    uint64_t hash = 0;
+    SetKeyIndex::Iterator it;
+    Value result = Value::none();
+
+    SetKeyContinuation(ObjSet* s, Value k, Mode m)
+        : set(s), key(std::move(k)), mode(m) {}
+
+    void mark() const override {
+        GcHeap::get().markObj(set);
+        GcHeap::get().markValue(key);
+        GcHeap::get().markValue(result);
+    }
+
+    Value finishFound() {
+        phase = 3;
+        if (mode == Mode::Contains) return Value(true);
+        if (mode == Mode::Remove) set->keys.erase(it);
+        return Value::none();
+    }
+
+    Value finishMissing() {
+        phase = 3;
+        if (mode == Mode::Contains) return Value(false);
+        if (mode == Mode::Add) {
+            size_t idx = set->elements.size();
+            set->elements.push_back(key);
+            set->alive.push_back(1);
+            set->keys.insertHashed(key, idx, hash);
+            set->keys.compactIfNeeded();
+        }
+        return Value::none();
+    }
+
+    Value scan() {
+        for (;;) {
+            if (it == set->keys.end()) return finishMissing();
+            Value candidate = set->elements[it->second];
+            phase = 2;
+            bool equal = Value::equals(key, candidate);
+            if (equal) return finishFound();
+            it = set->keys.nextHashed(it, hash);
+        }
+    }
+
+    Value start() {
+        hash = static_cast<uint64_t>(ValueHasher{}(key));
+        phase = 1;
+        it = set->keys.findHashed(hash);
+        return scan();
+    }
+
+    Value resume(Value dunderResult) override {
+        if (phase == 0) {
+            hash = static_cast<uint64_t>(ValueHasher{}(dunderResult));
+            phase = 1;
+            it = set->keys.findHashed(hash);
+            return scan();
+        }
+        if (phase == 2) {
+            if (dunderResult.truthy()) return finishFound();
+            it = set->keys.nextHashed(it, hash);
+            return scan();
+        }
+        return result;
+    }
+};
 } // namespace
 
 Value VM::callDunder(const Value& obj, ObjClosure* method, ObjClass* ownerClass, const std::vector<Value>& args) {
@@ -7244,6 +7317,24 @@ Value VM::run(int targetFrameDepth) {
                         helpers::spreadPositional(sp->value, spreadValues);
                         for (const auto& item : spreadValues) static_cast<ObjSet*>(setVal.asObj())->add(item);
                     } else {
+                        if (v.isInstance()) {
+                            auto cont = std::make_shared<SetKeyContinuation>(static_cast<ObjSet*>(setVal.asObj()), v, SetKeyContinuation::Mode::Add);
+                            currentDunderContinuation = cont;
+                            dunderSinkRegister = -1;
+                            dunderResumeIp = ip;
+                            try {
+                                cont->start();
+                                currentDunderContinuation.reset();
+                                dunderResumeIp = -1;
+                            } catch (const DunderRequest&) {
+                                throw;
+                            } catch (...) {
+                                currentDunderContinuation.reset();
+                                dunderResumeIp = -1;
+                                throw;
+                            }
+                            break;
+                        }
                         static_cast<ObjSet*>(setVal.asObj())->add(v);
                     }
                 } else {
@@ -8144,6 +8235,26 @@ Value VM::run(int targetFrameDepth) {
                     }
                 } else if (haystack.isObjType(ObjType::SET)) {
                     auto s = static_cast<ObjSet*>(haystack.asObj());
+                    if (needle.isInstance()) {
+                        auto cont = std::make_shared<SetKeyContinuation>(s, needle, SetKeyContinuation::Mode::Contains);
+                        currentDunderContinuation = cont;
+                        dunderSinkRegister = a;
+                        dunderResumeIp = ip;
+                        try {
+                            getReg(a) = cont->start();
+                            currentDunderContinuation.reset();
+                            dunderSinkRegister = -1;
+                            dunderResumeIp = -1;
+                        } catch (const DunderRequest&) {
+                            throw;
+                        } catch (...) {
+                            currentDunderContinuation.reset();
+                            dunderSinkRegister = -1;
+                            dunderResumeIp = -1;
+                            throw;
+                        }
+                        break;
+                    }
                     found = s->keys.find(needle) != s->keys.end();
                 } else if (haystack.isObjType(ObjType::REAL_MATRIX)) {
                     const auto& m = static_cast<ObjRealMatrix*>(haystack.asObj())->mat;

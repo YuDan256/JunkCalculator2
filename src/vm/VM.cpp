@@ -3908,8 +3908,14 @@ void VM::finishExceptionUnwind() {
         f->jitReturnSlot = Value::none();
         f->closure = nullptr;
         f->refParamsBase = -1;
+        f->dunderContinuation.reset();
         frameCount--;
     }
+    // An exception aborts any native operation that owned a continuation.
+    // The popped frames may still be referenced by the fixed frame array.
+    currentDunderContinuation.reset();
+    dunderSinkRegister = -1;
+    dunderResumeIp = -1;
     pendingCallRefs.clear();
     if (includeNamespaceStack.size() > handler.includeStackDepth) {
         includeNamespaceStack.resize(handler.includeStackDepth);

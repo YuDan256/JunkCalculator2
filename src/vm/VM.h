@@ -85,6 +85,7 @@ struct TaskFrameSnapshot {
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
     int dunderContinuationIndex = -1;
+    std::shared_ptr<DunderContinuation> dunderContinuation;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -131,6 +132,7 @@ struct CallFrame {
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
     int dunderContinuationIndex = -1;
+    std::shared_ptr<DunderContinuation> dunderContinuation;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -223,6 +225,9 @@ private:
     std::vector<PendingRef> pendingCallRefs;
     std::vector<ObjClosure*> deferStack;
     std::vector<std::shared_ptr<DunderContinuation>> activeContinuations;
+    std::shared_ptr<DunderContinuation> currentDunderContinuation;
+    int dunderSinkRegister = -1;
+    int dunderResumeIp = -1;
     void runDefersDownTo(int targetBase, Value* currentException = nullptr);
 
     std::unordered_map<std::string, NativeCallable> nativeBuiltins;

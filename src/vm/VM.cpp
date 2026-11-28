@@ -11736,6 +11736,22 @@ Value VM::opIsSubset(Value a, Value b) {
     JC2_THROW(TypeError, "'<:' requires types, classes, sets, or an instance with __subsets__.");
 }
 
+bool VM::needsResumableLookup(const Value& container, const Value& key) const {
+    if (container.isObjType(ObjType::SET)) {
+        return lookupNeedsContinuation(LookupContainer::Set, container, key);
+    }
+    return lookupNeedsContinuation(LookupContainer::Dict, container, key);
+}
+
+// JIT 守卫谓词：判断容器操作是否需要交给解释器的可恢复查找。纯查询，无副作用。
+uint64_t jc2_jit_lookup_needs(uint64_t container_bits, uint64_t key_bits) {
+    VM* vm = VM::activeVM;
+    if (!vm) return 0;
+    Value container = Value::fromRawBits(container_bits);
+    if (!container.isObjType(ObjType::DICT) && !container.isObjType(ObjType::SET)) return 0;
+    return vm->needsResumableLookup(container, Value::fromRawBits(key_bits)) ? 1 : 0;
+}
+
 uint64_t jc2_jit_in(uint64_t b_bits, uint64_t c_bits) {
     JIT_CALLOUT_TRY
     VM* vm = VM::activeVM;

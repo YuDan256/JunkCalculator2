@@ -409,6 +409,8 @@ public:
     Value importModule(const std::string& name) { return execImport(name); }
     std::pair<ObjClosure*, ObjClass*> findDunder(const Value& val, const std::string& name);
     Value callDunder(const Value& obj, ObjClosure* method, ObjClass* ownerClass, const std::vector<Value>& args);
+    // JIT 辅助：该容器操作是否需要交给解释器的可恢复路径。纯查询，无副作用。
+    bool needsResumableLookup(const Value& container, const Value& key) const;
     Value resumeTask(ObjTask* task, bool send, Value value);
     Value joinTask(ObjTask* task);
     void cancelTask(ObjTask* task);
@@ -709,6 +711,8 @@ inline std::deque<JitSuperInvokeInfo>& jitSuperInvokeInfos() {
 uint64_t jc2_jit_build_list(uint64_t* values, uint32_t count);
 uint64_t jc2_jit_build_dict(uint64_t* values, uint32_t count);
 uint64_t jc2_jit_build_set(uint64_t* values, uint32_t count);
+// JIT 守卫谓词：返回 1 表示该操作需要解释器的可恢复路径，调用方应去优化。
+uint64_t jc2_jit_lookup_needs(uint64_t container_bits, uint64_t key_bits);
 uint64_t jc2_jit_build_matrix(uint64_t* values, int total, uint32_t shapeIdx, const Chunk* chunk);
 uint64_t jc2_jit_build_slice(uint64_t start_bits, uint64_t stop_bits, uint64_t step_bits);
 uint64_t jc2_jit_build_class(uint32_t nameIdx, const Chunk* chunk, int isTrait);

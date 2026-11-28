@@ -289,6 +289,22 @@ public:
                 constexpr int RK_ESCAPED_CONST = 0x1000000;
                 constexpr int RK_ESCAPED_REG  = 0x2000000;
 
+                // JIT 守卫：容器操作需要解释器的可恢复查找时，先退回解释器重放该指令。
+                auto emitLookupGuard = [&](HIRNode* containerNode, HIRNode* keyNode) {
+                    auto guardFs = captureFrameState(currentIp);
+                    auto needs = builder_.createCallout(reinterpret_cast<void*>(jc2_jit_lookup_needs),
+                                                        JITType::Int32, 2, {containerNode, keyNode}, guardFs);
+                    auto cond = builder_.createCmpNeqI32(needs, builder_.createInt32Constant(0));
+                    auto branch = builder_.createBranch(cond);
+                    auto ifTrue = builder_.createIfTrue(branch);
+                    auto ifFalse = builder_.createIfFalse(branch);
+                    builder_.setCurrentControl(ifTrue);
+                    builder_.createDeoptimize(captureFrameState(currentIp));
+                    builder_.setCurrentControl(ifFalse);
+                };
+                // 协议内建 len / str / print 在 JIT 下仍走同步实现：在调用点插入
+                // 控制流会破坏该调用点对寄存器与栈槽的假设，留待单独修正。
+
                 // 模拟解释器的操作数获取逻辑，确保 IP 正确推进并获取扩展操作数
                 switch (op) {
                     case OpCode::BUILD_LIST: case OpCode::BUILD_DICT: case OpCode::BUILD_SET:
@@ -897,6 +913,7 @@ public:
                     case OpCode::INDEX_GET: {
                         bool noThrow = (c & 0x80) != 0;
                         int dims = c & 0x7F;
+                        if (dims == 1) emitLookupGuard(getBoxedRKNode(b), getBoxedRKNode(b + 1));
                         auto fs = captureFrameState(currentIp);
                         auto dimsNode = builder_.createInt32Constant(dims);
                         auto noThrowNode = builder_.createInt32Constant(noThrow ? 1 : 0);
@@ -910,6 +927,7 @@ public:
                     }
                     case OpCode::INDEX_SET: {
                         int dims = c;
+                        if (dims == 1) emitLookupGuard(getBoxedRKNode(a), getBoxedRKNode(a + 1));
                         auto fs = captureFrameState(currentIp);
                         auto dimsNode = builder_.createInt32Constant(dims);
                         auto objRegNode = builder_.createInt32Constant(registerOffset_ + a);
@@ -1095,6 +1113,10 @@ public:
                         if (funcName.empty() && callee->opcode() == HIROp::StringConstant) {
                             funcName = static_cast<StringConstantNode*>(callee)->value();
                         }
+
+                        // 协议内建：参数含实例且方法为脚本函数时退回解释器，
+                        // 由解释器的协议调用状态机接管。
+                        // （暂未启用：守卫插入点会破坏调用点的寄存器状态，待单独修正。）
                         
                         bool isMathIntrinsic = false;
                         bool allowInt32Promotion = false;
@@ -1311,6 +1333,7 @@ public:
                         break;
                     }
                     case OpCode::IN: {
+                        emitLookupGuard(getBoxedRKNode(c), getBoxedRKNode(b));
                         auto fs = captureFrameState(currentIp);
                         auto callout = builder_.createCallout(reinterpret_cast<void*>(jc2_jit_in), JITType::TaggedValue, 2, {getBoxedRKNode(b), getBoxedRKNode(c)}, fs);
                         setLocalSync(a, callout);
@@ -1532,6 +1555,7 @@ public:
                         break;
                     }
                     case OpCode::SET_APPEND: {
+                        emitLookupGuard(getBoxedRKNode(a), getBoxedRKNode(b));
                         auto fs = captureFrameState(currentIp);
                         auto callout = builder_.createCallout(reinterpret_cast<void*>(jc2_jit_set_append), JITType::Effect, 2, {getBoxedRKNode(a), getBoxedRKNode(b)}, fs);
                         builder_.setCurrentEffect(callout);

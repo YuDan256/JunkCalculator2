@@ -398,7 +398,7 @@ static void host_dict_remove(JC2_VMContext, JC2_ValueHandle dict, JC2_ValueHandl
 static size_t host_dict_size(JC2_VMContext, JC2_ValueHandle dict) {
     Value d = from_handle(dict);
     if (d.isObjType(ObjType::DICT)) {
-        return static_cast<ObjDict*>(d.asObj())->storageSize();
+        return static_cast<ObjDict*>(d.asObj())->liveSize();
     }
     return 0;
 }
@@ -688,7 +688,7 @@ static bool host_set_has(JC2_VMContext, JC2_ValueHandle set, JC2_ValueHandle val
 static size_t host_set_size(JC2_VMContext, JC2_ValueHandle set) {
     Value s = from_handle(set);
     if (s.isObjType(ObjType::SET)) {
-        return static_cast<ObjSet*>(s.asObj())->storageSize();
+        return static_cast<ObjSet*>(s.asObj())->liveSize();
     }
     return 0;
 }

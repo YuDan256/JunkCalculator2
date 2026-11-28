@@ -1757,19 +1757,20 @@ namespace jc {
         }
     };
 
-    // range-for 视图：按原始槽位顺序遍历（含已删除槽位），不分配。
-    // 这个视图刻意与 len/for-in 不同：它复刻旧 elements 数组的遍历口径。
+    // range-for 视图：按插入顺序遍历仍然存在的元素，跳过已删除槽位，不分配。
+    // 字典与集合的公开可见操作都必须经过这里，使删除后的元素对遍历完全不可见。
     class DictEntries {
     public:
         struct It {
             ObjDict* d = nullptr;
             size_t i = 0;
+            void skip() { while (d && i < d->storageSize() && !d->isAlive(i)) ++i; }
             std::pair<Value, Value> operator*() const { return {d->keyAt(i), d->values[i]}; }
-            It& operator++() { ++i; return *this; }
+            It& operator++() { ++i; skip(); return *this; }
             bool operator!=(const It& other) const { return i != other.i; }
         };
         explicit DictEntries(ObjDict* dict) : d(dict) {}
-        It begin() const { return It{d, 0}; }
+        It begin() const { It it{d, 0}; it.skip(); return it; }
         It end() const { return It{d, d ? d->storageSize() : 0}; }
     private:
         ObjDict* d;
@@ -1780,12 +1781,13 @@ namespace jc {
         struct It {
             ObjSet* s = nullptr;
             size_t i = 0;
+            void skip() { while (s && i < s->storageSize() && !s->isAlive(i)) ++i; }
             Value operator*() const { return s->keyAt(i); }
-            It& operator++() { ++i; return *this; }
+            It& operator++() { ++i; skip(); return *this; }
             bool operator!=(const It& other) const { return i != other.i; }
         };
         explicit SetEntries(ObjSet* set) : s(set) {}
-        It begin() const { return It{s, 0}; }
+        It begin() const { It it{s, 0}; it.skip(); return it; }
         It end() const { return It{s, s ? s->storageSize() : 0}; }
     private:
         ObjSet* s;

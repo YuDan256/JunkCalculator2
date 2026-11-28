@@ -1537,11 +1537,14 @@ void BuiltinRegistry::registerMatrixOps() {
         }
         if (self.isObjType(ObjType::SET)) {
             ObjSet* S = static_cast<ObjSet*>(self.asObj());
-            if (S->storageSize() == 0) return Value::fromInt32(0);
-            Value setSum = S->keyAt(0);
+            if (S->liveSize() == 0) return Value::fromInt32(0);
+            Value setSum = Value::none();
             GcValueGuard setSumGuard(setSum);
-            for (size_t i = 1; i < S->storageSize(); ++i) {
-                setSum = setSum + S->keyAt(i);
+            bool firstLive = true;
+            for (size_t i = 0; i < S->storageSize(); ++i) {
+                if (!S->isAlive(i)) continue;
+                if (firstLive) { setSum = S->keyAt(i); firstLive = false; }
+                else setSum = setSum + S->keyAt(i);
             }
             return setSum;
         }
@@ -1576,11 +1579,14 @@ void BuiltinRegistry::registerMatrixOps() {
         }
         if (self.isObjType(ObjType::SET)) {
             ObjSet* S = static_cast<ObjSet*>(self.asObj());
-            if (S->storageSize() == 0) return Value(1.0);
-            Value setProd = S->keyAt(0);
+            if (S->liveSize() == 0) return Value(1.0);
+            Value setProd = Value::none();
             GcValueGuard setProdGuard(setProd);
-            for (size_t i = 1; i < S->storageSize(); ++i) {
-                setProd = setProd * S->keyAt(i);
+            bool firstLive = true;
+            for (size_t i = 0; i < S->storageSize(); ++i) {
+                if (!S->isAlive(i)) continue;
+                if (firstLive) { setProd = S->keyAt(i); firstLive = false; }
+                else setProd = setProd * S->keyAt(i);
             }
             return setProd;
         }
@@ -2353,12 +2359,15 @@ void BuiltinRegistry::registerStatistics() {
         }
         if (self.isObjType(ObjType::SET)) {
             ObjSet* S = static_cast<ObjSet*>(self.asObj());
-            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute max of empty set.");
-            Value setMx = S->keyAt(0);
+            if (S->liveSize() == 0) JC2_THROW(MathError, "Cannot compute max of empty set.");
+            Value setMx = Value::none();
             GcValueGuard setMxGuard(setMx);
-            for (size_t i = 1; i < S->storageSize(); ++i) {
+            bool firstLive = true;
+            for (size_t i = 0; i < S->storageSize(); ++i) {
+                if (!S->isAlive(i)) continue;
                 Value v = S->keyAt(i);
-                if (VM::activeVM->compareValues(v, setMx) > 0) setMx = v;
+                if (firstLive) { setMx = v; firstLive = false; }
+                else if (VM::activeVM->compareValues(v, setMx) > 0) setMx = v;
             }
             return setMx;
         }
@@ -2395,12 +2404,15 @@ void BuiltinRegistry::registerStatistics() {
         }
         if (self.isObjType(ObjType::SET)) {
             ObjSet* S = static_cast<ObjSet*>(self.asObj());
-            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute min of empty set.");
-            Value setMn = S->keyAt(0);
+            if (S->liveSize() == 0) JC2_THROW(MathError, "Cannot compute min of empty set.");
+            Value setMn = Value::none();
             GcValueGuard setMnGuard(setMn);
-            for (size_t i = 1; i < S->storageSize(); ++i) {
+            bool firstLive = true;
+            for (size_t i = 0; i < S->storageSize(); ++i) {
+                if (!S->isAlive(i)) continue;
                 Value v = S->keyAt(i);
-                if (VM::activeVM->compareValues(v, setMn) < 0) setMn = v;
+                if (firstLive) { setMn = v; firstLive = false; }
+                else if (VM::activeVM->compareValues(v, setMn) < 0) setMn = v;
             }
             return setMn;
         }
@@ -2444,13 +2456,16 @@ void BuiltinRegistry::registerStatistics() {
         }
         if (self.isObjType(ObjType::SET)) {
             ObjSet* S = static_cast<ObjSet*>(self.asObj());
-            if (S->storageSize() == 0) JC2_THROW(MathError, "Cannot compute span of empty set.");
-            Value setMn = S->keyAt(0);
-            Value setMx = S->keyAt(0);
+            if (S->liveSize() == 0) JC2_THROW(MathError, "Cannot compute span of empty set.");
+            Value setMn = Value::none();
+            Value setMx = Value::none();
             GcValueGuard setSpanMnGuard(setMn);
             GcValueGuard setSpanMxGuard(setMx);
-            for (size_t i = 1; i < S->storageSize(); ++i) {
+            bool firstLive = true;
+            for (size_t i = 0; i < S->storageSize(); ++i) {
+                if (!S->isAlive(i)) continue;
                 Value v = S->keyAt(i);
+                if (firstLive) { setMn = v; setMx = v; firstLive = false; continue; }
                 if (VM::activeVM->compareValues(v, setMx) > 0) setMx = v;
                 if (VM::activeVM->compareValues(v, setMn) < 0) setMn = v;
             }
@@ -4144,8 +4159,9 @@ void BuiltinRegistry::registerDictFunctions() {
             }
             ObjDict* d = helpers::getDictMap(v, "dictMerge");
             std::vector<std::pair<Value, Value>> out;
-            out.reserve(d->storageSize());
+            out.reserve(d->liveSize());
             for (size_t i = 0; i < d->storageSize(); ++i) {
+                if (!d->isAlive(i)) continue;
                 out.push_back({d->keyAt(i), d->values[i]});
             }
             return out;

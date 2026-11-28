@@ -9,6 +9,7 @@ These instructions are loaded automatically for work in this repository. Follow 
 - For any code change, present the plan first and wait for explicit approval.
 - Do not ship a partial "first version" implementation.
 - Do not make minimal patches. Make the essential change that fixes the root cause.
+- Provide root-cause fixes; do not patch around the problem.
 - When a request is ambiguous, ask one focused question instead of guessing.
 - After a correction or revert, stop. Do not re-implement the same thing, add variants, or continue with adjacent work.
 

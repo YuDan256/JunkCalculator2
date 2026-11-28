@@ -5791,18 +5791,17 @@ void IRBuilder::visitDictLiteral(DictLiteral* expr) {
 }
 
 void IRBuilder::visitSetLiteral(SetLiteral* expr) {
-    IRNode* setNode = graph->createValueNode(IROp::SetInit);
-    link(setNode);
-    currentSeq = setNode;
+    std::vector<IRNode*> elements;
     for (auto& e : expr->elements) {
         e->accept(*this);
-        IRNode* appendNode = graph->createNode(IROp::SetAppend);
-        link(appendNode);
-        appendNode->addData(setNode);
-        appendNode->addData(lastValue);
-        currentSeq = appendNode;
+        elements.push_back(lastValue);
     }
-    lastValue = setNode;
+    IRNode* node = graph->createValueNode(IROp::BuildSet);
+    link(node);
+    for (auto* e : elements) node->addData(e);
+    node->payload1 = static_cast<uint32_t>(expr->elements.size());
+    currentSeq = node;
+    lastValue = node;
 }
 
 void IRBuilder::visitSliceExpr(SliceExpr* expr) {

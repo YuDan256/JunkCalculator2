@@ -133,9 +133,6 @@ namespace jc {
 
         explicit DictKeyIndex(ObjDict* owner) : owner_(owner) {}
         Iterator find(const Value& key) const;
-        Iterator findHashed(uint64_t hash) const;
-        Iterator nextHashed(Iterator it, uint64_t hash) const;
-        void insertHashed(const Value& key, size_t element, uint64_t hash);
         Iterator end() const { return Iterator{}; }
         Ref operator[](const Value& key) { return Ref{this, &key}; }
         void erase(const Iterator& it);
@@ -1576,48 +1573,6 @@ namespace jc {
         }
     }
 
-    inline DictKeyIndex::Iterator DictKeyIndex::findHashed(uint64_t hash) const {
-        if (buckets_.empty()) return Iterator{};
-        const size_t mask = buckets_.size() - 1;
-        size_t pos = static_cast<size_t>(hash) & mask;
-        for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-            const Bucket& bucket = buckets_[pos];
-            if (bucket.state == BucketState::Empty) return Iterator{};
-            if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                return Iterator{static_cast<size_t>(bucket.element), false, pos};
-            }
-            pos = (pos + 1) & mask;
-        }
-        return Iterator{};
-    }
-
-    inline DictKeyIndex::Iterator DictKeyIndex::nextHashed(Iterator it, uint64_t hash) const {
-        if (buckets_.empty() || it.atEnd) return Iterator{};
-        const size_t mask = buckets_.size() - 1;
-        size_t pos = (it.slot + 1) & mask;
-        for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-            const Bucket& bucket = buckets_[pos];
-            if (bucket.state == BucketState::Empty) return Iterator{};
-            if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                return Iterator{static_cast<size_t>(bucket.element), false, pos};
-            }
-            pos = (pos + 1) & mask;
-        }
-        return Iterator{};
-    }
-
-    inline void DictKeyIndex::insertHashed(const Value& key, size_t element, uint64_t hash) {
-        (void)key;
-        ensureCapacity(1);
-        if (hashes_.size() <= element) hashes_.resize(element + 1, 0);
-        if (owner_->alive.size() <= element) owner_->alive.resize(element + 1, 0);
-        owner_->alive[element] = 1;
-        hashes_[element] = hash;
-        insertHash(hash, element);
-        live_++;
-        version_++;
-    }
-
     inline void DictKeyIndex::setIndex(const Value& key, size_t element) {
         Value lookupKey = key;
         GcValueGuard lookupGuard(lookupKey);
@@ -1788,9 +1743,6 @@ namespace jc {
 
         explicit SetKeyIndex(ObjSet* owner) : owner_(owner) {}
         Iterator find(const Value& value) const;
-        Iterator findHashed(uint64_t hash) const;
-        Iterator nextHashed(Iterator it, uint64_t hash) const;
-        void insertHashed(const Value& value, size_t element, uint64_t hash);
         Iterator end() const { return Iterator{}; }
         void insert(const Value& value);
         void erase(const Iterator& it);
@@ -1889,49 +1841,8 @@ namespace jc {
         }
     }
 
-    inline SetKeyIndex::Iterator SetKeyIndex::findHashed(uint64_t hash) const {
-        if (buckets_.empty()) return Iterator{};
-        const size_t mask = buckets_.size() - 1;
-        size_t pos = static_cast<size_t>(hash) & mask;
-        for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-            const Bucket& bucket = buckets_[pos];
-            if (bucket.state == BucketState::Empty) return Iterator{};
-            if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                return Iterator{static_cast<size_t>(bucket.element), false, pos};
-            }
-            pos = (pos + 1) & mask;
-        }
-        return Iterator{};
-    }
-
-    inline SetKeyIndex::Iterator SetKeyIndex::nextHashed(Iterator it, uint64_t hash) const {
-        if (buckets_.empty() || it.atEnd) return Iterator{};
-        const size_t mask = buckets_.size() - 1;
-        size_t pos = (it.slot + 1) & mask;
-        for (size_t probes = 0; probes < buckets_.size(); ++probes) {
-            const Bucket& bucket = buckets_[pos];
-            if (bucket.state == BucketState::Empty) return Iterator{};
-            if (bucket.state == BucketState::Used && bucket.hash == hash) {
-                return Iterator{static_cast<size_t>(bucket.element), false, pos};
-            }
-            pos = (pos + 1) & mask;
-        }
-        return Iterator{};
-    }
-
-    inline void SetKeyIndex::insertHashed(const Value& value, size_t element, uint64_t hash) {
-        (void)value;
-        ensureCapacity(1);
-        if (hashes_.size() <= element) hashes_.resize(element + 1, 0);
-        if (owner_->alive.size() <= element) owner_->alive.resize(element + 1, 0);
-        owner_->alive[element] = 1;
-        hashes_[element] = hash;
-        insertHash(hash, element);
-        live_++;
-        version_++;
-    }
-
-    inline void SetKeyIndex::insert(const Value& value) {        Value lookupValue = value;
+    inline void SetKeyIndex::insert(const Value& value) {
+        Value lookupValue = value;
         GcValueGuard lookupGuard(lookupValue);
         if (!find(lookupValue).atEnd) return;
         uint64_t hash = static_cast<uint64_t>(ValueHasher{}(lookupValue));

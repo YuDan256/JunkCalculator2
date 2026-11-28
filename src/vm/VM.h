@@ -656,9 +656,6 @@ public:
     CallFrame* currentDebuggerFrame = nullptr;
 
     CallFrame* getCurrentFrame() { return frameCount > 0 ? &frames[frameCount - 1] : nullptr; }
-    bool canRequestDunder() const { return currentDunderContinuation != nullptr; }
-    [[noreturn]] void requestDunder(Value receiver, const std::string& method,
-                                    std::vector<Value> args);
     Value* getRegisters() { return registers; }
     
     void printProfileInfo();

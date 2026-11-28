@@ -405,3 +405,22 @@ class PrivateStaticSameName {
 assert(PrivateStaticSameName.getClass() == 7, "class.X must resolve private static")
 assert(PrivateStaticSameName().inst() == 9, "self.X() must resolve private instance method")
 }
+
+// Recursive __eq__ as a dict key must fail at the JC2 frame limit.
+{
+class RecursiveEqKey {
+    local n
+    init(n) = { self.n = n }
+    __hash__() = 1
+    __eq__(other) = self == other
+}
+d = %{}
+d[RecursiveEqKey(1)] = 1
+try {
+    d[RecursiveEqKey(2)] = 2
+    assert(false, "recursive __eq__ must exhaust JC2 frames")
+} catch (e) {
+    assert("CallFrame stack overflow" in e.message,
+           "wrong recursive __eq__ error: " + e.message)
+}
+}

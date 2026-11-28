@@ -536,3 +536,31 @@ test_private_const_is_protected()
 
 
 
+
+// Dict key dunders run on explicit NativeDunder frames.
+{
+class ContinuationKey {
+    k = 0
+    init(k) = { self.k = k }
+    __hash__() = self.k
+    __eq__(other) = self.k == other.k
+}
+d = %{}
+d[ContinuationKey(1)] = "one"
+assert(d[ContinuationKey(1)] == "one", "custom key lookup must resume after __hash__/__eq__")
+d[ContinuationKey(1)] = "updated"
+assert(d[ContinuationKey(1)] == "updated", "custom key update must resume after __hash__/__eq__")
+assert(throws(() => d[ContinuationKey(2)]), "missing custom key must still throw")
+
+class RecursiveHashKey {
+    __hash__() = hash(self)
+    __eq__(other) = false
+}
+try {
+    d[RecursiveHashKey()] = 1
+    assert(false, "recursive __hash__ must exhaust JC2 frames")
+} catch (e) {
+    assert("CallFrame stack overflow" in e.message,
+           "wrong recursive __hash__ error: " + e.message)
+}
+}

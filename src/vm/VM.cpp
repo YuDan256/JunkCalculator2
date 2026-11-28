@@ -2314,6 +2314,101 @@ Value VM::joinTask(ObjTask* task) {
     if (state->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
     return state->result;
 }
+[[noreturn]] void VM::requestDunder(Value receiver, const std::string& method,
+                                    std::vector<Value> args) {
+    if (!currentDunderContinuation) {
+        JC2_THROW(RuntimeError, "Dunder request without continuation.");
+    }
+    throw DunderRequest(std::move(receiver), method, std::move(args),
+                        currentDunderContinuation);
+}
+
+namespace {
+struct DictKeyContinuation : DunderContinuation {
+    VM* vm;
+    ObjDict* dict;
+    Value key;
+    Value value;
+    bool insert;
+    bool noThrow;
+    int phase = 0;
+    uint64_t hash = 0;
+    DictKeyIndex::Iterator it;
+    Value result = Value::none();
+
+    DictKeyContinuation(VM* vmPtr, ObjDict* d, Value k, Value v, bool ins, bool nt)
+        : vm(vmPtr), dict(d), key(std::move(k)), value(std::move(v)),
+          insert(ins), noThrow(nt) {}
+
+    void mark() const override {
+        GcHeap::get().markObj(dict);
+        GcHeap::get().markValue(key);
+        GcHeap::get().markValue(value);
+        GcHeap::get().markValue(result);
+    }
+
+    Value finishFound() {
+        if (insert) {
+            Value old = dict->elements[it->second].second;
+            vm->invalidateJITOnContainerReplace(old, value);
+            dict->elements[it->second].second = value;
+            phase = 3;
+            return Value::none();
+        }
+        phase = 3;
+        return dict->elements[it->second].second;
+    }
+
+    Value finishMissing() {
+        phase = 3;
+        if (!insert) {
+            if (noThrow) return Value::uninit();
+            JC2_THROW(RuntimeError, "Key '" + key.toRepr() + "' not found.");
+        }
+        size_t idx = dict->elements.size();
+        vm->invalidateJITOnContainerReplace(Value::none(), value);
+        dict->elements.push_back({key, value});
+        dict->alive.push_back(1);
+        dict->keyMap.insertHashed(key, idx, hash);
+        dict->keyMap.compactIfNeeded();
+        return Value::none();
+    }
+
+    Value scan() {
+        for (;;) {
+            if (it == dict->keyMap.end()) return finishMissing();
+            Value candidate = dict->elements[it->second].first;
+            phase = 2;
+            bool equal = Value::equals(key, candidate);
+            if (equal) return finishFound();
+            it = dict->keyMap.nextHashed(it, hash);
+        }
+    }
+
+    Value start() {
+        hash = static_cast<uint64_t>(ValueHasher{}(key));
+        phase = 1;
+        it = dict->keyMap.findHashed(hash);
+        return scan();
+    }
+
+    Value resume(Value dunderResult) override {
+        if (phase == 0) {
+            hash = static_cast<uint64_t>(ValueHasher{}(dunderResult));
+            phase = 1;
+            it = dict->keyMap.findHashed(hash);
+            return scan();
+        }
+        if (phase == 2) {
+            if (dunderResult.truthy()) return finishFound();
+            it = dict->keyMap.nextHashed(it, hash);
+            return scan();
+        }
+        return result;
+    }
+};
+} // namespace
+
 Value VM::callDunder(const Value& obj, ObjClosure* method, ObjClass* ownerClass, const std::vector<Value>& args) {
     std::vector<Value> rootedArgs = args;
     std::vector<std::unique_ptr<GcValueGuard>> guards;
@@ -7391,6 +7486,26 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (idx.isInstance()) {
+                            auto cont = std::make_shared<DictKeyContinuation>(this, dict, idx, Value::none(), false, noThrow);
+                            currentDunderContinuation = cont;
+                            dunderSinkRegister = a;
+                            dunderResumeIp = ip;
+                            try {
+                                getReg(a) = cont->start();
+                                currentDunderContinuation.reset();
+                                dunderSinkRegister = -1;
+                                dunderResumeIp = -1;
+                            } catch (const DunderRequest&) {
+                                throw;
+                            } catch (...) {
+                                currentDunderContinuation.reset();
+                                dunderSinkRegister = -1;
+                                dunderResumeIp = -1;
+                                throw;
+                            }
+                            break;
+                        }
                         auto it = dict->keyMap.find(idx);
                         if (it == dict->keyMap.end()) {
                             if (noThrow) result = Value::uninit();
@@ -7592,6 +7707,24 @@ Value VM::run(int targetFrameDepth) {
                     } else if (obj.isObjType(ObjType::DICT)) {
                         if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
                         auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (idx.isInstance()) {
+                            auto cont = std::make_shared<DictKeyContinuation>(this, dict, idx, val, true, false);
+                            currentDunderContinuation = cont;
+                            dunderSinkRegister = -1;
+                            dunderResumeIp = ip;
+                            try {
+                                cont->start();
+                                currentDunderContinuation.reset();
+                                dunderResumeIp = -1;
+                            } catch (const DunderRequest&) {
+                                throw;
+                            } catch (...) {
+                                currentDunderContinuation.reset();
+                                dunderResumeIp = -1;
+                                throw;
+                            }
+                            break;
+                        }
                         Value oldVal = Value::none();
                         auto dit = dict->keyMap.find(idx);
                         if (dit != dict->keyMap.end()) oldVal = dict->elements[dit->second].second;
@@ -9841,6 +9974,36 @@ Value VM::run(int targetFrameDepth) {
                 int retryRegister = -1;
                 int iterInitRegister = -1;
                 Value iterInitState;
+                if (frame->continuation == ProtocolContinuation::NativeDunder) {
+                    auto continuation = frame->dunderContinuation;
+                    frame->dunderContinuation.reset();
+                    currentDunderContinuation = continuation;
+                    Value resumed;
+                    try {
+                        resumed = continuation->resume(frameResult);
+                    } catch (const DunderRequest&) {
+                        throw;
+                    } catch (...) {
+                        currentDunderContinuation.reset();
+                        dunderSinkRegister = -1;
+                        dunderResumeIp = -1;
+                        throw;
+                    }
+                    CallFrame* caller = &frames[frameCount - 1];
+                    frame = caller;
+                    chunk = caller->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[caller->registerBase];
+                    ip = dunderResumeIp;
+                    caller->ip = ip;
+                    if (dunderSinkRegister >= 0) {
+                        getReg(dunderSinkRegister) = resumed;
+                    }
+                    currentDunderContinuation.reset();
+                    dunderSinkRegister = -1;
+                    dunderResumeIp = -1;
+                    break;
+                }
                 if (frame->continuation == ProtocolContinuation::Truthiness) {
                     frameResult = Value(evaluateTruthiness(frameResult));
                     frame->continuation = ProtocolContinuation::None;
@@ -9937,6 +10100,62 @@ Value VM::run(int targetFrameDepth) {
                         JC2_THROW(RuntimeError, "Unimplemented opcode " + std::to_string(static_cast<int>(op)));
                 }
             }
+        } catch (const DunderRequest& request) {
+            auto [method, owner] = findDunder(request.receiver, request.method);
+            if (!method || !method->isBytecode()) {
+                JC2_THROW(RuntimeError, "Dunder '" + request.method + "' is not callable.");
+            }
+            Invocation invocation;
+            invocation.fnIdx = method->compiledFnIndex;
+            invocation.closure = method;
+            invocation.self = request.receiver;
+            invocation.ownerClass = Value(owner);
+            invocation.args = request.args;
+            int depth;
+            try {
+                depth = pushInvocationFrame(invocation);
+            } catch (const ValueException& ex) {
+                currentDunderContinuation.reset();
+                dunderSinkRegister = -1;
+                dunderResumeIp = -1;
+                Value errVal = wrapException(nullptr, "Exception", ex.val);
+                if (!handleExceptionUnwind(&errVal)) {
+                    throw ValueException(errVal);
+                }
+                frame = &frames[frameCount - 1];
+                chunk = frame->chunk;
+                code = chunk->code.data();
+                frameRegs = &registers[frame->registerBase];
+                ip = frame->ip;
+                continue;
+            } catch (const Jc2Error& ex) {
+                currentDunderContinuation.reset();
+                dunderSinkRegister = -1;
+                dunderResumeIp = -1;
+                Value errVal = wrapException(ex.errorClass, ex.typeName, Value(ex.message));
+                if (!handleExceptionUnwind(&errVal)) {
+                    throw ValueException(errVal);
+                }
+                frame = &frames[frameCount - 1];
+                chunk = frame->chunk;
+                code = chunk->code.data();
+                frameRegs = &registers[frame->registerBase];
+                ip = frame->ip;
+                continue;
+            } catch (...) {
+                currentDunderContinuation.reset();
+                dunderSinkRegister = -1;
+                dunderResumeIp = -1;
+                throw;
+            }
+            frames[depth].continuation = ProtocolContinuation::NativeDunder;
+            frames[depth].dunderContinuation = request.continuation;
+            frame = &frames[depth];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+            continue;
         } catch (const EngineInterruptError&) {
             throw;
         } catch (const SilentUnwind&) {

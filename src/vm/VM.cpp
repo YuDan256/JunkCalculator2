@@ -5151,10 +5151,16 @@ struct VM::KeyLookup {
 
     Step finishFound() {
         if (kind == LookupContainer::Set) {
-            // 集合的命中：包含判断返回真；插入表示元素已存在，只做只读性检查。
+            ObjSet* s = set();
+            // 集合的命中：包含判断返回真；其余模式都返回容器自身，与原生方法一致。
             if (mode == LookupMode::Find) return done(Value(true));
-            set()->checkModify();
-            return done(Value::none());
+            s->checkModify();
+            if (mode != LookupMode::Insert) {
+                // 擦除与丢弃命中：按下标删除，不再按键重新比较一次。
+                s->keys.eraseElement(idx);
+                s->keys.compactIfNeeded();
+            }
+            return done(container);
         }
         ObjDict* d = dict();
         if (mode == LookupMode::Find) return done(d->values[idx]);
@@ -5167,12 +5173,17 @@ struct VM::KeyLookup {
 
     Step finishMissing() {
         if (kind == LookupContainer::Set) {
-            if (mode == LookupMode::Find) return done(Value(false));
             ObjSet* s = set();
+            if (mode == LookupMode::Find) return done(Value(false));
             s->checkModify();
-            s->keys.appendHashed(key, hash);
-            s->keys.compactIfNeeded();
-            return done(Value::none());
+            if (mode == LookupMode::Erase) {
+                JC2_THROW(RuntimeError, "Element " + key.toRepr() + " not found in Set.");
+            }
+            if (mode != LookupMode::Discard) {
+                s->keys.appendHashed(key, hash);
+                s->keys.compactIfNeeded();
+            }
+            return done(container);
         }
         ObjDict* d = dict();
         if (mode == LookupMode::Insert) {
@@ -9656,6 +9667,29 @@ Value VM::run(int targetFrameDepth) {
                 
                 int kwArgc = pendingKwArgc;
                 pendingKwArgc = 0;
+
+                // 原生集合方法 add/has/remove/discard：元素为实例时走可挂起查找，
+                // 否则 __eq__ 里的挂起会被原生调用的 C++ 栈吞掉。只接管单参数、
+                // 无关键字、非尾调用、非私有的形式，其余形式仍走原来的同步实现。
+                if (!isPrivate && !isTailCall && kwArgc == 0 && b == 1 &&
+                    getReg(a).isObjType(ObjType::SET)) {
+                    Value target = getReg(a);
+                    Value arg = getReg(a + 1);
+                    LookupMode lookupMode = LookupMode::Find;
+                    bool handled = true;
+                    if (methodName == "add") lookupMode = LookupMode::Insert;
+                    else if (methodName == "has") lookupMode = LookupMode::Find;
+                    else if (methodName == "remove") lookupMode = LookupMode::Erase;
+                    else if (methodName == "discard") lookupMode = LookupMode::Discard;
+                    else handled = false;
+                    if (handled && lookupNeedsContinuation(LookupContainer::Set, target, arg)) {
+                        frame->ip = ip;
+                        startKeyLookupFrame(frame, LookupContainer::Set, target, arg, Value::none(),
+                                            lookupMode, false, a, ip);
+                        break;
+                    }
+                }
+
                 execInvoke(a, b, kwArgc, c, isTailCall, -1, isPrivate, op_ip);
                 
                 if (isTailCall && frame->ip == prevIp) {

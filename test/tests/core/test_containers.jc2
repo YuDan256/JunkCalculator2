@@ -775,3 +775,35 @@ test_unused_subset_dispatches() = {
 }
 test_unused_subset_dispatches()
 
+// ── 原生集合方法的实例元素：add / has / remove / discard 走可挂起查找 ──
+test_set_native_methods_with_instances() = {
+    s = @{}
+    a = SetElemKey(10)
+    s.add(a)
+    assert(s.len() == 1, "add inserts an instance element")
+    assert(s.has(SetElemKey(10)), "has finds an equal instance element")
+    assert(!s.has(SetElemKey(11)), "has rejects a missing instance element")
+
+    s.add(SetElemKey(10))
+    assert(s.len() == 1, "add of an equal element is a no-op")
+
+    s.remove(SetElemKey(10))
+    assert(s.len() == 0, "remove erases an equal instance element")
+    threw = false
+    try { s.remove(SetElemKey(10)) } catch (e) { threw = true }
+    assert(threw, "remove of a missing element throws")
+
+    s.discard(SetElemKey(10))
+    assert(s.len() == 0, "discard of a missing element is silent")
+}
+test_set_native_methods_with_instances()
+
+test_set_native_has_is_resumable() = {
+    ref reentrant_set_key
+    reentrant_set_key = @{}
+    reentrant_set_key.add(SetReentrantKey(9))
+    assert(!reentrant_set_key.has(SetReentrantKey(9)), "native has uses the resumable lookup")
+    assert(reentrant_set_key.len() == 2, "write from __eq__ commits during native has")
+}
+test_set_native_has_is_resumable()
+

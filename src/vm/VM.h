@@ -361,7 +361,7 @@ private:
     // 实例元素的查找才走这条路，原始值仍走同步快路径。
     struct KeyLookup;
     enum class LookupContainer : uint8_t { Dict, Set };
-    enum class LookupMode : uint8_t { Find, Insert };
+    enum class LookupMode : uint8_t { Find, Insert, Erase, Discard };
     bool lookupNeedsContinuation(LookupContainer kind, const Value& container, const Value& key) const;
     void startKeyLookupFrame(CallFrame* frame, LookupContainer kind, const Value& container,
                              const Value& key, const Value& value, LookupMode mode,

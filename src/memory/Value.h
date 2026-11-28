@@ -1578,6 +1578,22 @@ namespace jc {
             auto it = find(key);
             if (!it.atEnd) erase(it);
         }
+        // 按下标擦除：供已经完成比较的查找使用，不再按键重新比较一次。
+        void eraseElement(size_t element) {
+            if (element >= alive_.size() || alive_[element] == 0) return;
+            alive_[element] = 0;
+            for (auto& bucket : buckets_) {
+                if (bucket.state == BucketState::Used && bucket.element == static_cast<int32_t>(element)) {
+                    bucket.state = BucketState::Tomb;
+                    bucket.element = -1;
+                    bucket.hash = 0;
+                    live_--;
+                    tombstones_++;
+                    break;
+                }
+            }
+            version_++;
+        }
         // 集合语义的插入：键已存在时什么也不做。
         void insert(const Value& key) { bool inserted = false; insertOrFind(key, inserted); }
         void clear() { keys_.clear(); alive_.clear(); hashes_.clear(); buckets_.clear(); live_ = 0; tombstones_ = 0; instanceKeys_ = 0; version_++; }

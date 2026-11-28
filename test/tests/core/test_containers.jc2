@@ -807,3 +807,19 @@ test_set_native_has_is_resumable() = {
 }
 test_set_native_has_is_resumable()
 
+// ── 全局 len / str 派发实例协议方法 ────────────────────────────────
+class SizedThing {
+    init(n) = { self.n = n }
+    __len__() = self.n
+    __str__() = "thing(" + str(self.n) + ")"
+}
+
+test_protocol_builtins_dispatch() = {
+    t = SizedThing(3)
+    assert(len(t) == 3, "len dispatches __len__")
+    assert(str(t) == "thing(3)", "str dispatches __str__")
+    assert(len(@[1, 2]) == 2, "len keeps the native path for lists")
+    assert(str(42) == "42", "str keeps the native path for scalars")
+}
+test_protocol_builtins_dispatch()
+

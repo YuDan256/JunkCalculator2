@@ -370,6 +370,13 @@ private:
     // （RETURN 与四种尾调用）都必须经过这里，否则挂起的查找会拿到空输入。
     void deliverToOperationOwner(const Value& result);
 
+    // 可恢复的协议调用：len / str / print。参数是实例且协议方法是脚本函数时，
+    // 由状态机接管；print 要等所有参数的 __str__ 完成后一次性输出。
+    struct ProtocolCall;
+    enum class ProtocolKind : uint8_t { Len, Str, Print };
+    void startProtocolCall(CallFrame* frame, ProtocolKind kind, const Value& target,
+                           std::vector<Value> items, int sinkRegister, int resumeIp);
+
 public:
     Value run(int targetFrameDepth = 0);
     void execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, int fbType, bool isPrivate = false, int opIp = -1);

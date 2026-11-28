@@ -32,6 +32,33 @@ enum class ProtocolContinuation : uint8_t {
     InvokeGetattr,
     UnpackSpread,
     ComparePredicate,
+    NativeDunder,
+};
+
+// Native code that needs a script dunder returns through this continuation
+// instead of calling back into run() on the C++ stack. Implementations own
+// their intermediate Values and must expose them to the GC.
+struct DunderContinuation {
+    virtual ~DunderContinuation() = default;
+    virtual Value resume(Value result) = 0;
+    virtual void mark() const = 0;
+};
+
+struct DunderRequest : public std::exception {
+    Value receiver;
+    std::string method;
+    std::vector<Value> args;
+    std::shared_ptr<DunderContinuation> continuation;
+
+    DunderRequest(Value receiver, std::string method,
+                  std::vector<Value> args,
+                  std::shared_ptr<DunderContinuation> continuation)
+        : receiver(std::move(receiver)), method(std::move(method)),
+          args(std::move(args)), continuation(std::move(continuation)) {}
+
+    const char* what() const noexcept override {
+        return "DunderRequest";
+    }
 };
 
 struct TaskExceptionHandler {
@@ -57,6 +84,7 @@ struct TaskFrameSnapshot {
     int yieldRegister = -1;
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
+    int dunderContinuationIndex = -1;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -102,6 +130,7 @@ struct CallFrame {
     int continuationCompareOp = 0;
     Value pendingReturnValue = Value::none();
     bool hasPendingReturn = false;
+    int dunderContinuationIndex = -1;
     int pendingDefers = 0;
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
@@ -193,6 +222,7 @@ private:
 
     std::vector<PendingRef> pendingCallRefs;
     std::vector<ObjClosure*> deferStack;
+    std::vector<std::shared_ptr<DunderContinuation>> activeContinuations;
     void runDefersDownTo(int targetBase, Value* currentException = nullptr);
 
     std::unordered_map<std::string, NativeCallable> nativeBuiltins;

@@ -2106,6 +2106,7 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         snap.jitReturnSlot = f->jitReturnSlot;
         snap.pendingReturnValue = f->pendingReturnValue;
         snap.hasPendingReturn = f->hasPendingReturn;
+        snap.dunderContinuationIndex = f->dunderContinuationIndex;
         snap.pendingDefers = f->pendingDefers;
         snap.deferRunActive = f->deferRunActive;
         snap.exceptionDeferFrame = f->exceptionDeferFrame;
@@ -2165,6 +2166,7 @@ void VM::restoreTaskFrames(ObjTask* task) {
         f.jitReturnSlot = snap.jitReturnSlot;
         f.pendingReturnValue = snap.pendingReturnValue;
         f.hasPendingReturn = snap.hasPendingReturn;
+        f.dunderContinuationIndex = snap.dunderContinuationIndex;
         f.pendingDefers = snap.pendingDefers;
         f.deferRunActive = snap.deferRunActive;
         f.exceptionDeferFrame = snap.exceptionDeferFrame;
@@ -4390,6 +4392,9 @@ VM::VM() {
         
         for (auto* closure : deferStack) {
             GcHeap::get().markObj(closure);
+        }
+        for (auto& continuation : activeContinuations) {
+            if (continuation) continuation->mark();
         }
         if (pendingExceptionUnwind.active) {
             GcHeap::get().markValue(pendingExceptionUnwind.error);

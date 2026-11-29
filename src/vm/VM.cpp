@@ -6531,6 +6531,8 @@ struct VM::CallbackOp {
     size_t index = 0;
     std::vector<Value> out;
     int count = 0;
+    Value acc;
+    bool haveAcc = false;
     bool awaitingCall = false;
     bool awaitingTruth = false;
 
@@ -6579,6 +6581,11 @@ struct VM::CallbackOp {
             }
             if (awaitingCall) {
                 awaitingCall = false;
+                if (kind == 5) {
+                    acc = input;
+                    ++index;
+                    continue;
+                }
                 if (kind == 0) {
                     out.push_back(input);
                     ++index;
@@ -6607,12 +6614,22 @@ struct VM::CallbackOp {
                 if (kind == 0 || kind == 1) return finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
+                if (kind == 5) {
+                    if (!haveAcc) JC2_THROW(RuntimeError, "reduce() on empty.");
+                    return done(acc);
+                }
                 return done(Value::fromInt32(count));
+            }
+            if (kind == 5 && !haveAcc) {
+                acc = items[index];
+                haveAcc = true;
+                ++index;
+                continue;
             }
             Step s;
             s.kind = StepKind::Suspend;
             s.callee = fn;
-            s.args = {items[index]};
+            s.args = (kind == 5) ? std::vector<Value>{acc, items[index]} : std::vector<Value>{items[index]};
             awaitingCall = true;
             return s;
         }
@@ -6620,7 +6637,7 @@ struct VM::CallbackOp {
 };
 
 std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args) {
-    if (args.size() != 1 || !args[0].isFunctionClosure()) return nullptr;
+    if (args.empty() || !args[0].isFunctionClosure()) return nullptr;
     auto fn = args[0].asFunction();
     if (!fn->isBytecode()) return nullptr;
     auto call = std::make_shared<CallbackOp>();
@@ -6628,6 +6645,10 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
     call->kind = kind;
     call->list = self;
     call->fn = fn;
+    if (kind == 5 && args.size() > 1 && !args[1].isUninit() && !args[1].isNone()) {
+        call->acc = args[1];
+        call->haveAcc = true;
+    }
     if (self.isObjType(ObjType::LIST)) {
         call->items = static_cast<ObjList*>(self.asObj())->vec;
     } else if (self.isObjType(ObjType::SET)) {

@@ -5095,10 +5095,10 @@ void BuiltinRegistry::registerHigherOrder() {
         Value initVal = !args[1].isUninit() ? args[1] : Value::none();
         return reduceCore(self, args[0], initVal);
     };
-    regMethod(VM::activeVM->listProto, "reduce", {"f", "init"}, reduceFn, 1);
-    regMethod(VM::activeVM->matrixProto, "reduce", {"f", "init"}, reduceFn, 1);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
     regMethod(VM::activeVM->stringProto, "reduce", {"f", "init"}, reduceFn, 1);
-    regMethod(VM::activeVM->setProto, "reduce", {"f", "init"}, reduceFn, 1);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
 
     auto iterateAndCheck = [this](const Value& argList, const Value& f, auto checkFn) -> Value {
         Value iterable = argList;

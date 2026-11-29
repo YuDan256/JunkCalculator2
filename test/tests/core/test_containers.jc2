@@ -1213,3 +1213,21 @@ test_set_callbacks_resume_inside_task() = {
     assert(job2.join() == 2, "set.countIf drives a suspending callback")
 }
 test_set_callbacks_resume_inside_task()
+
+cb_add(a, b) = { yield "r"; return a + b }
+
+test_reduce_resumes_inside_task() = {
+    job = spawn { return @[1, 2, 3].reduce(cb_add) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == 6, "reduce without an initial value")
+
+    job2 = spawn { return @[1, 2, 3].reduce(cb_add, 10) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == 16, "reduce with an initial value")
+
+    job3 = spawn { return @[].reduce(cb_add, 10) }
+    assert(job3.join() == 10, "reduce on an empty list with an initial value")
+}
+test_reduce_resumes_inside_task()

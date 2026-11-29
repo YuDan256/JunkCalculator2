@@ -1029,6 +1029,12 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return nullptr;
         };
     }
+    if (name == "assert") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.empty()) return nullptr;
+            return makeTruthinessOperation(3, args);
+        };
+    }
     if (name == "not") {
         nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
             if (args.size() != 1) return nullptr;
@@ -7043,10 +7049,11 @@ void VM::registerJoinOperation(ObjClosure* closure) {
 }
 struct VM::TruthinessOp {
     VM* vm = nullptr;
-    int kind = 0;   // 0 not / 1 and / 2 or
+    int kind = 0;   // 0 not / 1 and / 2 or / 3 assert
     std::vector<Value> values;
     size_t index = 0;
     bool awaiting = false;
+    std::string failMessage;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -7081,6 +7088,10 @@ struct VM::TruthinessOp {
     }
 
     Step apply(bool truth) {
+        if (kind == 3) {
+            if (!truth) JC2_THROW(RuntimeError, failMessage);
+            return done(true);
+        }
         if (kind == 0) return done(!truth);
         if (kind == 1) {
             if (!truth) return done(false);
@@ -7114,7 +7125,16 @@ std::shared_ptr<Continuation> VM::makeTruthinessOperation(int kind, const std::v
     auto call = std::make_shared<TruthinessOp>();
     call->vm = this;
     call->kind = kind;
-    call->values = args;
+    if (kind == 3) {
+        call->failMessage = "Assertion Failed";
+        if (args.size() > 1) {
+            if (args[1].isString()) call->failMessage += ": " + args[1].asString();
+            else call->failMessage += ": " + args[1].toString();
+        }
+        call->values = {args[0]};
+    } else {
+        call->values = args;
+    }
     auto op = std::make_shared<Continuation>();
     op->resume = [call](Value in) { return call->resume(std::move(in)); };
     op->mark = [call]() { call->mark(); };

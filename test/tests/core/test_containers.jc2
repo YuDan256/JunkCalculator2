@@ -1440,3 +1440,28 @@ test_language_truthiness_uses_async_bool() = {
     assert(job3.join() == "C3", "str renders __str__ across a suspension")
 }
 test_language_truthiness_uses_async_bool()
+
+class AssertProbe {
+    init(v) = { self.v = v }
+    __bool__() = { yield "b"; return self.v }
+}
+
+test_assert_uses_async_bool() = {
+    job = spawn { return assert(AssertProbe(1)) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == true, "assert passes after a suspending __bool__")
+
+    job2 = spawn {
+        try {
+            assert(AssertProbe(0), "zero is false")
+            return "no-throw"
+        } catch (e) {
+            return e.message
+        }
+    }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == "Assertion Failed: zero is false", "assert fails after a suspending __bool__")
+}
+test_assert_uses_async_bool()

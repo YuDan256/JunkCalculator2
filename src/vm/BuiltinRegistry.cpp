@@ -3608,7 +3608,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         }
         return expectContainer("unique");
     };
-    regMethod(VM::activeVM->listProto, "unique", {}, uniqueFn);
+    VM::activeVM->registerListUniqueOperation(regMethod(VM::activeVM->listProto, "unique", {}, uniqueFn));
 
     auto indexOfFn = [expectContainer, this](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6882,7 +6882,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "union() expects two Sets.");
         return self | args[0];
     };
-    regMethod(VM::activeVM->setProto, "union", {"b"}, setUnionFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "union", {"b"}, setUnionFn), 0);
 
     auto setIntersectFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6890,7 +6890,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "intersection() expects two Sets.");
         return self & args[0];
     };
-    regMethod(VM::activeVM->setProto, "intersection", {"b"}, setIntersectFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "intersection", {"b"}, setIntersectFn), 1);
 
     auto setDiffFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6907,7 +6907,7 @@ void BuiltinRegistry::registerSetFunctions() {
         }
         return Value(result);
     };
-    regMethod(VM::activeVM->setProto, "difference", {"b"}, setDiffFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "difference", {"b"}, setDiffFn), 2);
 
     auto setSymDiffFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6915,7 +6915,7 @@ void BuiltinRegistry::registerSetFunctions() {
             JC2_THROW(TypeError, "symDiff() expects two Sets.");
         return bitXor(self, args[0]);
     };
-    regMethod(VM::activeVM->setProto, "symDiff", {"b"}, setSymDiffFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "symDiff", {"b"}, setSymDiffFn), 3);
 
     // ═══ 集合关系谓词 ═══
     auto isSubsetFn = [](const std::vector<Value>& args) -> Value {
@@ -6929,7 +6929,7 @@ void BuiltinRegistry::registerSetFunctions() {
         }
         return Value(true);
     };
-    regMethod(VM::activeVM->setProto, "issubset", {"b"}, isSubsetFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "issubset", {"b"}, isSubsetFn), 4);
 
     auto isSupersetFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6942,7 +6942,7 @@ void BuiltinRegistry::registerSetFunctions() {
         }
         return Value(true);
     };
-    regMethod(VM::activeVM->setProto, "issuperset", {"b"}, isSupersetFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "issuperset", {"b"}, isSupersetFn), 5);
 
     auto isDisjointFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6955,7 +6955,7 @@ void BuiltinRegistry::registerSetFunctions() {
         }
         return Value(true);
     };
-    regMethod(VM::activeVM->setProto, "isdisjoint", {"b"}, isDisjointFn);
+    VM::activeVM->registerSetAlgebraOperation(regMethod(VM::activeVM->setProto, "isdisjoint", {"b"}, isDisjointFn), 6);
 
     // ═══ 笛卡尔积 ═══
     auto setProductFn = [](const std::vector<Value>& args) -> Value {

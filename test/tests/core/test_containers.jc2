@@ -1108,3 +1108,21 @@ test_list_has_resumes_inside_task() = {
 }
 
 test_list_has_resumes_inside_task()
+
+class SetAlgebraProbe {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(o) = { return isinstance(o, SetAlgebraProbe) && self.v == o.v }
+}
+
+test_set_algebra_and_unique_use_dunders() = {
+    s1 = @{SetAlgebraProbe(1), SetAlgebraProbe(2)}
+    s2 = @{SetAlgebraProbe(2), SetAlgebraProbe(3)}
+    assert(s1.union(s2).len() == 3, "union keeps distinct elements")
+    assert(s1.intersection(s2).len() == 1, "intersection finds the shared element")
+    assert(s1.difference(s2).len() == 1, "difference drops the shared element")
+    assert(s1.issubset(@{SetAlgebraProbe(1), SetAlgebraProbe(2), SetAlgebraProbe(3)}), "issubset")
+    assert(s1.isdisjoint(@{SetAlgebraProbe(9)}), "isdisjoint")
+    assert(@[SetAlgebraProbe(1), SetAlgebraProbe(1), SetAlgebraProbe(2)].unique().len() == 2, "unique dedupes via __eq__")
+}
+test_set_algebra_and_unique_use_dunders()

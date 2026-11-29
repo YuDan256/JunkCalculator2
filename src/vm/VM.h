@@ -386,6 +386,8 @@ private:
     struct ContainerInsertOp;
     struct ListContainsOp;
     struct ListScanOp;
+    struct SetAlgebraOp;
+    struct ListUniqueOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
 
@@ -407,6 +409,10 @@ public:
     std::shared_ptr<Continuation> makeListContainsOperation(const Value& list, const Value& needle);
     std::shared_ptr<Continuation> makeListScanOperation(int kind, const Value& list, const Value& needle);
     void registerListScanOperation(ObjClosure* closure, int kind);
+    std::shared_ptr<Continuation> makeSetAlgebraOperation(int kind, const Value& a, const Value& b);
+    void registerSetAlgebraOperation(ObjClosure* closure, int kind);
+    std::shared_ptr<Continuation> makeListUniqueOperation(const Value& list);
+    void registerListUniqueOperation(ObjClosure* closure);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

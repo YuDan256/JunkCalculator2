@@ -6136,6 +6136,278 @@ void VM::registerListScanOperation(ObjClosure* closure, int kind) {
         return makeListScanOperation(kind, self, args[0]);
     };
 }
+struct VM::SetAlgebraOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 union / 1 intersection / 2 difference / 3 symdiff / 4 subset / 5 superset / 6 disjoint
+    Value a;
+    Value b;
+    Value result;
+    std::vector<Value> keys;
+    std::vector<Value> others;
+    size_t index = 0;
+    bool insertPhase = false;
+    std::shared_ptr<KeyLookup> lookup;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(a);
+        heap.markValue(b);
+        heap.markValue(result);
+        for (auto& v : keys) heap.markValue(v);
+        for (auto& v : others) heap.markValue(v);
+        if (lookup) lookup->mark();
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step startInsert() {
+        lookup = std::make_shared<KeyLookup>(vm, LookupContainer::Set, result, keys[index],
+                                             Value::none(), LookupMode::Insert, false);
+        return lookup->resume(Value::none());
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (lookup) {
+                Step s = lookup->resume(std::move(input));
+                if (s.kind != StepKind::Done) return s;
+                bool hit = s.value.isBool() ? s.value.asBool() : false;
+                lookup.reset();
+                input = Value::none();
+                if (!insertPhase) {
+                    bool keep = false;
+                    if (kind == 0) keep = true;
+                    else if (kind == 1) keep = hit;
+                    else if (kind == 2) keep = !hit;
+                    else if (kind == 3) keep = !hit;
+                    else if (kind == 4) { if (!hit) return done(Value(false)); }
+                    else if (kind == 5) { if (!hit) return done(Value(false)); }
+                    else if (kind == 6) { if (hit) return done(Value(false)); }
+                    if (kind >= 4) { ++index; continue; }
+                    if (keep) {
+                        insertPhase = true;
+                        Step ins = startInsert();
+                        if (ins.kind != StepKind::Done) return ins;
+                        lookup.reset();
+                    }
+                    ++index;
+                    insertPhase = false;
+                    continue;
+                }
+                ++index;
+                insertPhase = false;
+                continue;
+            }
+            if (index >= keys.size()) {
+                if (kind >= 4) return done(Value(true));
+                return done(result);
+            }
+            if (others.empty()) {
+                insertPhase = true;
+                Step ins = startInsert();
+                if (ins.kind != StepKind::Done) return ins;
+                lookup.reset();
+                ++index;
+                insertPhase = false;
+                continue;
+            }
+            lookup = std::make_shared<KeyLookup>(vm, LookupContainer::Set, others[index], keys[index],
+                                                 Value::none(), LookupMode::Has, false);
+            Step s = lookup->resume(Value::none());
+            if (s.kind != StepKind::Done) return s;
+            lookup.reset();
+            bool hit = s.value.isBool() ? s.value.asBool() : false;
+            bool keep = (kind == 1) ? hit : !hit;
+            if (kind >= 4) {
+                if ((kind == 4 || kind == 5) && !hit) return done(Value(false));
+                if (kind == 6 && hit) return done(Value(false));
+                ++index;
+                continue;
+            }
+            if (keep) {
+                insertPhase = true;
+                Step ins = startInsert();
+                if (ins.kind != StepKind::Done) return ins;
+                lookup.reset();
+            }
+            ++index;
+            insertPhase = false;
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeSetAlgebraOperation(int kind, const Value& a, const Value& b) {
+    if (!a.isObjType(ObjType::SET) || !b.isObjType(ObjType::SET)) return nullptr;
+    auto call = std::make_shared<SetAlgebraOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->a = a;
+    call->b = b;
+    auto collect = [](ObjSet* s, std::vector<Value>& out) {
+        for (size_t i = 0; i < s->storageSize(); ++i) {
+            if (!s->isAlive(i)) continue;
+            out.push_back(s->keyAt(i));
+        }
+    };
+    auto* sa = static_cast<ObjSet*>(a.asObj());
+    auto* sb = static_cast<ObjSet*>(b.asObj());
+    bool needed = false;
+    for (size_t i = 0; i < sa->storageSize() && !needed; ++i) {
+        if (sa->isAlive(i) && sa->keyAt(i).isInstance()) needed = true;
+    }
+    for (size_t i = 0; i < sb->storageSize() && !needed; ++i) {
+        if (sb->isAlive(i) && sb->keyAt(i).isInstance()) needed = true;
+    }
+    if (!needed) return nullptr;
+    auto* result = GcHeap::get().allocate<ObjSet>();
+    call->result = Value(result);
+    if (kind == 0) {
+        collect(sa, call->keys);
+        collect(sb, call->keys);
+    } else if (kind == 3) {
+        collect(sa, call->keys);
+        collect(sb, call->keys);
+        for (size_t i = 0; i < call->keys.size(); ++i) {
+            call->others.push_back(i < static_cast<size_t>(sa->liveSize()) ? b : a);
+        }
+    } else if (kind == 4) {
+        collect(sa, call->keys);
+        for (auto& k : call->keys) { (void)k; call->others.push_back(b); }
+    } else if (kind == 5) {
+        collect(sb, call->keys);
+        for (auto& k : call->keys) { (void)k; call->others.push_back(a); }
+    } else if (kind == 6) {
+        collect(sa, call->keys);
+        for (auto& k : call->keys) { (void)k; call->others.push_back(b); }
+    } else {
+        collect(sa, call->keys);
+        for (auto& k : call->keys) { (void)k; call->others.push_back(b); }
+    }
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerSetAlgebraOperation(ObjClosure* closure, int kind) {
+    nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
+        if (args.empty()) return std::shared_ptr<Continuation>();
+        return makeSetAlgebraOperation(kind, self, args[0]);
+    };
+}
+struct VM::ListUniqueOp {
+    VM* vm = nullptr;
+    Value list;
+    size_t i = 0;
+    size_t j = 0;
+    bool awaiting = false;
+    std::vector<Value> kept;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(list);
+        for (auto& v : kept) heap.markValue(v);
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step suspend(const Value& receiver, const char* method, const Value& other) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = receiver;
+        s.method = method;
+        s.args = {other};
+        return s;
+    }
+
+    Step resume(Value input) {
+        auto* l = static_cast<ObjList*>(list.asObj());
+        if (awaiting) {
+            awaiting = false;
+            if (vm->evaluateTruthiness(input)) { ++i; j = 0; }
+            else { ++j; }
+        }
+        for (;;) {
+            if (i >= l->vec.size()) {
+                auto* out = GcHeap::get().allocate<ObjList>();
+                GcObjGuard guard(out);
+                out->vec = kept;
+                return done(Value(out));
+            }
+            if (j >= kept.size()) {
+                kept.push_back(l->vec[i]);
+                ++i;
+                j = 0;
+                continue;
+            }
+            const Value& a = l->vec[i];
+            const Value& b = kept[j];
+            bool eq = false;
+            if (a.isString() && b.isString()) {
+                eq = a.asString() == b.asString();
+            } else if (a.isInstance() || b.isInstance()) {
+                ObjClosure* method = nullptr;
+                ObjClass* owner = nullptr;
+                Value receiver;
+                Value other;
+                if (a.isInstance()) {
+                    auto found = vm->findDunder(a, "__eq__");
+                    method = found.first; owner = found.second; receiver = a; other = b;
+                }
+                if (!method && b.isInstance()) {
+                    auto found = vm->findDunder(b, "__eq__");
+                    method = found.first; owner = found.second; receiver = b; other = a;
+                }
+                if (method) {
+                    if (method->isBytecode()) {
+                        awaiting = true;
+                        return suspend(receiver, "__eq__", other);
+                    }
+                    eq = vm->evaluateTruthiness(vm->callDunder(receiver, method, owner, {other}));
+                } else {
+                    eq = Value::equals(a, b);
+                }
+            } else {
+                eq = Value::equals(a, b);
+            }
+            if (eq) { ++i; j = 0; }
+            else { ++j; }
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeListUniqueOperation(const Value& list) {
+    if (!list.isObjType(ObjType::LIST)) return nullptr;
+    bool needed = false;
+    for (auto& v : static_cast<ObjList*>(list.asObj())->vec) {
+        if (v.isInstance()) { needed = true; break; }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<ListUniqueOp>();
+    call->vm = this;
+    call->list = list;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerListUniqueOperation(ObjClosure* closure) {
+    nativeOperationFactories[closure] = [this](const Value& self, const std::vector<Value>& args) {
+        (void)args;
+        return makeListUniqueOperation(self);
+    };
+}
 
 
 

@@ -2778,7 +2778,10 @@ void BuiltinRegistry::registerSystemUtils() {
         if (auto v = getField("maxIterations")) SymConfig::maxIterations = static_cast<int>(v->asFloat());
         if (auto v = getField("maxDepth")) SymConfig::maxDepth = static_cast<int>(v->asFloat());
         if (auto v = getField("maxEigvecDim")) SymConfig::maxEigvecDim = static_cast<int>(v->asFloat());
-        if (auto v = getField("debugIntegration")) SymConfig::debugIntegration = v->truthy();
+        if (auto v = getField("debugIntegration")) {
+            if (!v->isBool()) JC2_THROW(TypeError, "symconfig debugIntegration must be a bool.");
+            SymConfig::debugIntegration = v->asBool();
+        }
         return Value::none();
         }, {"dict_or_default"});
 
@@ -2812,7 +2815,8 @@ void BuiltinRegistry::registerSystemUtils() {
         }
 
         if (key == "debugIntegration") {
-            SymConfig::debugIntegration = args[1].truthy();
+            if (!args[1].isBool()) JC2_THROW(TypeError, "symconfig debugIntegration must be a bool.");
+            SymConfig::debugIntegration = args[1].asBool();
             return Value::none();
         }
 
@@ -5642,7 +5646,10 @@ void BuiltinRegistry::registerCalculus() {
                 method = v.asString();
             }
             v = helpDictGet(args[4], "dense");
-            if (!v.isNone()) dense = v.truthy();
+            if (!v.isNone()) {
+                if (!v.isBool()) JC2_THROW(TypeError, "ode() dense must be a bool.");
+                dense = v.asBool();
+            }
         }
         if (h == 0.0) JC2_THROW(MathError, "ode() step h cannot be zero.");
         if (rtol <= 0.0 || atol < 0.0) JC2_THROW(MathError, "ode() tolerances must be positive.");
@@ -6251,7 +6258,10 @@ void BuiltinRegistry::registerSystemShell() {
                 timeoutMs = static_cast<int>(std::round(x.asFloat()));
             }
             x = helpDictGet(v, "shell");
-            if (!x.isNone()) useShell = x.truthy();
+            if (!x.isNone()) {
+                if (!x.isBool()) JC2_THROW(TypeError, "sys.exec shell must be a bool.");
+                useShell = x.asBool();
+            }
             x = helpDictGet(v, "encoding");
             if (!x.isNone()) {
                 if (!x.isString()) JC2_THROW(TypeError, "sys.exec encoding must be a string.");
@@ -6566,7 +6576,8 @@ void BuiltinRegistry::registerSystemShell() {
             JC2_THROW(TypeError, "disassemble() expects a function.");
         }
         auto cl = args[0].asFunction();
-        bool verbose = args.size() > 1 && args[1].truthy();
+        if (args.size() > 1 && !args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
+        bool verbose = args.size() > 1 && args[1].isBool() && args[1].asBool();
         if (cl->compiledFnIndex >= 0) {
             if (VM::activeVM) {
                 auto fns = VM::activeVM->getCompiledFunctions();
@@ -6587,7 +6598,8 @@ void BuiltinRegistry::registerSystemShell() {
             JC2_THROW(TypeError, "disassemble() expects a function.");
         }
         auto cl = args[0].asFunction();
-        bool verbose = args.size() > 1 && args[1].truthy();
+        if (args.size() > 1 && !args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
+        bool verbose = args.size() > 1 && args[1].isBool() && args[1].asBool();
         if (cl->compiledFnIndex >= 0) {
             if (VM::activeVM) {
                 auto fns = VM::activeVM->getCompiledFunctions();

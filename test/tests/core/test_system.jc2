@@ -134,6 +134,13 @@ if (sys.platform() == "windows") {
     assert(a["stdout"].contains("hello"), "encoding auto")
 
     try {
+        sys.exec("echo hi", @[], %{shell: 1})
+        assert(false, "shell: 1 must be rejected")
+    } catch (e) {
+        assert(str(e).contains("shell must be a bool"), "shell must require a bool")
+    }
+
+    try {
         sys.exec("cmd", @["/c", "echo hello"], %{encoding: "no-such-encoding"})
         assert(false, "unknown encoding must throw")
     } catch (e) {

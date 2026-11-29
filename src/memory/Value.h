@@ -495,6 +495,12 @@ namespace jc {
         // ==========================================
         // 统一真值判定 (The One and Only Truthiness)
         // ==========================================
+        // 注意：truthy() 只做“值层面”的真值判断，不会调用脚本的 __bool__；实例在这里恒为 true。
+        // 需要脚本真值语义时必须走可挂起的通路：
+        //   - 语言 if/while：VM 的真值 continuation
+        //   - not/and/or/assert：TruthinessOp
+        //   - 回调结果：CallbackOp
+        // 原生选项参数需要布尔时，应显式检查 isBool，不要用 truthy() 把实例静默当成 true。
         bool truthy() const;
 
         // ==========================================
@@ -2636,7 +2642,13 @@ namespace jc {
         return false;
     }
 
-    inline bool Value::truthy() const {
+// 注意：truthy() 只做“值层面”的真值判断，不会调用脚本的 __bool__；实例在这里恒为 true。
+// 需要脚本真值语义时必须走可挂起的通路：
+//   - 语言 if/while：VM 的真值 continuation
+//   - not/and/or/assert：TruthinessOp
+//   - 回调结果：CallbackOp
+// 原生选项参数需要布尔时，应显式检查 isBool，不要用 truthy() 把实例静默当成 true。
+inline bool Value::truthy() const {
         if (isNone()) return false;
         if (isUninit()) return false;
         if (isBool()) return asBool();

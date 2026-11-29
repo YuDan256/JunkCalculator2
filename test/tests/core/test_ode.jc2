@@ -68,3 +68,11 @@ Twrap = (V) => hotsol(V)[1, 0]
 Vhot = math.solve((V) => math.diff(Twrap, V), 1.2)
 assert(abs(Vhot - 3.9312) < 1e-2, "bracketed solve finds the hot spot")
 
+// dense 是布尔开关，非布尔值必须被显式拒绝，不能被静默当成 true
+try {
+    math.ode((t, y) => y, 0, 1, 1, %{dense: 1})
+    assert(false, "dense: 1 must be rejected")
+} catch (e) {
+    assert(str(e).contains("dense must be a bool"), "dense must require a bool")
+}
+

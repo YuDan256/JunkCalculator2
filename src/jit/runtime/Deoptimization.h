@@ -67,6 +67,9 @@ private:
 
 inline bool g_jc2_jit_deoptimized = false;
 inline uint32_t g_jit_pending_exception = 0;
+// ★ 调用路径请求去优化：callout 发现这次调用会变成操作帧时置 1，
+//   由调用点后的检查跳转到去优化跳板，交解释器重放该指令。
+inline uint32_t g_jit_operation_deopt = 0;
 
 // GC 安全运行时函数 (StackMap pin)
 // 由汇编在 callout 前调用，按 StackMap 精确标记 JIT 活对象：
@@ -203,6 +206,7 @@ inline void jc2_jit_sync_frame(SavedRegisters* regs, uint32_t bailoutId) {
 // 去优化运行时函数 (Step 45)
 // 由汇编跳板调用，负责重建解释器状态并触发退回
 inline void jc2_jit_deoptimize(SavedRegisters* regs, uint32_t bailoutId) {
+    g_jit_operation_deopt = 0;
     const StackMap* map = DeoptRegistry::get().getStackMap(bailoutId);
     if (!map) {
         JC2_THROW(InternalError, "StackMap not found for BailoutId " + std::to_string(bailoutId));

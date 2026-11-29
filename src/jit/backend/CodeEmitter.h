@@ -1392,6 +1392,13 @@ private:
                     masm_.jmp(deoptTrampolineLabel_);
                     
                     masm_.bind(noException);
+                        masm_.movabs(r11, reinterpret_cast<uint64_t>(&g_jit_operation_deopt));
+                        masm_.cmp(Operand(r11, 0), 0);
+                        Label noOperationDeopt;
+                        masm_.jcc(Condition::Equal, noOperationDeopt);
+                        masm_.mov(r10, static_cast<int32_t>(inst->bailoutId()));
+                        masm_.jmp(deoptTrampolineLabel_);
+                        masm_.bind(noOperationDeopt);
                     registerStackMap(inst);
                 }
                 break;
@@ -1452,6 +1459,13 @@ private:
                         masm_.jmp(deoptTrampolineLabel_);
                         
                         masm_.bind(noException);
+                        masm_.movabs(r11, reinterpret_cast<uint64_t>(&g_jit_operation_deopt));
+                        masm_.cmp(Operand(r11, 0), 0);
+                        Label noOperationDeopt;
+                        masm_.jcc(Condition::Equal, noOperationDeopt);
+                        masm_.mov(r10, static_cast<int32_t>(inst->bailoutId()));
+                        masm_.jmp(deoptTrampolineLabel_);
+                        masm_.bind(noOperationDeopt);
                         registerStackMap(inst);
                     }
                     break;
@@ -1518,6 +1532,13 @@ private:
                     masm_.jmp(deoptTrampolineLabel_);
                     
                     masm_.bind(noException);
+                        masm_.movabs(r11, reinterpret_cast<uint64_t>(&g_jit_operation_deopt));
+                        masm_.cmp(Operand(r11, 0), 0);
+                        Label noOperationDeopt;
+                        masm_.jcc(Condition::Equal, noOperationDeopt);
+                        masm_.mov(r10, static_cast<int32_t>(inst->bailoutId()));
+                        masm_.jmp(deoptTrampolineLabel_);
+                        masm_.bind(noOperationDeopt);
                     registerStackMap(inst);
                 }
                 break;

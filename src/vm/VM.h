@@ -176,6 +176,9 @@ struct Invocation {
 // ============================================================================
 // 寄存器虚拟机核心引擎
 // ============================================================================
+    enum class LookupContainer : uint8_t { Dict, Set };
+    enum class LookupMode : uint8_t { Find, Insert, Erase, Discard };
+
 class VM {
 private:
     // 统一地址空间：100万个槽位，足以容纳极深的调用栈和海量的溢出槽
@@ -360,8 +363,6 @@ private:
     // 可恢复的键查找（定义见 VM.cpp）：字典与集合共用一套状态机。只有涉及实例键或
     // 实例元素的查找才走这条路，原始值仍走同步快路径。
     struct KeyLookup;
-    enum class LookupContainer : uint8_t { Dict, Set };
-    enum class LookupMode : uint8_t { Find, Insert, Erase, Discard };
     bool lookupNeedsContinuation(LookupContainer kind, const Value& container, const Value& key) const;
     void startKeyLookupFrame(CallFrame* frame, LookupContainer kind, const Value& container,
                              const Value& key, const Value& value, LookupMode mode,
@@ -380,6 +381,10 @@ private:
 public:
     Value run(int targetFrameDepth = 0);
     void execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, int fbType, bool isPrivate = false, int opIp = -1);
+    // ★ 原生方法的 operation factory：注册表按闭包登记，调用路径据此决定这次调用
+    //   是“直接执行”还是“压入操作帧”。没有标志位参与路由。
+    std::unordered_map<ObjClosure*, std::function<std::shared_ptr<Continuation>(const Value&, const std::vector<Value>&)>> nativeOperationFactories;
+    void registerSetMethodOperation(ObjClosure* closure, LookupMode mode);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 
     enum class AssertContext { Param, Return, Variable };

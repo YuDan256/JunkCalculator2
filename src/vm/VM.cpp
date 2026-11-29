@@ -2917,6 +2917,19 @@ invoke_method:
 
         method->padOptionalArgs(args);
 
+        // ★ 原生方法的 operation factory：登记过工厂的方法，这次调用压入操作帧并由
+        //   run 循环驱动；未登记的直接执行可调用体。路由依据是注册表，不是标志位。
+        auto factoryIt = nativeOperationFactories.find(method);
+        if (factoryIt != nativeOperationFactories.end()) {
+            auto op = factoryIt->second(obj, args);
+            if (op) {
+                op->sinkRegister = a;
+                op->resumeIp = currentFrame->ip;
+                currentFrame->operation = std::move(op);
+                return;
+            }
+        }
+
         helpers::nativeSelfStack.push_back(obj);
         helpers::nativeClassStack.push_back(owningClass ? Value(owningClass) : Value::none());
         pendingCallRefs.clear();
@@ -5309,6 +5322,18 @@ void VM::startKeyLookupFrame(CallFrame* frame, LookupContainer kind, const Value
     op->sinkRegister = sinkRegister;
     op->resumeIp = resumeIp;
     frame->operation = std::move(op);
+}
+
+void VM::registerSetMethodOperation(ObjClosure* closure, LookupMode mode) {
+    nativeOperationFactories[closure] = [this, mode](const Value& self, const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+        if (!self.isObjType(ObjType::SET) || args.size() != 1) return nullptr;
+        if (!lookupNeedsContinuation(LookupContainer::Set, self, args[0])) return nullptr;
+        auto lookup = std::make_shared<KeyLookup>(this, LookupContainer::Set, self, args[0], Value::none(), mode, false);
+        auto op = std::make_shared<Continuation>();
+        op->resume = [lookup](Value input) { return lookup->resume(std::move(input)); };
+        op->mark = [lookup]() { lookup->mark(); };
+        return op;
+    };
 }
 
 void VM::deliverToOperationOwner(const Value& result) {
@@ -9756,29 +9781,9 @@ Value VM::run(int targetFrameDepth) {
                 int kwArgc = pendingKwArgc;
                 pendingKwArgc = 0;
 
-                // 原生集合方法 add/has/remove/discard：元素为实例时走可挂起查找，
-                // 否则 __eq__ 里的挂起会被原生调用的 C++ 栈吞掉。只接管单参数、
-                // 无关键字、非尾调用、非私有的形式，其余形式仍走原来的同步实现。
-                if (!isPrivate && !isTailCall && kwArgc == 0 && b == 1 &&
-                    getReg(a).isObjType(ObjType::SET)) {
-                    Value target = getReg(a);
-                    Value arg = getReg(a + 1);
-                    LookupMode lookupMode = LookupMode::Find;
-                    bool handled = true;
-                    if (methodName == "add") lookupMode = LookupMode::Insert;
-                    else if (methodName == "has") lookupMode = LookupMode::Find;
-                    else if (methodName == "remove") lookupMode = LookupMode::Erase;
-                    else if (methodName == "discard") lookupMode = LookupMode::Discard;
-                    else handled = false;
-                    if (handled && lookupNeedsContinuation(LookupContainer::Set, target, arg)) {
-                        frame->ip = ip;
-                        startKeyLookupFrame(frame, LookupContainer::Set, target, arg, Value::none(),
-                                            lookupMode, false, a, ip);
-                        break;
-                    }
-                }
 
                 execInvoke(a, b, kwArgc, c, isTailCall, -1, isPrivate, op_ip);
+                if (frame->operation) break;
                 
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
@@ -9833,6 +9838,7 @@ Value VM::run(int targetFrameDepth) {
                 int kwArgc = pendingKwArgc;
                 pendingKwArgc = 0;
                 execInvoke(a, b, kwArgc, c, isTailCall, 1, false, op_ip);
+                if (frame->operation) break;
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
                     while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
@@ -12211,6 +12217,17 @@ uint64_t jc2_jit_invoke(uint64_t* values, const JitInvokeInfo* info) {
     }
     
     vm->execInvoke(info->objReg, info->argc, 0, info->icIdx, false, static_cast<int>(info->fbType), info->isPrivate != 0);
+    {
+        // 这次调用被登记为“产生操作”：JIT 无法驱动操作帧，撤销它并请求去优化，
+        // 由解释器在同一字节码位置重新执行该 INVOKE。
+        CallFrame* cf = vm->getCurrentFrame();
+        if (cf && cf->operation) {
+            cf->operation.reset();
+            cf->operationResult.reset();
+            jit::g_jit_operation_deopt = 1;
+            return 0;
+        }
+    }
     
     if (vm->frameCount > initialFrameCount) {
         int targetDepth = initialFrameCount;

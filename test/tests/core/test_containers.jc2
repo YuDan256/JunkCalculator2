@@ -874,3 +874,47 @@ test_jit_pin_does_not_poison_marks() = {
     assert(total == 12497500, "reads stay correct")
 }
 test_jit_pin_does_not_poison_marks()
+
+// ── 集合方法在任务中让出（工厂路径）─────────────────────────────
+class YieldingSetKey {
+    init(v) = { self.v = v }
+    __hash__() = { yield "h"; return self.v }
+    __eq__(o) = { yield "e"; return isinstance(o, YieldingSetKey) && self.v == o.v }
+}
+
+test_set_methods_resume_inside_tasks() = {
+    s = @{}
+    job = spawn {
+        s.add(YieldingSetKey(1))
+        r = s.add(YieldingSetKey(2))
+        return r
+    }
+    a = job.resume()
+    b = job.resume()
+    sys.gc()
+    c = job.resume()
+    sys.gc()
+    job.join()
+    assert(s.len() == 2, "both inserts complete after yielding")
+}
+test_set_methods_resume_inside_tasks()
+
+test_set_add_tail_form_resumes() = {
+    s = @{}
+    job = spawn { return s.add(YieldingSetKey(1)) }
+    a = job.resume()
+    sys.gc()
+    job.join()
+    assert(s.len() == 1, "tail-form add completes")
+}
+test_set_add_tail_form_resumes()
+
+test_set_add_keyword_form_resumes() = {
+    s = @{}
+    job = spawn { return s.add(val=YieldingSetKey(1)) }
+    a = job.resume()
+    sys.gc()
+    job.join()
+    assert(s.len() == 1, "keyword-form add completes")
+}
+test_set_add_keyword_form_resumes()

@@ -550,8 +550,8 @@ static Value staticsOfValue(const Value& self, const char* what) {
 
 using namespace helpers;
 
-void BuiltinRegistry::regMethod(ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
-    if (!proto) return;
+ObjClosure* BuiltinRegistry::regMethod(ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
+    if (!proto) return nullptr;
     auto closure = GcHeap::get().allocate<ObjClosure>(paramNames, std::vector<bool>(paramNames.size(), false), name, nullptr, restName);
     closure->nativeFn = std::make_any<NativeCallable>(fn);
     closure->kwargNames = std::move(kwargNames);
@@ -566,6 +566,7 @@ void BuiltinRegistry::regMethod(ObjClass* proto, const std::string& name, std::v
     std::string key = (proto->name.empty() ? "" : proto->name + ".") + name;
     builtinParamTypes[key] = std::move(paramTypes);
     builtinReturnType[key] = std::move(returnType);
+    return closure;
 }
 
 void BuiltinRegistry::regModule(ObjNamespace* ns, const std::string& name, std::set<int> arity, NativeCallable fn, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
@@ -6974,7 +6975,7 @@ void BuiltinRegistry::registerSetFunctions() {
         s->add(args[0]);
         return self;
     };
-    regMethod(VM::activeVM->setProto, "add", {"val"}, setAddFn);
+    VM::activeVM->registerSetMethodOperation(regMethod(VM::activeVM->setProto, "add", {"val"}, setAddFn), LookupMode::Insert);
 
     auto setHasFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6982,7 +6983,7 @@ void BuiltinRegistry::registerSetFunctions() {
         auto s = static_cast<ObjSet*>(self.asObj());
         return Value(s->keys.find(args[0]) != s->keys.end());
     };
-    regMethod(VM::activeVM->setProto, "has", {"val"}, setHasFn);
+    VM::activeVM->registerSetMethodOperation(regMethod(VM::activeVM->setProto, "has", {"val"}, setHasFn), LookupMode::Find);
 
     auto setRemoveFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -6992,7 +6993,7 @@ void BuiltinRegistry::registerSetFunctions() {
         s->remove(args[0]);
         return self;
     };
-    regMethod(VM::activeVM->setProto, "remove", {"val"}, setRemoveFn);
+    VM::activeVM->registerSetMethodOperation(regMethod(VM::activeVM->setProto, "remove", {"val"}, setRemoveFn), LookupMode::Erase);
 
     auto setDiscardFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -7002,7 +7003,7 @@ void BuiltinRegistry::registerSetFunctions() {
         s->discard(args[0]);
         return self;
     };
-    regMethod(VM::activeVM->setProto, "discard", {"val"}, setDiscardFn);
+    VM::activeVM->registerSetMethodOperation(regMethod(VM::activeVM->setProto, "discard", {"val"}, setDiscardFn), LookupMode::Discard);
 
     auto setClearFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();

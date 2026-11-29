@@ -2297,7 +2297,7 @@ void BuiltinRegistry::registerStatistics() {
         auto d = extractDS(self, "max");
         double mx_d = d[0]; for (double v : d) if (v > mx_d) mx_d = v; return Value(mx_d);
     };
-    regMethod(VM::activeVM->listProto, "max", {}, maxFn);
+    VM::activeVM->registerOrderOperation(regMethod(VM::activeVM->listProto, "max", {}, maxFn), 2);
     regMethod(VM::activeVM->matrixProto, "max", {}, maxFn);
     regMethod(VM::activeVM->setProto, "max", {}, maxFn);
 
@@ -2342,7 +2342,7 @@ void BuiltinRegistry::registerStatistics() {
         auto d = extractDS(self, "min");
         double mn_d = d[0]; for (double v : d) if (v < mn_d) mn_d = v; return Value(mn_d);
     };
-    regMethod(VM::activeVM->listProto, "min", {}, minFn);
+    VM::activeVM->registerOrderOperation(regMethod(VM::activeVM->listProto, "min", {}, minFn), 1);
     regMethod(VM::activeVM->matrixProto, "min", {}, minFn);
     regMethod(VM::activeVM->setProto, "min", {}, minFn);
 
@@ -5293,7 +5293,7 @@ void BuiltinRegistry::registerHigherOrder() {
         }
         return self;
     };
-    regMethod(VM::activeVM->listProto, "sort", {"cmp"}, sortInPlaceFn, 1);
+    VM::activeVM->registerOrderOperation(regMethod(VM::activeVM->listProto, "sort", {"cmp"}, sortInPlaceFn, 1), 0);
 
     // ==== dict 高阶函数（pair 优先：map/filter/reduce/any/all/countIf 回调收 @[k,v] frozen list）====
     auto makeDictPair = [](const Value& k, const Value& v) -> Value {

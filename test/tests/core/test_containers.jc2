@@ -1126,3 +1126,36 @@ test_set_algebra_and_unique_use_dunders() = {
     assert(@[SetAlgebraProbe(1), SetAlgebraProbe(1), SetAlgebraProbe(2)].unique().len() == 2, "unique dedupes via __eq__")
 }
 test_set_algebra_and_unique_use_dunders()
+
+class OrderProbe {
+    init(v) = { self.v = v }
+    __lt__(o) = { return self.v < o.v }
+    __eq__(o) = { return isinstance(o, OrderProbe) && self.v == o.v }
+}
+
+test_sort_min_max_use_lt() = {
+    l = @[OrderProbe(3), OrderProbe(1), OrderProbe(2)]
+    l.sort()
+    assert(l[0].v == 1 && l[1].v == 2 && l[2].v == 3, "sort orders via __lt__")
+    assert(l.min().v == 1, "min uses __lt__")
+    assert(l.max().v == 3, "max uses __lt__")
+}
+test_sort_min_max_use_lt()
+
+class YieldingOrderProbe {
+    init(v) = { self.v = v }
+    __lt__(o) = { yield "lt"; return self.v < o.v }
+}
+
+test_sort_resumes_inside_task() = {
+    job = spawn {
+        m = @[YieldingOrderProbe(3), YieldingOrderProbe(1), YieldingOrderProbe(2)]
+        m.sort()
+        return m[0].v
+    }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == 1, "sort suspends in __lt__ and completes")
+}
+test_sort_resumes_inside_task()

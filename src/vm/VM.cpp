@@ -6300,6 +6300,217 @@ void VM::registerSetAlgebraOperation(ObjClosure* closure, int kind) {
         return makeSetAlgebraOperation(kind, self, args[0]);
     };
 }
+struct VM::CompareOp {
+    VM* vm = nullptr;
+    Value a;
+    Value b;
+    int phase = 0;
+    bool awaiting = false;
+    bool hasLt = false;
+    bool lessAB = false;
+    bool lessBA = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(a);
+        heap.markValue(b);
+    }
+
+    Step done(int sign) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = Value(sign);
+        return s;
+    }
+    Step suspend(const Value& recv, const char* method, const Value& other) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = recv;
+        s.method = method;
+        s.args = {other};
+        return s;
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (awaiting) {
+                awaiting = false;
+                if (phase == 0) return done(VM::compareResultSign(input, "__cmp__"));
+                if (phase == 1) return done(VM::compareResultSign(input, "__rcmp__"));
+                if (phase == 2) return done(-VM::compareResultSign(input, "__cmp__"));
+                if (phase == 3) { lessAB = vm->evaluateTruthiness(input); hasLt = true; phase = 4; continue; }
+                if (phase == 4) { lessBA = vm->evaluateTruthiness(input); hasLt = true; phase = 5; continue; }
+            }
+            if (phase == 0) {
+                if (a.isInstance()) {
+                    auto f = vm->findDunder(a, "__cmp__");
+                    if (f.first) { awaiting = true; return suspend(a, "__cmp__", b); }
+                }
+                phase = 1;
+            } else if (phase == 1) {
+                if (b.isInstance()) {
+                    auto f = vm->findDunder(b, "__rcmp__");
+                    if (f.first) { awaiting = true; return suspend(b, "__rcmp__", a); }
+                }
+                phase = 2;
+            } else if (phase == 2) {
+                if (b.isInstance()) {
+                    auto f = vm->findDunder(b, "__cmp__");
+                    if (f.first) { awaiting = true; return suspend(b, "__cmp__", a); }
+                }
+                phase = 3;
+            } else if (phase == 3) {
+                if (a.isInstance()) {
+                    auto f = vm->findDunder(a, "__lt__");
+                    if (f.first) { hasLt = true; awaiting = true; return suspend(a, "__lt__", b); }
+                }
+                phase = 4;
+            } else if (phase == 4) {
+                if (b.isInstance()) {
+                    auto f = vm->findDunder(b, "__lt__");
+                    if (f.first) { hasLt = true; awaiting = true; return suspend(b, "__lt__", a); }
+                }
+                phase = 5;
+            } else {
+                if (hasLt) {
+                    if (lessAB) return done(-1);
+                    if (lessBA) return done(1);
+                    if (Value::equals(a, b)) return done(0);
+                    JC2_THROW(TypeError, "Values are not totally ordered with __lt__/__eq__: " + a.typeName() + " and " + b.typeName() + ".");
+                }
+                return done(vm->compareValues(a, b));
+            }
+        }
+    }
+};
+
+struct VM::OrderOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 sort / 1 min / 2 max
+    Value list;
+    std::vector<Value> items;
+    std::vector<Value> sorted;
+    size_t i = 0;
+    size_t j = 0;
+    Value best;
+    std::shared_ptr<CompareOp> cmp;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(list);
+        heap.markValue(best);
+        for (auto& v : items) heap.markValue(v);
+        for (auto& v : sorted) heap.markValue(v);
+        if (cmp) cmp->mark();
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step runCompare(Value lhs, Value rhs) {
+        cmp = std::make_shared<CompareOp>();
+        cmp->vm = vm;
+        cmp->a = std::move(lhs);
+        cmp->b = std::move(rhs);
+        return cmp->resume(Value::none());
+    }
+
+    void handleSign(int sign) {
+        if (kind == 1 || kind == 2) {
+            if ((kind == 2 && sign > 0) || (kind == 1 && sign < 0)) best = items[i];
+            ++i;
+            return;
+        }
+        if (sign <= 0) {
+            sorted.insert(sorted.begin() + static_cast<std::ptrdiff_t>(j), items[i]);
+            ++i;
+            j = sorted.size();
+        } else {
+            --j;
+        }
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (cmp) {
+                Step s = cmp->resume(std::move(input));
+                if (s.kind != StepKind::Done) return s;
+                int sign = s.value.asInt32();
+                cmp.reset();
+                input = Value::none();
+                handleSign(sign);
+                continue;
+            }
+            if (kind == 1 || kind == 2) {
+                if (i >= items.size()) return done(best);
+                Step s = runCompare(items[i], best);
+                if (s.kind != StepKind::Done) return s;
+                handleSign(s.value.asInt32());
+                cmp.reset();
+                continue;
+            }
+            if (i >= items.size()) {
+                static_cast<ObjList*>(list.asObj())->vec = sorted;
+                return done(list);
+            }
+            if (j == 0) {
+                sorted.insert(sorted.begin(), items[i]);
+                ++i;
+                j = sorted.size();
+                continue;
+            }
+            Step s = runCompare(sorted[j - 1], items[i]);
+            if (s.kind != StepKind::Done) return s;
+            handleSign(s.value.asInt32());
+            cmp.reset();
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self) {
+    if (kind == 0 && !self.isObjType(ObjType::LIST)) return nullptr;
+    if (kind != 0 && !self.isObjType(ObjType::LIST) && !self.isObjType(ObjType::SET)) return nullptr;
+    auto call = std::make_shared<OrderOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->list = self;
+    if (self.isObjType(ObjType::LIST)) {
+        call->items = static_cast<ObjList*>(self.asObj())->vec;
+    } else {
+        auto* s = static_cast<ObjSet*>(self.asObj());
+        for (size_t idx = 0; idx < s->storageSize(); ++idx) {
+            if (s->isAlive(idx)) call->items.push_back(s->keyAt(idx));
+        }
+    }
+    bool needed = false;
+    for (auto& v : call->items) {
+        if (v.isInstance()) { needed = true; break; }
+    }
+    if (!needed || call->items.empty()) return nullptr;
+    if (kind == 0) {
+        call->sorted.push_back(call->items[0]);
+        call->i = 1;
+        call->j = call->sorted.size();
+    } else {
+        call->best = call->items[0];
+        call->i = 1;
+    }
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerOrderOperation(ObjClosure* closure, int kind) {
+    nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
+        (void)args;
+        return makeOrderOperation(kind, self);
+    };
+}
 struct VM::ListUniqueOp {
     VM* vm = nullptr;
     Value list;

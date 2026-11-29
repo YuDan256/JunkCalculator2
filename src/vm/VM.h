@@ -388,6 +388,8 @@ private:
     struct ListScanOp;
     struct SetAlgebraOp;
     struct ListUniqueOp;
+    struct CompareOp;
+    struct OrderOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
 
@@ -413,6 +415,8 @@ public:
     void registerSetAlgebraOperation(ObjClosure* closure, int kind);
     std::shared_ptr<Continuation> makeListUniqueOperation(const Value& list);
     void registerListUniqueOperation(ObjClosure* closure);
+    std::shared_ptr<Continuation> makeOrderOperation(int kind, const Value& self);
+    void registerOrderOperation(ObjClosure* closure, int kind);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

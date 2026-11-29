@@ -6567,6 +6567,9 @@ struct VM::CallbackOp {
     bool awaitingTruth = false;
     bool groupInsert = false;
     bool stringMode = false;
+    int matrixKind = 0;
+    int matrixRows = 1;
+    int matrixCols = 1;
     Value groupKey;
 
     void mark() {
@@ -6592,6 +6595,12 @@ struct VM::CallbackOp {
         GcObjGuard guard(l);
         l->vec = out;
         return done(Value(l));
+    }
+
+    Value listValue() {
+        auto* l = GcHeap::get().allocate<ObjList>();
+        l->vec = out;
+        return Value(l);
     }
 
     bool pairOf(const Value& v, Value& k, Value& val) {
@@ -6760,6 +6769,49 @@ struct VM::CallbackOp {
             }
             if (index >= items.size()) {
                 if (kind == 8) return done(dictResult);
+                if (kind == 0 && matrixKind != 0) {
+                    std::vector<double> rd;
+                    std::vector<Complex> rc;
+                    bool hasComp = false;
+                    for (auto& v : out) {
+                        if (!hasComp && v.isComplex()) {
+                            hasComp = true;
+                            for (double d : rd) rc.push_back(Complex(d));
+                            rc.push_back(v.asComplex());
+                            continue;
+                        }
+                        if (hasComp) {
+                            try { rc.push_back(v.asComplex()); }
+                            catch (...) { return done(listValue()); }
+                        } else {
+                            try { rd.push_back(v.asFloat()); }
+                            catch (...) {
+                                try {
+                                    Complex c = v.asComplex();
+                                    hasComp = true;
+                                    for (double d : rd) rc.push_back(Complex(d));
+                                    rc.push_back(c);
+                                } catch (...) { return done(listValue()); }
+                            }
+                        }
+                    }
+                    if (hasComp) return done(Value(ComplexMatrix(matrixRows, matrixCols, rc)));
+                    return done(Value(RealMatrix(matrixRows, matrixCols, rd)));
+                }
+                if (kind == 1 && matrixKind == 1) {
+                    std::vector<double> kept;
+                    for (auto& v : out) kept.push_back(v.asFloat());
+                    int n = static_cast<int>(kept.size());
+                    if (n == 0) return done(Value(RealMatrix(1, 0)));
+                    return done(Value(RealMatrix(1, n, kept)));
+                }
+                if (kind == 1 && matrixKind == 2) {
+                    std::vector<Complex> kept;
+                    for (auto& v : out) kept.push_back(v.asComplex());
+                    int n = static_cast<int>(kept.size());
+                    if (n == 0) return done(Value(ComplexMatrix(1, 0)));
+                    return done(Value(ComplexMatrix(1, n, kept)));
+                }
                 if (kind == 1 && stringMode) {
                     std::string kept;
                     for (auto& v : out) kept += v.asString();
@@ -6843,11 +6895,19 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
         }
         call->stringMode = (kind == 1);
     } else if (self.isObjType(ObjType::REAL_MATRIX)) {
-        for (double d : static_cast<ObjRealMatrix*>(self.asObj())->mat.rawData()) {
+        const auto& m = static_cast<ObjRealMatrix*>(self.asObj())->mat;
+        call->matrixKind = 1;
+        call->matrixRows = m.getRows();
+        call->matrixCols = m.getCols();
+        for (double d : m.rawData()) {
             call->items.push_back(Value(d));
         }
     } else if (self.isObjType(ObjType::COMPLEX_MATRIX)) {
-        for (const auto& c : static_cast<ObjComplexMatrix*>(self.asObj())->mat.rawData()) {
+        const auto& m = static_cast<ObjComplexMatrix*>(self.asObj())->mat;
+        call->matrixKind = 2;
+        call->matrixRows = m.getRows();
+        call->matrixCols = m.getCols();
+        for (const auto& c : m.rawData()) {
             call->items.push_back(Value(c));
         }
     } else {

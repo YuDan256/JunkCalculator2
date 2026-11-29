@@ -1347,3 +1347,21 @@ test_string_callbacks_resume_inside_task() = {
     assert(job2.join() == "ac", "string.filter returns a string across suspensions")
 }
 test_string_callbacks_resume_inside_task()
+
+mat_cb_twice(x) = { yield "m"; return x * 2 }
+mat_cb_big(x) = { yield "f"; return x > 1 }
+
+test_matrix_callbacks_resume_inside_task() = {
+    job = spawn { return [3, 1, 2].map(mat_cb_twice) }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m == [6, 2, 4], "matrix.map assembles a matrix across suspensions")
+
+    job2 = spawn { return [3, 1, 2].filter(mat_cb_big) }
+    b = job2.resume()
+    sys.gc()
+    f = job2.join()
+    assert(f == [3, 2], "matrix.filter returns a row matrix across suspensions")
+}
+test_matrix_callbacks_resume_inside_task()

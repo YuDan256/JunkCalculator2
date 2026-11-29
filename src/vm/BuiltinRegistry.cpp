@@ -4928,7 +4928,7 @@ void BuiltinRegistry::registerHigherOrder() {
         return mapCore(self, args[0]);
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "map", {"f"}, mapFn), 0);
-    regMethod(VM::activeVM->matrixProto, "map", {"f"}, mapFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "map", {"f"}, mapFn), 0);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "map", {"f"}, mapFn), 0);
     regMethod(VM::activeVM->setProto, "map", {"f"}, mapFn);
 
@@ -5014,7 +5014,7 @@ void BuiltinRegistry::registerHigherOrder() {
         return filterCore(self, args[0]);
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "filter", {"f"}, filterFn), 1);
-    regMethod(VM::activeVM->matrixProto, "filter", {"f"}, filterFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "filter", {"f"}, filterFn), 1);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "filter", {"f"}, filterFn), 1);
     regMethod(VM::activeVM->setProto, "filter", {"f"}, filterFn);
 

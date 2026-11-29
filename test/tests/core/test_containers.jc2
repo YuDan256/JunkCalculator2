@@ -1365,3 +1365,26 @@ test_matrix_callbacks_resume_inside_task() = {
     assert(f == [3, 2], "matrix.filter returns a row matrix across suspensions")
 }
 test_matrix_callbacks_resume_inside_task()
+
+class TruthProbe {
+    init(v) = { self.v = v }
+    __bool__() = { yield "b"; return self.v }
+}
+
+test_not_and_or_resume_inside_task() = {
+    job = spawn { return not(TruthProbe(0)) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join(), "not suspends in __bool__")
+
+    job2 = spawn { return and(TruthProbe(1), TruthProbe(1)) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join(), "and suspends in __bool__")
+
+    job3 = spawn { return or(TruthProbe(0), TruthProbe(1)) }
+    c = job3.resume()
+    sys.gc()
+    assert(job3.join(), "or suspends in __bool__ and short-circuits")
+}
+test_not_and_or_resume_inside_task()

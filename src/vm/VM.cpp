@@ -1029,6 +1029,24 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return nullptr;
         };
     }
+    if (name == "not") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1) return nullptr;
+            return makeTruthinessOperation(0, args);
+        };
+    }
+    if (name == "and") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 2) return nullptr;
+            return makeTruthinessOperation(1, args);
+        };
+    }
+    if (name == "or") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 2) return nullptr;
+            return makeTruthinessOperation(2, args);
+        };
+    }
     }
 
 Value VM::getBuiltinClosure(const std::string& name) {
@@ -6923,6 +6941,85 @@ void VM::registerCallbackOperation(ObjClosure* closure, int kind) {
     nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
         return makeCallbackOperation(kind, self, args);
     };
+}
+struct VM::TruthinessOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 not / 1 and / 2 or
+    std::vector<Value> values;
+    size_t index = 0;
+    bool awaiting = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        for (auto& v : values) heap.markValue(v);
+    }
+
+    Step done(bool b) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = Value(b);
+        return s;
+    }
+
+    Step next() {
+        if (index >= values.size()) return done(kind == 1);
+        const Value& v = values[index];
+        if (v.isInstance()) {
+            auto f = vm->findDunder(v, "__bool__");
+            if (f.first) {
+                if (f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = v;
+                    s.method = "__bool__";
+                    awaiting = true;
+                    return s;
+                }
+                return apply(vm->evaluateTruthiness(v));
+            }
+        }
+        return apply(v.truthy());
+    }
+
+    Step apply(bool truth) {
+        if (kind == 0) return done(!truth);
+        if (kind == 1) {
+            if (!truth) return done(false);
+            ++index;
+            if (index >= values.size()) return done(true);
+            return next();
+        }
+        if (truth) return done(true);
+        ++index;
+        if (index >= values.size()) return done(false);
+        return next();
+    }
+
+    Step resume(Value input) {
+        if (awaiting) {
+            awaiting = false;
+            return apply(vm->evaluateTruthiness(input));
+        }
+        return next();
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeTruthinessOperation(int kind, const std::vector<Value>& args) {
+    bool needed = false;
+    for (auto& v : args) {
+        if (!v.isInstance()) continue;
+        auto f = findDunder(v, "__bool__");
+        if (f.first) { needed = true; break; }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<TruthinessOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->values = args;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
 }
 struct VM::ListUniqueOp {
     VM* vm = nullptr;

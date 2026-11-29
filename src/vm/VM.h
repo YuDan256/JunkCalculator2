@@ -392,6 +392,7 @@ private:
     struct ListUniqueOp;
     struct CompareOp;
     struct OrderOp;
+    struct TruthinessOp;
     struct CallbackOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
@@ -422,6 +423,7 @@ public:
     void registerOrderOperation(ObjClosure* closure, int kind);
     std::shared_ptr<Continuation> makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args);
     void registerCallbackOperation(ObjClosure* closure, int kind);
+    std::shared_ptr<Continuation> makeTruthinessOperation(int kind, const std::vector<Value>& args);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

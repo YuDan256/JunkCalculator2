@@ -6522,6 +6522,125 @@ void VM::registerOrderOperation(ObjClosure* closure, int kind) {
         return makeOrderOperation(kind, self);
     };
 }
+struct VM::CallbackOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 map / 1 filter / 2 any / 3 all / 4 countIf
+    Value list;
+    std::vector<Value> items;
+    ObjClosure* fn = nullptr;
+    size_t index = 0;
+    std::vector<Value> out;
+    int count = 0;
+    bool awaitingCall = false;
+    bool awaitingTruth = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(list);
+        for (auto& v : items) heap.markValue(v);
+        for (auto& v : out) heap.markValue(v);
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step finishList() {
+        auto* l = GcHeap::get().allocate<ObjList>();
+        GcObjGuard guard(l);
+        l->vec = out;
+        return done(Value(l));
+    }
+
+    bool applyTruth(bool truth, Value& resultValue) {
+        if (kind == 1) {
+            if (truth) out.push_back(items[index]);
+        } else if (kind == 2) {
+            if (truth) { resultValue = Value(true); return true; }
+        } else if (kind == 3) {
+            if (!truth) { resultValue = Value(false); return true; }
+        } else if (kind == 4) {
+            if (truth) ++count;
+        }
+        ++index;
+        return false;
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (awaitingTruth) {
+                awaitingTruth = false;
+                Value r;
+                if (applyTruth(vm->evaluateTruthiness(input), r)) return done(r);
+                continue;
+            }
+            if (awaitingCall) {
+                awaitingCall = false;
+                if (kind == 0) {
+                    out.push_back(input);
+                    ++index;
+                    continue;
+                }
+                bool truth = input.truthy();
+                if (input.isInstance()) {
+                    auto f = vm->findDunder(input, "__bool__");
+                    if (f.first) {
+                        if (f.first->isBytecode()) {
+                            Step s;
+                            s.kind = StepKind::Suspend;
+                            s.receiver = input;
+                            s.method = "__bool__";
+                            awaitingTruth = true;
+                            return s;
+                        }
+                        truth = vm->evaluateTruthiness(input);
+                    }
+                }
+                Value r;
+                if (applyTruth(truth, r)) return done(r);
+                continue;
+            }
+            if (index >= items.size()) {
+                if (kind == 0 || kind == 1) return finishList();
+                if (kind == 2) return done(Value(false));
+                if (kind == 3) return done(Value(true));
+                return done(Value::fromInt32(count));
+            }
+            Step s;
+            s.kind = StepKind::Suspend;
+            s.callee = fn;
+            s.args = {items[index]};
+            awaitingCall = true;
+            return s;
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args) {
+    if (!self.isObjType(ObjType::LIST) || args.size() != 1) return nullptr;
+    if (!args[0].isFunctionClosure()) return nullptr;
+    auto fn = args[0].asFunction();
+    if (!fn->isBytecode()) return nullptr;
+    auto call = std::make_shared<CallbackOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->list = self;
+    call->items = static_cast<ObjList*>(self.asObj())->vec;
+    call->fn = fn;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerCallbackOperation(ObjClosure* closure, int kind) {
+    nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
+        return makeCallbackOperation(kind, self, args);
+    };
+}
 struct VM::ListUniqueOp {
     VM* vm = nullptr;
     Value list;
@@ -7136,6 +7255,21 @@ Value VM::run(int targetFrameDepth) {
                         frame->operation.reset();
                         ip = operation->resumeIp;
                         frame->ip = ip;
+                        continue;
+                    }
+                    if (step.callee) {
+                        Invocation invocation;
+                        invocation.fnIdx = step.callee->compiledFnIndex;
+                        invocation.closure = step.callee;
+                        invocation.self = step.callSelf;
+                        invocation.args = std::move(step.args);
+                        invocation.sink = ReturnSink{ReturnSink::Kind::Register, -1};
+                        int depth = pushInvocationFrame(invocation);
+                        frame = &frames[depth];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
                         continue;
                     }
                     auto [method, owner] = findDunder(step.receiver, step.method);

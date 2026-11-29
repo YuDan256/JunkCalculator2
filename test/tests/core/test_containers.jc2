@@ -1172,3 +1172,21 @@ test_repr_resumes_inside_task() = {
     assert(v == "R!", "repr renders __repr__ across a suspension")
 }
 test_repr_resumes_inside_task()
+
+cb_add_one(x) = { yield "y"; return x + 1 }
+cb_is_even(x) = { yield "t"; return (x % 2) == 0 }
+
+test_callbacks_resume_inside_task() = {
+    job = spawn { return @[1, 2, 3].map(cb_add_one) }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m.len() == 3 && m[2] == 4, "map drives the callback across suspensions")
+
+    job2 = spawn { return @[1, 2, 3, 4].filter(cb_is_even) }
+    b = job2.resume()
+    sys.gc()
+    f = job2.join()
+    assert(f.len() == 2 && f[1] == 4, "filter drives the callback across suspensions")
+}
+test_callbacks_resume_inside_task()

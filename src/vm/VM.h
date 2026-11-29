@@ -46,6 +46,8 @@ struct Step {
     Value receiver = Value::none();
     std::string method;
     std::vector<Value> args;
+    ObjClosure* callee = nullptr;   // 直接调用脚本闭包（回调）时使用
+    Value callSelf = Value::none();
 };
 
 enum class OperationSink : uint8_t { Register, FrameReturn };
@@ -390,6 +392,7 @@ private:
     struct ListUniqueOp;
     struct CompareOp;
     struct OrderOp;
+    struct CallbackOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
 
@@ -417,6 +420,8 @@ public:
     void registerListUniqueOperation(ObjClosure* closure);
     std::shared_ptr<Continuation> makeOrderOperation(int kind, const Value& self);
     void registerOrderOperation(ObjClosure* closure, int kind);
+    std::shared_ptr<Continuation> makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args);
+    void registerCallbackOperation(ObjClosure* closure, int kind);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

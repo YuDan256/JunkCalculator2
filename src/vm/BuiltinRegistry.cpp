@@ -4926,7 +4926,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return mapCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "map", {"f"}, mapFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "map", {"f"}, mapFn), 0);
     regMethod(VM::activeVM->matrixProto, "map", {"f"}, mapFn);
     regMethod(VM::activeVM->stringProto, "map", {"f"}, mapFn);
     regMethod(VM::activeVM->setProto, "map", {"f"}, mapFn);
@@ -5012,7 +5012,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return filterCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "filter", {"f"}, filterFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "filter", {"f"}, filterFn), 1);
     regMethod(VM::activeVM->matrixProto, "filter", {"f"}, filterFn);
     regMethod(VM::activeVM->stringProto, "filter", {"f"}, filterFn);
     regMethod(VM::activeVM->setProto, "filter", {"f"}, filterFn);
@@ -5148,7 +5148,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return anyCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "any", {"f"}, anyFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "any", {"f"}, anyFn), 2);
     regMethod(VM::activeVM->matrixProto, "any", {"f"}, anyFn);
     regMethod(VM::activeVM->stringProto, "any", {"f"}, anyFn);
     regMethod(VM::activeVM->setProto, "any", {"f"}, anyFn);
@@ -5163,7 +5163,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return allCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "all", {"f"}, allFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "all", {"f"}, allFn), 3);
     regMethod(VM::activeVM->matrixProto, "all", {"f"}, allFn);
     regMethod(VM::activeVM->stringProto, "all", {"f"}, allFn);
     regMethod(VM::activeVM->setProto, "all", {"f"}, allFn);
@@ -5196,7 +5196,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return countIfCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "countIf", {"f"}, countIfFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "countIf", {"f"}, countIfFn), 4);
     regMethod(VM::activeVM->matrixProto, "countIf", {"f"}, countIfFn);
     regMethod(VM::activeVM->stringProto, "countIf", {"f"}, countIfFn);
     regMethod(VM::activeVM->setProto, "countIf", {"f"}, countIfFn);

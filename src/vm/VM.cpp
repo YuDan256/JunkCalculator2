@@ -748,6 +748,16 @@ void VM::checkRequiredMembersInitialized(ObjClass* cls, const Value& self) {
     }
 }
 
+static inline bool jc2_jit_value_is_instance(uint64_t bits) {
+    return Value::fromRawBits(bits).isInstance();
+}
+
+// ★ 这些 callout 会执行脚本 dunder；操作数是实例时请求去优化，交解释器重放该指令。
+static inline uint64_t jc2_jit_deopt_to_interpreter() {
+    jit::g_jit_operation_deopt = 1;
+    return 0;
+}
+
 uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t* arg_bits, uint32_t argc) {
     JIT_CALLOUT_TRY
     (void)current_regs;
@@ -10913,6 +10923,7 @@ uint64_t jc2_jit_concat_strings(uint64_t* values, uint32_t count) {
 
 uint64_t jc2_jit_format_string(uint64_t val_bits, uint32_t specIdx, const Chunk* chunk) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(val_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value val = Value::fromRawBits(val_bits);
     const std::string& spec = chunk->constants[specIdx].asString();
@@ -11577,6 +11588,7 @@ uint64_t jc2_jit_is_uninit(uint64_t val_bits) {
 
 uint64_t jc2_jit_iter_init(uint64_t iterable_bits, uint32_t c) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(iterable_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value result = vm->opIterInit(Value::fromRawBits(iterable_bits), (uint8_t)c);
     return result.as_bits;
@@ -11585,6 +11597,7 @@ uint64_t jc2_jit_iter_init(uint64_t iterable_bits, uint32_t c) {
 
 uint64_t jc2_jit_iter_next(uint64_t state_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(state_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value result = vm->opIterNext(Value::fromRawBits(state_bits));
     return result.as_bits;
@@ -11814,6 +11827,7 @@ uint64_t jc2_jit_lookup_needs(uint64_t container_bits, uint64_t key_bits) {
 
 uint64_t jc2_jit_in(uint64_t b_bits, uint64_t c_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(b_bits) || jc2_jit_value_is_instance(c_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     bool found = vm->opIn(Value::fromRawBits(b_bits), Value::fromRawBits(c_bits));
     return Value(found).as_bits;
@@ -11840,6 +11854,7 @@ uint64_t jc2_jit_match_type(uint64_t b_bits, uint64_t c_bits) {
 
 uint64_t jc2_jit_is_subset(uint64_t b_bits, uint64_t c_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(b_bits) || jc2_jit_value_is_instance(c_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value result = vm->opIsSubset(Value::fromRawBits(b_bits), Value::fromRawBits(c_bits));
     return result.as_bits;
@@ -12255,6 +12270,7 @@ uint64_t jc2_jit_index_set(uint64_t* values, uint32_t dims, uint32_t objReg) {
 
 uint64_t jc2_jit_truthy(uint64_t val_bits) {
     Value val = Value::fromRawBits(val_bits);
+    if (jc2_jit_value_is_instance(val_bits)) return jc2_jit_deopt_to_interpreter();
     return VM::activeVM->evaluateTruthiness(val) ? 1 : 0;
 }
 
@@ -12561,6 +12577,7 @@ void jc2_jit_assign_global(uint32_t slot, uint64_t src_bits) {
 
 uint64_t jc2_jit_arith_add(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12576,6 +12593,7 @@ done:
 
 uint64_t jc2_jit_arith_sub(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12591,6 +12609,7 @@ done:
 
 uint64_t jc2_jit_arith_mul(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12606,6 +12625,7 @@ done:
 
 uint64_t jc2_jit_arith_div(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12621,6 +12641,7 @@ done:
 
 uint64_t jc2_jit_arith_idiv(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12636,6 +12657,7 @@ done:
 
 uint64_t jc2_jit_arith_mod(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12651,6 +12673,7 @@ done:
 
 uint64_t jc2_jit_arith_pow(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12666,6 +12689,7 @@ done:
 
 uint64_t jc2_jit_arith_ldiv(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(lhs_bits) || jc2_jit_value_is_instance(rhs_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12842,6 +12866,12 @@ int VM::compareValues(const Value& a, const Value& b) {
 
 uint64_t jc2_jit_cmp(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12853,6 +12883,12 @@ uint64_t jc2_jit_cmp(uint64_t lhs_bits, uint64_t rhs_bits) {
 
 uint64_t jc2_jit_cmp_eq(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12868,6 +12904,12 @@ done:
 
 uint64_t jc2_jit_cmp_neq(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12885,6 +12927,12 @@ done:
 
 uint64_t jc2_jit_cmp_lt(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12900,6 +12948,12 @@ done:
 
 uint64_t jc2_jit_cmp_le(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12933,6 +12987,12 @@ done:
 
 uint64_t jc2_jit_cmp_gt(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);
@@ -12966,6 +13026,12 @@ done:
 
 uint64_t jc2_jit_cmp_ge(uint64_t lhs_bits, uint64_t rhs_bits) {
     JIT_CALLOUT_TRY
+    // ★ 实例比较会走脚本 dunder（__eq__/__lt__/__cmp__），JIT 不能同步执行：
+    //   请求去优化，交解释器重放这条比较指令。
+    if (Value::fromRawBits(lhs_bits).isInstance() || Value::fromRawBits(rhs_bits).isInstance()) {
+        jit::g_jit_operation_deopt = 1;
+        return 0;
+    }
     VM* vm = VM::activeVM;
     Value lhs = Value::fromRawBits(lhs_bits);
     Value rhs = Value::fromRawBits(rhs_bits);

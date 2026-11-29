@@ -190,6 +190,7 @@ private:
 
     Value* registers = nullptr;
     ObjTask* runningTask = nullptr;
+    ObjTask* mainTaskRef = nullptr;   // 主脚本任务：只有它的执行允许进入 JIT
     int taskRootDepth = 0;
     bool taskYielded = false;
     Value taskYieldValue = Value::none();

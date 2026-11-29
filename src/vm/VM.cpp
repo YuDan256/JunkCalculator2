@@ -5097,7 +5097,7 @@ Value VM::invoke(const Invocation& invocation) {
     const int targetDepth = pushInvocationFrame(invocation);
     const int newBase = frames[targetDepth].registerBase;
 
-    if (jitEntryPoints.count(fnIdx) && jitEntryPoints[fnIdx] != nullptr) {
+    if (runningTask == mainTaskRef && jitEntryPoints.count(fnIdx) && jitEntryPoints[fnIdx] != nullptr) {
         typedef uint64_t (*JitFunc)(Value*);
         JitFunc func = reinterpret_cast<JitFunc>(jitEntryPoints[fnIdx]);
         jit::g_jc2_jit_deoptimized = false;
@@ -5656,6 +5656,7 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
     mainTask->state = mainTaskState;
     GcObjGuard mainTaskGuard(mainTask);
     runningTask = mainTask;
+    this->mainTaskRef = mainTask;
     taskRootDepth = targetDepth;
     taskYielded = false;
     taskYieldValue = Value::none();
@@ -5669,6 +5670,7 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             }
         }
         if (mainTaskState->done) res = mainTaskState->result;
+        this->mainTaskRef = nullptr;
         runningTask = nullptr;
         frames[frameCount].selfContext = Value::none();
         frames[frameCount].classContext = Value::none();
@@ -5698,6 +5700,7 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             frameCount--;
         }
         pendingCallRefs.clear();
+        this->mainTaskRef = nullptr;
         throw ValueException(errVal);
     } catch (...) {
         while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= targetDepth) {
@@ -5719,6 +5722,7 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             frameCount--;
         }
         pendingCallRefs.clear();
+        this->mainTaskRef = nullptr;
         throw;
     }
 }
@@ -5797,6 +5801,7 @@ Value VM::run(int targetFrameDepth) {
 
     #define ATTEMPT_OSR(loopHeaderIp) \
         do { \
+            if (runningTask != mainTaskRef) break; \
             void* osrEntry = osrEntryPoints[fnIdx][loopHeaderIp]; \
             if (osrEntry) { \
                 if (g_profile) std::cout << "[JIT] Executing OSR machine code from IP: " << loopHeaderIp << "\n"; \

@@ -1026,3 +1026,32 @@ test_jit_instance_arithmetic_stays_correct() = {
     assert(total == 1500, "instance arithmetic deopts and stays correct")
 }
 test_jit_instance_arithmetic_stays_correct()
+
+test_spawned_task_yields_without_jit() = {
+    job = spawn {
+        s = @{}
+        for (i = 0; i < 1500; i = i + 1) { s.add(YieldingKey(i)) }
+        return s.len()
+    }
+    v = job.join()
+    assert(v == 1500, "a spawned task suspends repeatedly and completes")
+}
+test_spawned_task_yields_without_jit()
+
+class ThrowingHashProbe {
+    __hash__() = { undefined_hash_helper(); return 1 }
+    __eq__(o) = { return false }
+}
+
+test_task_failure_inside_hash_releases_operation() = {
+    job = spawn {
+        s = @{}
+        s.add(ThrowingHashProbe())
+    }
+    caught = false
+    try { job.join() } catch (e) { caught = true }
+    assert(caught, "a failing __hash__ surfaces to the caller")
+    job2 = spawn { return 1 }
+    assert(job2.join() == 1, "later tasks are unaffected")
+}
+test_task_failure_inside_hash_releases_operation()

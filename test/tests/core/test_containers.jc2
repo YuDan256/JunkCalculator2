@@ -1409,3 +1409,34 @@ test_join_resumes_inside_task() = {
     assert(v == "J1-J2" || v == "J2-J1", "set.join renders __str__ across suspensions")
 }
 test_join_resumes_inside_task()
+
+class CondProbe {
+    init(v) = { self.v = v }
+    __bool__() = { yield "b"; return self.v }
+    __str__() = { yield "s"; return "C" + str(self.v) }
+}
+
+test_language_truthiness_uses_async_bool() = {
+    job = spawn {
+        if (CondProbe(0)) { return "yes" }
+        return "no"
+    }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == "no", "if suspends in __bool__ and takes the false branch")
+
+    job2 = spawn {
+        n = 0
+        while (CondProbe(n < 2)) { n = n + 1 }
+        return n
+    }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == 2, "while suspends in __bool__ until it turns false")
+
+    job3 = spawn { return str(CondProbe(3)) }
+    c = job3.resume()
+    sys.gc()
+    assert(job3.join() == "C3", "str renders __str__ across a suspension")
+}
+test_language_truthiness_uses_async_bool()

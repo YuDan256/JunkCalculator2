@@ -2665,16 +2665,7 @@ namespace jc {
             case ObjType::COMPLEX_MATRIX: return static_cast<ObjComplexMatrix*>(obj)->mat.getRows() * static_cast<ObjComplexMatrix*>(obj)->mat.getCols() > 0;
             case ObjType::NAMESPACE: return true;
             case ObjType::SLICE: return true;
-            case ObjType::INSTANCE: {
-                auto inst = static_cast<ObjInstance*>(obj);
-                auto [found, res] = invokeDunder(inst, "__bool__");
-                if (found) {
-                    if (res.isBool()) return res.asBool();
-                    if (res.isNumber()) return res.asFloat() != 0.0;
-                    return res.truthy();
-                }
-                return true;
-            }
+            case ObjType::INSTANCE: return true;
             default: return true;
         }
     }
@@ -3440,35 +3431,6 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             std::string prefix = cname.empty() ? "anonymous class" : cname;
             if (guard.isCycle) { os << "<" << prefix << " {...}>"; break; }
                 
-            try {
-                if (full || nested) {
-                    auto [foundRepl, replRes] = invokeDunder(inst, "__repr__");
-                    if (foundRepl) {
-                        if (replRes.isString()) os << replRes.asString();
-                        else printValue(os, replRes, full, visited, true);
-                        break;
-                    }
-                    auto [foundStr, strRes] = invokeDunder(inst, "__str__");
-                    if (foundStr) {
-                        if (strRes.isString()) os << strRes.asString();
-                        else printValue(os, strRes, full, visited, true);
-                        break;
-                    }
-                } else {
-                    auto [foundStr, strRes] = invokeDunder(inst, "__str__");
-                    if (foundStr) {
-                        if (strRes.isString()) os << strRes.asString();
-                        else printValue(os, strRes, full, visited, true);
-                        break;
-                    }
-                    auto [foundRepl, replRes] = invokeDunder(inst, "__repr__");
-                    if (foundRepl) {
-                        if (replRes.isString()) os << replRes.asString();
-                        else printValue(os, replRes, full, visited, true);
-                        break;
-                    }
-                }
-            } catch (...) {}
 
             os << "<" << prefix << " {";
                 bool first = true;

@@ -47,3 +47,20 @@ test_jit_instance_arithmetic_stays_correct() = {
     assert(total == 1500, "instance arithmetic deopts and stays correct")
 }
 test_jit_instance_arithmetic_stays_correct()
+
+class JitPropProbe {
+    init(v) = { self.v = v }
+}
+jit_prop_read(o) = { return o.v }
+jit_prop_write(o, x) = { o.v = x; return o.v }
+
+test_jit_instance_property_access() = {
+    o = JitPropProbe(0)
+    total = 0
+    for (i = 0; i < 1500; i = i + 1) {
+        jit_prop_write(o, i)
+        total = total + jit_prop_read(o)
+    }
+    assert(total == 1124250, "instance property access deopts and stays correct")
+}
+test_jit_instance_property_access()

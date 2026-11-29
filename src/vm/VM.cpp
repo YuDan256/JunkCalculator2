@@ -11243,6 +11243,7 @@ uint64_t jc2_jit_format_string(uint64_t val_bits, uint32_t specIdx, const Chunk*
 
 uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(obj_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     
     Value obj = Value::fromRawBits(obj_bits);
@@ -11440,6 +11441,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
 
 uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(obj_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     
     Value obj = Value::fromRawBits(obj_bits);
@@ -12689,6 +12691,7 @@ uint64_t jc2_jit_get_super(uint64_t obj_bits, uint32_t nameIdx, const Chunk* chu
 
 void jc2_jit_set_prop(uint64_t obj_bits, uint64_t val_bits, uint32_t icIdx, const Chunk* chunk) {
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(obj_bits)) { jit::g_jit_operation_deopt = 1; return; }
     VM* vm = VM::activeVM;
     
     Value obj = Value::fromRawBits(obj_bits);

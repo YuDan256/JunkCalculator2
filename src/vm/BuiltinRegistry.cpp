@@ -4229,30 +4229,6 @@ void BuiltinRegistry::registerListConversion() {
         Value arg = args[0];
         if (arg.isObjType(ObjType::LIST)) return arg;
         
-        if (arg.isInstance() && helpers::hasDunder(arg, DUNDER_ITER)) {
-            auto inst = arg.asInstance();
-            auto [hasIter, iterObj] = invokeDunder(inst, DUNDER_ITER, {});
-            if (hasIter) {
-                GcValueGuard iterGuard(iterObj);
-                ObjList* L = GcHeap::get().allocate<ObjList>();
-                GcObjGuard guard(L);
-                auto iterInst = iterObj.asInstance();
-                if (iterInst->c_nativeNext) {
-                    while (true) {
-                        Value nextVal = iterInst->c_nativeNext(iterInst);
-                        if (nextVal.isUninit()) break;
-                        L->vec.push_back(nextVal);
-                    }
-                } else {
-                    while (true) {
-                        auto [hasNext, nextVal] = invokeDunder(iterInst, DUNDER_NEXT, {});
-                        if (!hasNext || nextVal.isNone()) break;
-                        L->vec.push_back(nextVal);
-                    }
-                }
-                return Value(L);
-            }
-        }
 
         if (arg.isObjType(ObjType::REAL_MATRIX)) {
             const auto& m = static_cast<ObjRealMatrix*>(arg.asObj())->mat;
@@ -6909,29 +6885,6 @@ void BuiltinRegistry::registerSetFunctions() {
                     s->keys.insert(v);
                 }
             }
-        }
-        else if (args[0].isInstance() && helpers::hasDunder(args[0], DUNDER_ITER)) {
-            auto inst = args[0].asInstance();
-            auto [hasIter, iterObj] = invokeDunder(inst, DUNDER_ITER, {});
-            if (hasIter) {
-                GcValueGuard iterGuard(iterObj);
-                auto iterInst = iterObj.asInstance();
-                if (iterInst->c_nativeNext) {
-                    while (true) {
-                        Value nextVal = iterInst->c_nativeNext(iterInst);
-                        if (nextVal.isUninit()) break;
-                        s->keys.insert(nextVal);
-                    }
-                } else {
-                    while (true) {
-                        auto [hasNext, nextVal] = invokeDunder(iterInst, DUNDER_NEXT, {});
-                        if (!hasNext || nextVal.isNone()) break;
-                        s->keys.insert(nextVal);
-                    }
-                }
-                return Value(s);
-            }
-            JC2_THROW(TypeError, "toSet() expects an iterable.");
         }
         else {
             JC2_THROW(TypeError, "toSet() expects a list, array, string, set, or iterable.");

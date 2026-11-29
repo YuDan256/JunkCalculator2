@@ -1047,3 +1047,32 @@ test_format_resumes_inside_task() = {
     assert(v == "X", "format renders __str__ before formatting")
 }
 test_format_resumes_inside_task()
+
+class YieldingIterProbe {
+    init(n) = { self.n = n; self.i = 0 }
+    __iter__() = { yield "i"; return self }
+    __next__() = {
+        yield "n"
+        if (self.i >= self.n) { return none }
+        self.i = self.i + 1
+        return self.i
+    }
+}
+
+test_to_list_resumes_inside_task() = {
+    job = spawn { return toList(YieldingIterProbe(3)) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v.len() == 3 && v[0] == 1 && v[2] == 3, "toList collects through suspending __next__")
+}
+test_to_list_resumes_inside_task()
+
+test_to_set_inserts_suspending_keys() = {
+    job = spawn { return toSet(@[YieldingKey(1), YieldingKey(2)]) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v.len() == 2, "toSet inserts instance keys through KeyLookup")
+}
+test_to_set_inserts_suspending_keys()

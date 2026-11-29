@@ -381,6 +381,7 @@ private:
     // 由状态机接管；print 要等所有参数的 __str__ 完成后一次性输出。
     struct ProtocolCall;
     struct DunderCall;
+    struct IterCollect;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
 
@@ -395,6 +396,7 @@ public:
     std::shared_ptr<Continuation> makeProtocolOperation(ProtocolKind kind, std::vector<Value> items, std::string sep, std::string end);
     std::shared_ptr<Continuation> makeFormatOperation(const std::string& fmt, std::vector<Value> items);
     std::shared_ptr<Continuation> makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args);
+    std::shared_ptr<Continuation> makeIterCollectOperation(const Value& target, bool toSet);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

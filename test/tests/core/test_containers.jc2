@@ -1318,3 +1318,15 @@ test_dict_map_values_and_keys_resume() = {
     assert(m2["a!"] == 1 && m2["b!"] == 2, "mapKeys drives a suspending callback")
 }
 test_dict_map_values_and_keys_resume()
+
+group_parity(x) = { yield "g"; return x % 2 }
+
+test_group_by_resumes_inside_task() = {
+    job = spawn { return @[1, 2, 3, 4].groupBy(group_parity) }
+    a = job.resume()
+    sys.gc()
+    g = job.join()
+    assert(g.len() == 2, "groupBy produces one group per key")
+    assert(g[0].len() == 2 && g[1].len() == 2, "groupBy collects every element")
+}
+test_group_by_resumes_inside_task()

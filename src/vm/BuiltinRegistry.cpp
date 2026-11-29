@@ -4338,8 +4338,8 @@ void BuiltinRegistry::registerListConversion() {
         return Value(RealMatrix(n, 2, flatReal));
         }, {"a", "b"});
 
-    auto regMethod = [](ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount = 0) {
-        if (!proto) return;
+    auto regMethod = [](ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount = 0) -> ObjClosure* {
+        if (!proto) return nullptr;
         auto closure = GcHeap::get().allocate<ObjClosure>(paramNames, std::vector<bool>(paramNames.size(), false), name, nullptr);
         closure->nativeFn = std::make_any<NativeCallable>(fn);
         closure->padOptionals = true;   // 原型方法：可选形参按 uninit 补位（见 ObjClosure::padOptionalArgs）
@@ -4347,6 +4347,7 @@ void BuiltinRegistry::registerListConversion() {
             closure->defaultValues.push_back(Value::uninit());
         }
         proto->properties[name] = {Value(closure), false, false};
+        return closure;
     };
 
     auto enumerateFn = [](const std::vector<Value>& args) -> Value {
@@ -4474,10 +4475,10 @@ void BuiltinRegistry::registerListConversion() {
         Value self = helpers::nativeSelfStack.back();
         return groupByCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "groupBy", {"f"}, groupByFn);
-    regMethod(VM::activeVM->matrixProto, "groupBy", {"f"}, groupByFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "groupBy", {"f"}, groupByFn), 8);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "groupBy", {"f"}, groupByFn), 8);
     regMethod(VM::activeVM->stringProto, "groupBy", {"f"}, groupByFn);
-    regMethod(VM::activeVM->setProto, "groupBy", {"f"}, groupByFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "groupBy", {"f"}, groupByFn), 8);
 
     reg("cat", {}, [](const std::vector<Value>& args) -> Value {
         // ★ 统一调用约定：args = [rest_list]

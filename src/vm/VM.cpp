@@ -6565,11 +6565,14 @@ struct VM::CallbackOp {
     std::shared_ptr<KeyLookup> insertLookup;
     bool awaitingCall = false;
     bool awaitingTruth = false;
+    bool groupInsert = false;
+    Value groupKey;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
         heap.markValue(list);
         heap.markValue(acc);
+        heap.markValue(groupKey);
         heap.markValue(dictResult);
         for (auto& v : items) heap.markValue(v);
         for (auto& v : out) heap.markValue(v);
@@ -6631,7 +6634,28 @@ struct VM::CallbackOp {
             if (insertLookup) {
                 Step s = insertLookup->resume(std::move(input));
                 if (s.kind != StepKind::Done) return s;
+                Value got = std::move(s.value);
+                bool wasInsert = groupInsert;
                 insertLookup.reset();
+                if (kind == 8 && !wasInsert) {
+                    if (got.isUninit()) {
+                        auto* groupList = GcHeap::get().allocate<ObjList>();
+                        groupList->vec.push_back(items[index]);
+                        groupInsert = true;
+                        insertLookup = std::make_shared<KeyLookup>(vm, LookupContainer::Dict, dictResult, groupKey,
+                                                                   Value(groupList), LookupMode::Insert, false);
+                        Step is = insertLookup->resume(Value::none());
+                        if (is.kind != StepKind::Done) return is;
+                        insertLookup.reset();
+                        groupInsert = false;
+                    } else {
+                        static_cast<ObjList*>(got.asObj())->vec.push_back(items[index]);
+                    }
+                    ++index;
+                    input = Value::none();
+                    continue;
+                }
+                groupInsert = false;
                 ++index;
                 input = Value::none();
                 continue;
@@ -6651,6 +6675,30 @@ struct VM::CallbackOp {
             }
             if (awaitingCall) {
                 awaitingCall = false;
+                if (kind == 8) {
+                    groupKey = input;
+                    insertLookup = std::make_shared<KeyLookup>(vm, LookupContainer::Dict, dictResult, groupKey,
+                                                               Value::none(), LookupMode::Get, true);
+                    Step gs = insertLookup->resume(Value::none());
+                    if (gs.kind != StepKind::Done) return gs;
+                    Value got = std::move(gs.value);
+                    insertLookup.reset();
+                    if (got.isUninit()) {
+                        auto* groupList = GcHeap::get().allocate<ObjList>();
+                        groupList->vec.push_back(items[index]);
+                        groupInsert = true;
+                        insertLookup = std::make_shared<KeyLookup>(vm, LookupContainer::Dict, dictResult, groupKey,
+                                                                   Value(groupList), LookupMode::Insert, false);
+                        Step is = insertLookup->resume(Value::none());
+                        if (is.kind != StepKind::Done) return is;
+                        insertLookup.reset();
+                        groupInsert = false;
+                    } else {
+                        static_cast<ObjList*>(got.asObj())->vec.push_back(items[index]);
+                    }
+                    ++index;
+                    continue;
+                }
                 if (kind == 6 || kind == 7) {
                     Value k, v;
                     if (!pairOf(items[index], k, v)) JC2_THROW(TypeError, "dict key/value callback item is not a pair.");
@@ -6710,6 +6758,7 @@ struct VM::CallbackOp {
                 continue;
             }
             if (index >= items.size()) {
+                if (kind == 8) return done(dictResult);
                 if (kind == 0 || kind == 1 || kind == 6 || kind == 7) return dictMode ? done(dictResult) : finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
@@ -6751,6 +6800,9 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
     call->kind = kind;
     call->list = self;
     call->fn = fn;
+    if (kind == 8) {
+        call->dictResult = Value(GcHeap::get().allocate<ObjDict>());
+    }
     if (kind == 5 && args.size() > 1 && !args[1].isUninit() && !args[1].isNone()) {
         call->acc = args[1];
         call->haveAcc = true;

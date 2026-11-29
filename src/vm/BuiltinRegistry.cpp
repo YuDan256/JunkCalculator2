@@ -5344,7 +5344,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictMapValuesCore(self, args[0]);
     };
-    regMethod(VM::activeVM->dictProto, "mapValues", {"f"}, dictMapValuesFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "mapValues", {"f"}, dictMapValuesFn), 6);
 
     auto dictMapKeysCore = [this](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "mapKeys() requires a single-parameter function.");
@@ -5361,7 +5361,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictMapKeysCore(self, args[0]);
     };
-    regMethod(VM::activeVM->dictProto, "mapKeys", {"f"}, dictMapKeysFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "mapKeys", {"f"}, dictMapKeysFn), 7);
 
     auto dictFilterCore = [this, makeDictPair](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "filter() requires a single-parameter function.");

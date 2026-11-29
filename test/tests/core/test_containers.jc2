@@ -1290,3 +1290,31 @@ test_sort_comparator_resumes_inside_task() = {
     assert(s[0] == 3, "sorted(cmp) leaves the receiver unchanged")
 }
 test_sort_comparator_resumes_inside_task()
+
+dict_cb_inc(v) = { yield "v"; return v + 1 }
+dict_cb_bang(k) = { yield "k"; return k + "!" }
+
+test_dict_map_values_and_keys_resume() = {
+    job = spawn {
+        d = %{}
+        d["a"] = 1
+        d["b"] = 2
+        return d.mapValues(dict_cb_inc)
+    }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m["a"] == 2 && m["b"] == 3, "mapValues drives a suspending callback")
+
+    job2 = spawn {
+        d = %{}
+        d["a"] = 1
+        d["b"] = 2
+        return d.mapKeys(dict_cb_bang)
+    }
+    b = job2.resume()
+    sys.gc()
+    m2 = job2.join()
+    assert(m2["a!"] == 1 && m2["b!"] == 2, "mapKeys drives a suspending callback")
+}
+test_dict_map_values_and_keys_resume()

@@ -6651,6 +6651,18 @@ struct VM::CallbackOp {
             }
             if (awaitingCall) {
                 awaitingCall = false;
+                if (kind == 6 || kind == 7) {
+                    Value k, v;
+                    if (!pairOf(items[index], k, v)) JC2_THROW(TypeError, "dict key/value callback item is not a pair.");
+                    Value nk = (kind == 6) ? k : input;
+                    Value nv = (kind == 6) ? input : v;
+                    startInsert(nk, nv);
+                    Step s = insertLookup->resume(Value::none());
+                    if (s.kind != StepKind::Done) return s;
+                    insertLookup.reset();
+                    ++index;
+                    continue;
+                }
                 if (kind == 0) {
                     if (dictMode) {
                         Value k, val;
@@ -6698,7 +6710,7 @@ struct VM::CallbackOp {
                 continue;
             }
             if (index >= items.size()) {
-                if (kind == 0 || kind == 1) return dictMode ? done(dictResult) : finishList();
+                if (kind == 0 || kind == 1 || kind == 6 || kind == 7) return dictMode ? done(dictResult) : finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
                 if (kind == 5) {
@@ -6716,7 +6728,13 @@ struct VM::CallbackOp {
             Step s;
             s.kind = StepKind::Suspend;
             s.callee = fn;
-            s.args = (kind == 5) ? std::vector<Value>{acc, items[index]} : std::vector<Value>{items[index]};
+            if (kind == 6 || kind == 7) {
+                Value k, v;
+                if (!pairOf(items[index], k, v)) JC2_THROW(TypeError, "dict key/value callback item is not a pair.");
+                s.args = {kind == 6 ? v : k};
+            } else {
+                s.args = (kind == 5) ? std::vector<Value>{acc, items[index]} : std::vector<Value>{items[index]};
+            }
             awaitingCall = true;
             return s;
         }

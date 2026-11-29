@@ -1034,12 +1034,6 @@ void BuiltinRegistry::registerMath() {
         });
 
     regMath("abs", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
-        // ★ Dunder 钩子: __abs__
-        if (args[0].isInstance()) {
-            auto inst = args[0].asInstance();
-            auto [found, result] = invokeDunder(inst, DUNDER_ABS, {});
-            if (found) return result;
-        }
         if (args[0].isInt32()) {
             // ★ int32 必须显式处理，否则落到下面 std::abs(asFloat()) 而变成浮点。
             //   同族的 round/floor/ceil/trunc/sgn 都走 Value(BigInt(...))，abs 曾漏掉
@@ -4871,13 +4865,6 @@ void BuiltinRegistry::registerFormatType() {
         ObjList* paList = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(paList);
         paList->vec = rest;
-        for (size_t i = 0; i < paList->vec.size(); ++i) {
-            if (paList->vec[i].isInstance()) {
-                auto inst = paList->vec[i].asInstance();
-                auto [found, result] = invokeDunder(inst, DUNDER_STR, {});
-                if (found) paList->vec[i] = result;
-            }
-        }
         std::vector<Value>& pa = paList->vec;
         std::string fmt = args[0].asString(); std::string result; size_t argIdx = 0;
         for (size_t i = 0; i < fmt.size(); ++i) {

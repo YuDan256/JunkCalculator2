@@ -990,7 +990,20 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return makeProtocolOperation(kind, args, " ", "\n");
         };
     }
-}
+    if (name == "abs") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1) return nullptr;
+            return makeDunderOperation(args[0], "__abs__", {});
+        };
+    }
+    if (name == "format") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.empty() || !args[0].isString()) return nullptr;
+            std::vector<Value> items(args.begin() + 1, args.end());
+            return makeFormatOperation(args[0].asString(), std::move(items));
+        };
+    }
+    }
 
 Value VM::getBuiltinClosure(const std::string& name) {
     auto it = builtinClosures.find(name);
@@ -1048,6 +1061,16 @@ Value VM::getBuiltinClosure(const std::string& name) {
                     std::string sep = (args.size() > 1 && !args[1].isUninit()) ? args[1].asString() : " ";
                     std::string end = (args.size() > 2 && !args[2].isUninit()) ? args[2].asString() : "\n";
                     return makeProtocolOperation(ProtocolKind::Print, std::move(items), sep, end);
+                };
+            } else if (name == "format") {
+                nativeOperationFactories[closure] = [this](const Value&, const std::vector<Value>& args) {
+                    std::string fmt;
+                    std::vector<Value> items;
+                    if (!args.empty() && args[0].isString()) fmt = args[0].asString();
+                    if (args.size() > 1 && args[1].isObjType(ObjType::LIST)) {
+                        items = static_cast<ObjList*>(args[1].asObj())->vec;
+                    }
+                    return makeFormatOperation(fmt, std::move(items));
                 };
             } else {
                 auto nameFactory = nameFactoryIt->second;
@@ -5418,7 +5441,8 @@ struct VM::ProtocolCall {
     ProtocolKind kind = ProtocolKind::Len;
     Value target;                  // Len / Str 的参数
     std::vector<Value> items;      // Print 的原始参数
-    std::vector<Value> rendered;   // Print 已完成的片段（原始值或 __str__ 的结果）
+    std::vector<Value> rendered;   // Print/Format 已完成的片段（原始值或 __str__ 的结果）
+    std::string formatText;        // Format 的格式串
     size_t index = 0;
     bool awaiting = false;
     std::string sep = " ";
@@ -5460,6 +5484,14 @@ struct VM::ProtocolCall {
         }
         for (;;) {
             if (index >= items.size()) {
+                if (kind == ProtocolKind::Format) {
+                    auto* list = GcHeap::get().allocate<ObjList>();
+                    GcObjGuard guard(list);
+                    list->vec = rendered;
+                    auto formatIt = vm->nativeBuiltins.find("format");
+                    if (formatIt == vm->nativeBuiltins.end()) return done(Value::none());
+                    return done(formatIt->second({Value(formatText), Value(list)}));
+                }
                 for (size_t i = 0; i < rendered.size(); ++i) {
                     if (i > 0) std::cout << sep;
                     std::cout << rendered[i];
@@ -5515,6 +5547,83 @@ std::shared_ptr<Continuation> VM::makeProtocolOperation(ProtocolKind kind, std::
     op->mark = [call]() { call->mark(); };
     return op;
 }
+
+struct VM::DunderCall {
+    VM* vm = nullptr;
+    Value target;
+    std::string methodName;
+    std::vector<Value> args;
+    bool awaiting = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(target);
+        for (auto& v : args) heap.markValue(v);
+    }
+
+    Step resume(Value input) {
+        Step step;
+        if (awaiting) {
+            step.kind = StepKind::Done;
+            step.value = std::move(input);
+            return step;
+        }
+        auto [method, owner] = vm->findDunder(target, methodName);
+        if (!method) {
+            step.kind = StepKind::Done;
+            step.value = Value::none();
+            return step;
+        }
+        if (!method->isBytecode()) {
+            step.kind = StepKind::Done;
+            step.value = vm->callDunder(target, method, owner, args);
+            return step;
+        }
+        awaiting = true;
+        step.kind = StepKind::Suspend;
+        step.receiver = target;
+        step.method = methodName;
+        step.args = args;
+        return step;
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args) {
+    if (!target.isInstance()) return nullptr;
+    auto [found, owner] = findDunder(target, method);
+    (void)owner;
+    if (!found) return nullptr;
+    auto call = std::make_shared<DunderCall>();
+    call->vm = this;
+    call->target = target;
+    call->methodName = method;
+    call->args = std::move(args);
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value input) { return call->resume(std::move(input)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+std::shared_ptr<Continuation> VM::makeFormatOperation(const std::string& fmt, std::vector<Value> items) {
+    bool needed = false;
+    for (auto& v : items) {
+        if (!v.isInstance()) continue;
+        auto [method, owner] = findDunder(v, "__str__");
+        (void)owner;
+        if (method) { needed = true; break; }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<ProtocolCall>();
+    call->vm = this;
+    call->kind = ProtocolKind::Format;
+    call->formatText = fmt;
+    call->items = std::move(items);
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value input) { return call->resume(std::move(input)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
 
 void VM::registerLenMethodOperation(ObjClosure* closure) {
     nativeOperationFactories[closure] = [this](const Value& self, const std::vector<Value>& args) -> std::shared_ptr<Continuation> {

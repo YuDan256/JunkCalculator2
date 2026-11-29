@@ -1022,3 +1022,28 @@ test_main_script_yield_resumes() = {
     assert(total == 1124250, "main-script yields resume in both modes")
 }
 test_main_script_yield_resumes()
+
+class YieldingAbsProbe {
+    __abs__() = { yield "a"; return 7 }
+}
+class YieldingFormatProbe {
+    __str__() = { yield "s"; return "X" }
+}
+
+test_abs_resumes_inside_task() = {
+    job = spawn { return abs(YieldingAbsProbe()) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == 7, "abs returns the __abs__ result")
+}
+test_abs_resumes_inside_task()
+
+test_format_resumes_inside_task() = {
+    job = spawn { return format("{}", YieldingFormatProbe()) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == "X", "format renders __str__ before formatting")
+}
+test_format_resumes_inside_task()

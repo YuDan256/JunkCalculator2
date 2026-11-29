@@ -38,6 +38,7 @@ Examples:
 - One logical change per commit. Tests and user-facing help belong in the same commit as the behavior they describe.
 - Do not create filler commits for documentation or records.
 - Prefer the existing module and API style; inspect nearby code before inventing a new pattern.
+- **Do not guess JC2 syntax or APIs.** Before writing a JC2 script, read the authoritative specification (`docs/spec/zh-CN.tex`), existing scripts under `test/` and `modules/`, and the registration code for the API in question. Never infer JC2 syntax, overloads, literal forms, or behavior from familiarity with another language; verify the contract first, then write the script.
 - Keep user-visible help text in English and limited to the contract: signature, behavior, legal values, errors.
 
 ## Build and test

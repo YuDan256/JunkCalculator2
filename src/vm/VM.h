@@ -191,6 +191,8 @@ private:
     Value* registers = nullptr;
     ObjTask* runningTask = nullptr;
     ObjTask* mainTaskRef = nullptr;   // 主脚本任务：只有它的执行允许进入 JIT
+    bool scriptCanSuspend = false;    // 本次脚本的调用树里出现 YIELD：整段脚本不进入 JIT
+    size_t compiledMark = 0;         // 上一次 execute 结束时已编译函数的数量，用于界定本次脚本的函数
     int taskRootDepth = 0;
     bool taskYielded = false;
     Value taskYieldValue = Value::none();

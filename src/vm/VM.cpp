@@ -4259,7 +4259,7 @@ void VM::profileFrameStart(CallFrame* frame) {
         } else if (fn->callCount >= 1000 && frame->closure) {
             int fnIdx = frame->closure->compiledFnIndex;
             // 触发 JIT 编译 (Tier 2)
-            if (g_enableJit && jitEntryPoints.find(fnIdx) == jitEntryPoints.end()) {
+            if (g_enableJit && !scriptCanSuspend && jitEntryPoints.find(fnIdx) == jitEntryPoints.end()) {
                 bool supported = true;
                 for (Instruction inst : fn->chunk.code) {
                     OpCode op = GET_OPCODE(inst);
@@ -5097,7 +5097,7 @@ Value VM::invoke(const Invocation& invocation) {
     const int targetDepth = pushInvocationFrame(invocation);
     const int newBase = frames[targetDepth].registerBase;
 
-    if (runningTask == mainTaskRef && jitEntryPoints.count(fnIdx) && jitEntryPoints[fnIdx] != nullptr) {
+    if (!scriptCanSuspend && runningTask == mainTaskRef && jitEntryPoints.count(fnIdx) && jitEntryPoints[fnIdx] != nullptr) {
         typedef uint64_t (*JitFunc)(Value*);
         JitFunc func = reinterpret_cast<JitFunc>(jitEntryPoints[fnIdx]);
         jit::g_jc2_jit_deoptimized = false;
@@ -5584,6 +5584,11 @@ Value VM::makeIteratorState(const Value& iterObj) {
 }
 
 Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sourceFile) {
+    struct CompiledMarkUpdater {
+        VM* vm;
+        ~CompiledMarkUpdater() { vm->compiledMark = vm->compiledFunctions.size(); }
+    } compiledMarkUpdater{this};
+
     const int depth = scriptExecuteDepth++;
     struct ScriptDepthGuard {
         int& depth;
@@ -5616,6 +5621,18 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
     mainFn->maxArity = 0;
     mainFn->callCount = 0;
     mainFn->sourceFile = sourceFile;
+
+    // ★ 本次脚本的调用树里只要出现 YIELD，整段脚本都不进入 JIT：
+    //   机器码无法表示挂起，JIT 帧之下的让出没有可恢复的机器状态。
+    scriptCanSuspend = false;
+    {
+        size_t begin = compiledMark < compiledFunctions.size() ? compiledMark : 0;
+        for (size_t idx = begin; idx < compiledFunctions.size() && !scriptCanSuspend; ++idx) {
+            for (Instruction inst : compiledFunctions[idx]->chunk.code) {
+                if (GET_OPCODE(inst) == OpCode::YIELD) { scriptCanSuspend = true; break; }
+            }
+        }
+    }
 
     CallFrame mainFrame;
     mainFrame.function = mainFn.get();
@@ -5801,7 +5818,7 @@ Value VM::run(int targetFrameDepth) {
 
     #define ATTEMPT_OSR(loopHeaderIp) \
         do { \
-            if (runningTask != mainTaskRef) break; \
+            if (scriptCanSuspend || runningTask != mainTaskRef) break; \
             void* osrEntry = osrEntryPoints[fnIdx][loopHeaderIp]; \
             if (osrEntry) { \
                 if (g_profile) std::cout << "[JIT] Executing OSR machine code from IP: " << loopHeaderIp << "\n"; \
@@ -7299,7 +7316,7 @@ Value VM::run(int targetFrameDepth) {
                     if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
                         ENSURE_OSR_LOOP_HEADERS();
                         if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
-                            if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000) {
+                            if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
                                 jc::checkInterrupt();
                                 if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
                                     int fnIdx = frame->closure->compiledFnIndex;
@@ -7353,7 +7370,7 @@ Value VM::run(int targetFrameDepth) {
                         if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
                             ENSURE_OSR_LOOP_HEADERS();
                             if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
-                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000) {
+                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
                                     jc::checkInterrupt();
                                     if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
                                         int fnIdx = frame->closure->compiledFnIndex;
@@ -7408,7 +7425,7 @@ Value VM::run(int targetFrameDepth) {
                         if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
                             ENSURE_OSR_LOOP_HEADERS();
                             if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
-                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000) {
+                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
                                     jc::checkInterrupt();
                                     if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
                                         int fnIdx = frame->closure->compiledFnIndex;

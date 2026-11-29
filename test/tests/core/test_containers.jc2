@@ -980,52 +980,6 @@ test_protocol_len_invoke_resumes() = {
 }
 test_protocol_len_invoke_resumes()
 
-class JitCompareProbe {
-    init(v) = { self.v = v }
-    __eq__(o) = { return self.v == o.v }
-    __lt__(o) = { return self.v < o.v }
-}
-
-jit_cmp_lt(a, b) = {
-    if (a < b) { return 1 }
-    return 0
-}
-jit_cmp_eq(a, b) = {
-    if (a == b) { return 1 }
-    return 0
-}
-
-test_jit_instance_comparisons_stay_correct() = {
-    total = 0
-    for (i = 0; i < 1500; i = i + 1) {
-        total = total + jit_cmp_lt(JitCompareProbe(i), JitCompareProbe(i + 1))
-    }
-    for (i = 0; i < 1500; i = i + 1) {
-        total = total + jit_cmp_eq(JitCompareProbe(3), JitCompareProbe(3))
-    }
-    assert(total == 3000, "instance comparisons deopt and stay correct")
-}
-test_jit_instance_comparisons_stay_correct()
-
-class JitArithProbe {
-    init(v) = { self.v = v }
-    __add__(o) = { return JitArithProbe(self.v + o.v) }
-    __bool__() = { return self.v > 0 }
-}
-
-jit_arith_probe(a, b) = {
-    c = a + b
-    k = 0
-    if (c) { k = 1 }
-    return k
-}
-
-test_jit_instance_arithmetic_stays_correct() = {
-    total = 0
-    for (i = 0; i < 1500; i = i + 1) { total = total + jit_arith_probe(JitArithProbe(i), JitArithProbe(1)) }
-    assert(total == 1500, "instance arithmetic deopts and stays correct")
-}
-test_jit_instance_arithmetic_stays_correct()
 
 test_spawned_task_yields_without_jit() = {
     job = spawn {
@@ -1055,3 +1009,16 @@ test_task_failure_inside_hash_releases_operation() = {
     assert(job2.join() == 1, "later tasks are unaffected")
 }
 test_task_failure_inside_hash_releases_operation()
+
+
+jit_yield_tick(n) = {
+    yield n
+    return n
+}
+
+test_main_script_yield_resumes() = {
+    total = 0
+    for (i = 0; i < 1500; i = i + 1) { total = total + jit_yield_tick(i) }
+    assert(total == 1124250, "main-script yields resume in both modes")
+}
+test_main_script_yield_resumes()

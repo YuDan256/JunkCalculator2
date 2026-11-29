@@ -6524,7 +6524,7 @@ void VM::registerOrderOperation(ObjClosure* closure, int kind) {
 }
 struct VM::CallbackOp {
     VM* vm = nullptr;
-    int kind = 0;   // 0 map / 1 filter / 2 any / 3 all / 4 countIf
+    int kind = 0;   // 0 map / 1 filter / 2 any / 3 all / 4 countIf / 5 reduce
     Value list;
     std::vector<Value> items;
     ObjClosure* fn = nullptr;
@@ -6533,14 +6533,20 @@ struct VM::CallbackOp {
     int count = 0;
     Value acc;
     bool haveAcc = false;
+    bool dictMode = false;
+    Value dictResult;
+    std::shared_ptr<KeyLookup> insertLookup;
     bool awaitingCall = false;
     bool awaitingTruth = false;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
         heap.markValue(list);
+        heap.markValue(acc);
+        heap.markValue(dictResult);
         for (auto& v : items) heap.markValue(v);
         for (auto& v : out) heap.markValue(v);
+        if (insertLookup) insertLookup->mark();
     }
 
     Step done(Value v) {
@@ -6557,37 +6563,84 @@ struct VM::CallbackOp {
         return done(Value(l));
     }
 
-    bool applyTruth(bool truth, Value& resultValue) {
+    bool pairOf(const Value& v, Value& k, Value& val) {
+        if (!v.isObjType(ObjType::LIST)) return false;
+        auto* l = static_cast<ObjList*>(v.asObj());
+        if (l->vec.size() != 2) return false;
+        k = l->vec[0];
+        val = l->vec[1];
+        return true;
+    }
+
+    void startInsert(const Value& k, const Value& val) {
+        insertLookup = std::make_shared<KeyLookup>(vm, LookupContainer::Dict, dictResult, k, val,
+                                                  LookupMode::Insert, false);
+    }
+
+    int applyTruth(bool truth, Value& resultValue) {
         if (kind == 1) {
-            if (truth) out.push_back(items[index]);
+            if (truth) {
+                if (dictMode) {
+                    Value k, val;
+                    if (!pairOf(items[index], k, val)) JC2_THROW(TypeError, "filter() item is not a pair.");
+                    startInsert(k, val);
+                    return 2;
+                }
+                out.push_back(items[index]);
+            }
         } else if (kind == 2) {
-            if (truth) { resultValue = Value(true); return true; }
+            if (truth) { resultValue = Value(true); return 1; }
         } else if (kind == 3) {
-            if (!truth) { resultValue = Value(false); return true; }
+            if (!truth) { resultValue = Value(false); return 1; }
         } else if (kind == 4) {
             if (truth) ++count;
         }
         ++index;
-        return false;
+        return 0;
     }
 
     Step resume(Value input) {
         for (;;) {
+            if (insertLookup) {
+                Step s = insertLookup->resume(std::move(input));
+                if (s.kind != StepKind::Done) return s;
+                insertLookup.reset();
+                ++index;
+                input = Value::none();
+                continue;
+            }
             if (awaitingTruth) {
                 awaitingTruth = false;
                 Value r;
-                if (applyTruth(vm->evaluateTruthiness(input), r)) return done(r);
+                int c = applyTruth(vm->evaluateTruthiness(input), r);
+                if (c == 1) return done(r);
+                if (c == 2) {
+                    Step s = insertLookup->resume(Value::none());
+                    if (s.kind != StepKind::Done) return s;
+                    insertLookup.reset();
+                    ++index;
+                }
                 continue;
             }
             if (awaitingCall) {
                 awaitingCall = false;
-                if (kind == 5) {
-                    acc = input;
+                if (kind == 0) {
+                    if (dictMode) {
+                        Value k, val;
+                        if (!pairOf(input, k, val)) JC2_THROW(TypeError, "map() callback must return a @[key, value] pair.");
+                        startInsert(k, val);
+                        Step s = insertLookup->resume(Value::none());
+                        if (s.kind != StepKind::Done) return s;
+                        insertLookup.reset();
+                        ++index;
+                        continue;
+                    }
+                    out.push_back(input);
                     ++index;
                     continue;
                 }
-                if (kind == 0) {
-                    out.push_back(input);
+                if (kind == 5) {
+                    acc = input;
                     ++index;
                     continue;
                 }
@@ -6607,11 +6660,18 @@ struct VM::CallbackOp {
                     }
                 }
                 Value r;
-                if (applyTruth(truth, r)) return done(r);
+                int c = applyTruth(truth, r);
+                if (c == 1) return done(r);
+                if (c == 2) {
+                    Step s = insertLookup->resume(Value::none());
+                    if (s.kind != StepKind::Done) return s;
+                    insertLookup.reset();
+                    ++index;
+                }
                 continue;
             }
             if (index >= items.size()) {
-                if (kind == 0 || kind == 1) return finishList();
+                if (kind == 0 || kind == 1) return dictMode ? done(dictResult) : finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
                 if (kind == 5) {
@@ -6636,6 +6696,7 @@ struct VM::CallbackOp {
     }
 };
 
+
 std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args) {
     if (args.empty() || !args[0].isFunctionClosure()) return nullptr;
     auto fn = args[0].asFunction();
@@ -6655,6 +6716,18 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
         auto* s = static_cast<ObjSet*>(self.asObj());
         for (size_t idx = 0; idx < s->storageSize(); ++idx) {
             if (s->isAlive(idx)) call->items.push_back(s->keyAt(idx));
+        }
+    } else if (self.isObjType(ObjType::DICT)) {
+        auto* d = static_cast<ObjDict*>(self.asObj());
+        call->dictMode = true;
+        call->dictResult = Value(GcHeap::get().allocate<ObjDict>());
+        for (size_t idx = 0; idx < d->storageSize(); ++idx) {
+            if (!d->isAlive(idx)) continue;
+            auto* pair = GcHeap::get().allocate<ObjList>();
+            pair->vec.push_back(d->keyAt(idx));
+            pair->vec.push_back(d->values[idx]);
+            pair->is_frozen = true;
+            call->items.push_back(Value(pair));
         }
     } else if (self.isObjType(ObjType::REAL_MATRIX)) {
         for (double d : static_cast<ObjRealMatrix*>(self.asObj())->mat.rawData()) {

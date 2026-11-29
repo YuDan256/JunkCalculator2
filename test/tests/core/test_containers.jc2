@@ -1231,3 +1231,42 @@ test_reduce_resumes_inside_task() = {
     assert(job3.join() == 10, "reduce on an empty list with an initial value")
 }
 test_reduce_resumes_inside_task()
+
+dict_cb_double(p) = { yield "m"; return @[p[0], p[1] + 1] }
+dict_cb_keep_positive(p) = { yield "f"; return p[1] > 0 }
+dict_cb_sum(acc, p) = { yield "r"; return acc + p[1] }
+
+test_dict_callbacks_resume_inside_task() = {
+    job = spawn {
+        d = %{}
+        d["a"] = 1
+        d["b"] = 2
+        return d.map(dict_cb_double)
+    }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m["a"] == 2 && m["b"] == 3, "dict.map drives a suspending callback")
+
+    job2 = spawn {
+        d = %{}
+        d["a"] = 1
+        d["b"] = -2
+        return d.filter(dict_cb_keep_positive)
+    }
+    b = job2.resume()
+    sys.gc()
+    f = job2.join()
+    assert(f.len() == 1 && f["a"] == 1, "dict.filter drives a suspending callback")
+
+    job3 = spawn {
+        d = %{}
+        d["a"] = 1
+        d["b"] = 2
+        return d.reduce(dict_cb_sum, 0)
+    }
+    c = job3.resume()
+    sys.gc()
+    assert(job3.join() == 3, "dict.reduce drives a suspending callback")
+}
+test_dict_callbacks_resume_inside_task()

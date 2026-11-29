@@ -5327,7 +5327,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictMapCore(self, args[0]);
     };
-    regMethod(VM::activeVM->dictProto, "map", {"f"}, dictMapFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "map", {"f"}, dictMapFn), 0);
 
     auto dictMapValuesCore = [this](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "mapValues() requires a single-parameter function.");
@@ -5380,7 +5380,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictFilterCore(self, args[0]);
     };
-    regMethod(VM::activeVM->dictProto, "filter", {"f"}, dictFilterFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "filter", {"f"}, dictFilterFn), 1);
 
     auto dictReduceCore = [this, makeDictPair](const Value& argList, const Value& f, const Value& initVal) -> Value {
         if (!callableAcceptsArgCount(f, 2)) JC2_THROW(RuntimeError, "reduce() requires a two-parameter function.");
@@ -5404,7 +5404,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value initVal = !args[1].isUninit() ? args[1] : Value::none();
         return dictReduceCore(self, args[0], initVal);
     };
-    regMethod(VM::activeVM->dictProto, "reduce", {"f", "init"}, dictReduceFn, 1);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "reduce", {"f", "init"}, dictReduceFn, 1), 5);
 
     auto dictAnyAllCore = [this, makeDictPair](const Value& argList, const Value& f, auto checkFn) -> Value {
         ObjDict* d = static_cast<ObjDict*>(argList.asObj());
@@ -5422,14 +5422,14 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictAnyAllCore(self, args[0], [](bool res) { return res; });
     };
-    regMethod(VM::activeVM->dictProto, "any", {"f"}, dictAnyFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "any", {"f"}, dictAnyFn), 2);
 
     auto dictAllFn = [dictAnyAllCore](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
         Value res = dictAnyAllCore(self, args[0], [](bool res) { return !res; });
         return Value(!res.asBool());
     };
-    regMethod(VM::activeVM->dictProto, "all", {"f"}, dictAllFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "all", {"f"}, dictAllFn), 3);
 
     auto dictCountIfCore = [this, makeDictPair](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "countIf() requires a single-parameter function.");
@@ -5447,7 +5447,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return dictCountIfCore(self, args[0]);
     };
-    regMethod(VM::activeVM->dictProto, "countIf", {"f"}, dictCountIfFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->dictProto, "countIf", {"f"}, dictCountIfFn), 4);
 
 }
 

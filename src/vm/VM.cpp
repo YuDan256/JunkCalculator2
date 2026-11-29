@@ -6942,6 +6942,105 @@ void VM::registerCallbackOperation(ObjClosure* closure, int kind) {
         return makeCallbackOperation(kind, self, args);
     };
 }
+struct VM::JoinOp {
+    VM* vm = nullptr;
+    Value self;
+    std::string delim;
+    std::vector<Value> items;
+    std::string out;
+    size_t index = 0;
+    bool awaiting = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(self);
+        for (auto& v : items) heap.markValue(v);
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (awaiting) {
+                awaiting = false;
+                if (input.isString()) out += input.asString();
+                else out += input.toString();
+                ++index;
+                continue;
+            }
+            if (index >= items.size()) return done(Value(out));
+            if (index > 0) out += delim;
+            const Value& e = items[index];
+            if (e.isInstance()) {
+                auto f = vm->findDunder(e, "__str__");
+                if (f.first && f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = e;
+                    s.method = "__str__";
+                    awaiting = true;
+                    return s;
+                }
+                auto r = vm->findDunder(e, "__repr__");
+                if (r.first && r.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = e;
+                    s.method = "__repr__";
+                    awaiting = true;
+                    return s;
+                }
+            }
+            if (e.isString()) out += e.asString();
+            else out += e.toString();
+            ++index;
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeJoinOperation(const Value& self, const std::vector<Value>& args) {
+    if (args.empty() || !args[0].isString()) return nullptr;
+    std::vector<Value> items;
+    if (self.isObjType(ObjType::LIST)) {
+        items = static_cast<ObjList*>(self.asObj())->vec;
+    } else if (self.isObjType(ObjType::SET)) {
+        auto* s = static_cast<ObjSet*>(self.asObj());
+        for (size_t idx = 0; idx < s->storageSize(); ++idx) {
+            if (s->isAlive(idx)) items.push_back(s->keyAt(idx));
+        }
+    } else {
+        return nullptr;
+    }
+    bool needed = false;
+    for (auto& e : items) {
+        if (!e.isInstance()) continue;
+        auto f = findDunder(e, "__str__");
+        if (f.first && f.first->isBytecode()) { needed = true; break; }
+        auto r = findDunder(e, "__repr__");
+        if (r.first && r.first->isBytecode()) { needed = true; break; }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<JoinOp>();
+    call->vm = this;
+    call->self = self;
+    call->delim = args[0].asString();
+    call->items = std::move(items);
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerJoinOperation(ObjClosure* closure) {
+    nativeOperationFactories[closure] = [this](const Value& self, const std::vector<Value>& args) {
+        return makeJoinOperation(self, args);
+    };
+}
 struct VM::TruthinessOp {
     VM* vm = nullptr;
     int kind = 0;   // 0 not / 1 and / 2 or

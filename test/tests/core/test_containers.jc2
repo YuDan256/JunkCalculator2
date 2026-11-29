@@ -1388,3 +1388,24 @@ test_not_and_or_resume_inside_task() = {
     assert(job3.join(), "or suspends in __bool__ and short-circuits")
 }
 test_not_and_or_resume_inside_task()
+
+class JoinProbe {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(o) = { return isinstance(o, JoinProbe) && self.v == o.v }
+    __str__() = { yield "s"; return "J" + str(self.v) }
+}
+
+test_join_resumes_inside_task() = {
+    job = spawn { return @[JoinProbe(1), JoinProbe(2)].join(",") }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == "J1,J2", "list.join renders __str__ across suspensions")
+
+    job2 = spawn { return @{JoinProbe(1), JoinProbe(2)}.join("-") }
+    b = job2.resume()
+    sys.gc()
+    v = job2.join()
+    assert(v == "J1-J2" || v == "J2-J1", "set.join renders __str__ across suspensions")
+}
+test_join_resumes_inside_task()

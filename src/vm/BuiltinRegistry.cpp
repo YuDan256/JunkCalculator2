@@ -3732,9 +3732,9 @@ void BuiltinRegistry::registerArrayFunctions() {
         }
         return expectContainer("join");
     };
-    regMethod(VM::activeVM->listProto, "join", {"delim"}, joinFn);
+    VM::activeVM->registerJoinOperation(regMethod(VM::activeVM->listProto, "join", {"delim"}, joinFn));
     regMethod(VM::activeVM->stringProto, "join", {"delim"}, joinFn);
-    regMethod(VM::activeVM->setProto, "join", {"delim"}, joinFn);
+    VM::activeVM->registerJoinOperation(regMethod(VM::activeVM->setProto, "join", {"delim"}, joinFn));
 
     auto applyMathVectorOp = [expectContainer](const Value& val, auto opBody) -> Value {
         if (val.isObjType(ObjType::LIST)) {

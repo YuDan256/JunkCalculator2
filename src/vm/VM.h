@@ -553,6 +553,13 @@ public:
         constGlobals.clear();
         importedModules.clear();
         loadedModules = builtinModules;
+        // ★ 内建闭包即将被释放：先按指针移除它们的操作工厂条目，否则工厂表会留下
+        //   悬空键；后续文件创建的类方法复用这些地址后会误命中工厂，挂上错误操作。
+        for (auto& [name, val] : builtinClosures) {
+            if (!val.isFunctionClosure()) continue;
+            ObjClosure* c = val.asFunction();
+            nativeOperationFactories.erase(c);
+        }
         builtinClosures.clear();
         openUpvalues = nullptr;
         deferStack.clear();

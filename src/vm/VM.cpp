@@ -6566,6 +6566,7 @@ struct VM::CallbackOp {
     bool awaitingCall = false;
     bool awaitingTruth = false;
     bool groupInsert = false;
+    bool stringMode = false;
     Value groupKey;
 
     void mark() {
@@ -6759,6 +6760,11 @@ struct VM::CallbackOp {
             }
             if (index >= items.size()) {
                 if (kind == 8) return done(dictResult);
+                if (kind == 1 && stringMode) {
+                    std::string kept;
+                    for (auto& v : out) kept += v.asString();
+                    return done(Value(kept));
+                }
                 if (kind == 0 || kind == 1 || kind == 6 || kind == 7) return dictMode ? done(dictResult) : finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
@@ -6826,6 +6832,16 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
             pair->is_frozen = true;
             call->items.push_back(Value(pair));
         }
+    } else if (self.isString()) {
+        auto* objStr = self.asObjString();
+        if (objStr->isAscii) {
+            for (char ch : objStr->str) call->items.push_back(Value(std::string(1, ch)));
+        } else {
+            for (size_t ci = 0; ci < objStr->charLength; ++ci) {
+                call->items.push_back(Value(utf8::substring(objStr->str, ci, 1, false)));
+            }
+        }
+        call->stringMode = (kind == 1);
     } else if (self.isObjType(ObjType::REAL_MATRIX)) {
         for (double d : static_cast<ObjRealMatrix*>(self.asObj())->mat.rawData()) {
             call->items.push_back(Value(d));

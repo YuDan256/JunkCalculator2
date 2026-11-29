@@ -1330,3 +1330,20 @@ test_group_by_resumes_inside_task() = {
     assert(g[0].len() == 2 && g[1].len() == 2, "groupBy collects every element")
 }
 test_group_by_resumes_inside_task()
+
+str_cb_up(ch) = { yield "u"; return ch + "!" }
+str_cb_not_b(ch) = { yield "f"; return ch != "b" }
+
+test_string_callbacks_resume_inside_task() = {
+    job = spawn { return "ab".map(str_cb_up) }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m.len() == 2 && m[0] == "a!" && m[1] == "b!", "string.map drives a suspending callback")
+
+    job2 = spawn { return "abc".filter(str_cb_not_b) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == "ac", "string.filter returns a string across suspensions")
+}
+test_string_callbacks_resume_inside_task()

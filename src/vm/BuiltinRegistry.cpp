@@ -4929,7 +4929,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "map", {"f"}, mapFn), 0);
     regMethod(VM::activeVM->matrixProto, "map", {"f"}, mapFn);
-    regMethod(VM::activeVM->stringProto, "map", {"f"}, mapFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "map", {"f"}, mapFn), 0);
     regMethod(VM::activeVM->setProto, "map", {"f"}, mapFn);
 
     auto filterCore = [this](const Value& argList, const Value& f) -> Value {
@@ -5015,7 +5015,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "filter", {"f"}, filterFn), 1);
     regMethod(VM::activeVM->matrixProto, "filter", {"f"}, filterFn);
-    regMethod(VM::activeVM->stringProto, "filter", {"f"}, filterFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "filter", {"f"}, filterFn), 1);
     regMethod(VM::activeVM->setProto, "filter", {"f"}, filterFn);
 
     auto reduceCore = [this](const Value& argList, const Value& f, const Value& initVal) -> Value {
@@ -5098,7 +5098,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
-    regMethod(VM::activeVM->stringProto, "reduce", {"f", "init"}, reduceFn, 1);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "reduce", {"f", "init"}, reduceFn, 1), 5);
 
     auto iterateAndCheck = [this](const Value& argList, const Value& f, auto checkFn) -> Value {
@@ -5151,7 +5151,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "any", {"f"}, anyFn), 2);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "any", {"f"}, anyFn), 2);
-    regMethod(VM::activeVM->stringProto, "any", {"f"}, anyFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "any", {"f"}, anyFn), 2);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "any", {"f"}, anyFn), 2);
 
     auto allCore = [iterateAndCheck](const Value& argList, const Value& f) -> Value {
@@ -5166,7 +5166,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "all", {"f"}, allFn), 3);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "all", {"f"}, allFn), 3);
-    regMethod(VM::activeVM->stringProto, "all", {"f"}, allFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "all", {"f"}, allFn), 3);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "all", {"f"}, allFn), 3);
 
     auto countIfCore = [](const Value& argList, const Value& f) -> Value {
@@ -5199,7 +5199,7 @@ void BuiltinRegistry::registerHigherOrder() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "countIf", {"f"}, countIfFn), 4);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "countIf", {"f"}, countIfFn), 4);
-    regMethod(VM::activeVM->stringProto, "countIf", {"f"}, countIfFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "countIf", {"f"}, countIfFn), 4);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "countIf", {"f"}, countIfFn), 4);
 
     // ★ 三向比较器：返回实数，取符号；bool/其他类型直接报错，避免误用 >= 谓词。

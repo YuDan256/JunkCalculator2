@@ -6620,16 +6620,32 @@ struct VM::CallbackOp {
 };
 
 std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args) {
-    if (!self.isObjType(ObjType::LIST) || args.size() != 1) return nullptr;
-    if (!args[0].isFunctionClosure()) return nullptr;
+    if (args.size() != 1 || !args[0].isFunctionClosure()) return nullptr;
     auto fn = args[0].asFunction();
     if (!fn->isBytecode()) return nullptr;
     auto call = std::make_shared<CallbackOp>();
     call->vm = this;
     call->kind = kind;
     call->list = self;
-    call->items = static_cast<ObjList*>(self.asObj())->vec;
     call->fn = fn;
+    if (self.isObjType(ObjType::LIST)) {
+        call->items = static_cast<ObjList*>(self.asObj())->vec;
+    } else if (self.isObjType(ObjType::SET)) {
+        auto* s = static_cast<ObjSet*>(self.asObj());
+        for (size_t idx = 0; idx < s->storageSize(); ++idx) {
+            if (s->isAlive(idx)) call->items.push_back(s->keyAt(idx));
+        }
+    } else if (self.isObjType(ObjType::REAL_MATRIX)) {
+        for (double d : static_cast<ObjRealMatrix*>(self.asObj())->mat.rawData()) {
+            call->items.push_back(Value(d));
+        }
+    } else if (self.isObjType(ObjType::COMPLEX_MATRIX)) {
+        for (const auto& c : static_cast<ObjComplexMatrix*>(self.asObj())->mat.rawData()) {
+            call->items.push_back(Value(c));
+        }
+    } else {
+        return nullptr;
+    }
     auto op = std::make_shared<Continuation>();
     op->resume = [call](Value in) { return call->resume(std::move(in)); };
     op->mark = [call]() { call->mark(); };

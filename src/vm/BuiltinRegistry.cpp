@@ -5149,9 +5149,9 @@ void BuiltinRegistry::registerHigherOrder() {
         return anyCore(self, args[0]);
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "any", {"f"}, anyFn), 2);
-    regMethod(VM::activeVM->matrixProto, "any", {"f"}, anyFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "any", {"f"}, anyFn), 2);
     regMethod(VM::activeVM->stringProto, "any", {"f"}, anyFn);
-    regMethod(VM::activeVM->setProto, "any", {"f"}, anyFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "any", {"f"}, anyFn), 2);
 
     auto allCore = [iterateAndCheck](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "all() requires a single-parameter function.");
@@ -5164,9 +5164,9 @@ void BuiltinRegistry::registerHigherOrder() {
         return allCore(self, args[0]);
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "all", {"f"}, allFn), 3);
-    regMethod(VM::activeVM->matrixProto, "all", {"f"}, allFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "all", {"f"}, allFn), 3);
     regMethod(VM::activeVM->stringProto, "all", {"f"}, allFn);
-    regMethod(VM::activeVM->setProto, "all", {"f"}, allFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "all", {"f"}, allFn), 3);
 
     auto countIfCore = [](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "countIf() requires a single-parameter function.");
@@ -5197,9 +5197,9 @@ void BuiltinRegistry::registerHigherOrder() {
         return countIfCore(self, args[0]);
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "countIf", {"f"}, countIfFn), 4);
-    regMethod(VM::activeVM->matrixProto, "countIf", {"f"}, countIfFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "countIf", {"f"}, countIfFn), 4);
     regMethod(VM::activeVM->stringProto, "countIf", {"f"}, countIfFn);
-    regMethod(VM::activeVM->setProto, "countIf", {"f"}, countIfFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "countIf", {"f"}, countIfFn), 4);
 
     // ★ 三向比较器：返回实数，取符号；bool/其他类型直接报错，避免误用 >= 谓词。
     auto cmpLess = [](const Value& f, const Value& a, const Value& b) -> bool {

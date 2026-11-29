@@ -1190,3 +1190,26 @@ test_callbacks_resume_inside_task() = {
     assert(f.len() == 2 && f[1] == 4, "filter drives the callback across suspensions")
 }
 test_callbacks_resume_inside_task()
+
+class SetCallbackProbe {
+    init(v) = { self.v = v }
+    __hash__() = self.v
+    __eq__(o) = { return isinstance(o, SetCallbackProbe) && self.v == o.v }
+    __bool__() = { yield "b"; return self.v > 0 }
+}
+
+set_cb_pick(x) = { yield "c"; return x }
+set_cb_positive(x) = { yield "p"; return x.v > 0 }
+
+test_set_callbacks_resume_inside_task() = {
+    job = spawn { return @{SetCallbackProbe(1), SetCallbackProbe(-2)}.any(set_cb_pick) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join(), "set.any drives a suspending callback and __bool__")
+
+    job2 = spawn { return @{SetCallbackProbe(1), SetCallbackProbe(-2), SetCallbackProbe(3)}.countIf(set_cb_positive) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == 2, "set.countIf drives a suspending callback")
+}
+test_set_callbacks_resume_inside_task()

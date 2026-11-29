@@ -1270,3 +1270,23 @@ test_dict_callbacks_resume_inside_task() = {
     assert(job3.join() == 3, "dict.reduce drives a suspending callback")
 }
 test_dict_callbacks_resume_inside_task()
+
+sort_cmp_asc(a, b) = { yield "c"; return a <=> b }
+
+test_sort_comparator_resumes_inside_task() = {
+    l = @[3, 1, 2]
+    job = spawn { l.sort(sort_cmp_asc); return l }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v[0] == 1 && v[2] == 3, "sort(cmp) drives a suspending comparator in place")
+
+    s = @[3, 1, 2]
+    job2 = spawn { return s.sorted(sort_cmp_asc) }
+    b = job2.resume()
+    sys.gc()
+    v2 = job2.join()
+    assert(v2[0] == 1 && v2[2] == 3, "sorted(cmp) returns a sorted copy")
+    assert(s[0] == 3, "sorted(cmp) leaves the receiver unchanged")
+}
+test_sort_comparator_resumes_inside_task()

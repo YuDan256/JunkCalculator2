@@ -5270,7 +5270,7 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return sortedCore(self, !args[0].isUninit() ? args[0] : Value::none());
     };
-    regMethod(VM::activeVM->listProto, "sorted", {"cmp"}, sortedFn, 1);
+    VM::activeVM->registerOrderOperation(regMethod(VM::activeVM->listProto, "sorted", {"cmp"}, sortedFn, 1), 3);
     regMethod(VM::activeVM->stringProto, "sorted", {"cmp"}, sortedFn, 1);
     regMethod(VM::activeVM->matrixProto, "sorted", {"cmp"}, sortedFn, 1);
 

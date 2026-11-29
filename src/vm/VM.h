@@ -418,7 +418,7 @@ public:
     void registerSetAlgebraOperation(ObjClosure* closure, int kind);
     std::shared_ptr<Continuation> makeListUniqueOperation(const Value& list);
     void registerListUniqueOperation(ObjClosure* closure);
-    std::shared_ptr<Continuation> makeOrderOperation(int kind, const Value& self);
+    std::shared_ptr<Continuation> makeOrderOperation(int kind, const Value& self, const std::vector<Value>& args);
     void registerOrderOperation(ObjClosure* closure, int kind);
     std::shared_ptr<Continuation> makeCallbackOperation(int kind, const Value& self, const std::vector<Value>& args);
     void registerCallbackOperation(ObjClosure* closure, int kind);

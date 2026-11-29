@@ -6405,6 +6405,8 @@ struct VM::OrderOp {
     size_t j = 0;
     Value best;
     std::shared_ptr<CompareOp> cmp;
+    Value cmpValue;
+    bool awaitingCmp = false;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -6412,6 +6414,7 @@ struct VM::OrderOp {
         heap.markValue(best);
         for (auto& v : items) heap.markValue(v);
         for (auto& v : sorted) heap.markValue(v);
+        heap.markValue(cmpValue);
         if (cmp) cmp->mark();
     }
 
@@ -6447,6 +6450,13 @@ struct VM::OrderOp {
 
     Step resume(Value input) {
         for (;;) {
+            if (awaitingCmp) {
+                awaitingCmp = false;
+                int sign = vm->compareResultSign(input, "sort() comparator");
+                handleSign(sign);
+                input = Value::none();
+                continue;
+            }
             if (cmp) {
                 Step s = cmp->resume(std::move(input));
                 if (s.kind != StepKind::Done) return s;
@@ -6465,6 +6475,12 @@ struct VM::OrderOp {
                 continue;
             }
             if (i >= items.size()) {
+                if (kind == 3) {
+                    auto* out = GcHeap::get().allocate<ObjList>();
+                    GcObjGuard guard(out);
+                    out->vec = sorted;
+                    return done(Value(out));
+                }
                 static_cast<ObjList*>(list.asObj())->vec = sorted;
                 return done(list);
             }
@@ -6474,6 +6490,14 @@ struct VM::OrderOp {
                 j = sorted.size();
                 continue;
             }
+            if (cmpValue.isFunctionClosure() && cmpValue.asFunction()->isBytecode()) {
+                Step s;
+                s.kind = StepKind::Suspend;
+                s.callee = cmpValue.asFunction();
+                s.args = {sorted[j - 1], items[i]};
+                awaitingCmp = true;
+                return s;
+            }
             Step s = runCompare(sorted[j - 1], items[i]);
             if (s.kind != StepKind::Done) return s;
             handleSign(s.value.asInt32());
@@ -6482,13 +6506,16 @@ struct VM::OrderOp {
     }
 };
 
-std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self) {
-    if (kind == 0 && !self.isObjType(ObjType::LIST)) return nullptr;
-    if (kind != 0 && !self.isObjType(ObjType::LIST) && !self.isObjType(ObjType::SET)) return nullptr;
+std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self, const std::vector<Value>& args) {
+    if ((kind == 0 || kind == 3) && !self.isObjType(ObjType::LIST)) return nullptr;
+    if ((kind == 1 || kind == 2) && !self.isObjType(ObjType::LIST) && !self.isObjType(ObjType::SET)) return nullptr;
     auto call = std::make_shared<OrderOp>();
     call->vm = this;
     call->kind = kind;
     call->list = self;
+    if (!args.empty() && args[0].isFunctionClosure() && args[0].asFunction()->isBytecode()) {
+        call->cmpValue = args[0];
+    }
     if (self.isObjType(ObjType::LIST)) {
         call->items = static_cast<ObjList*>(self.asObj())->vec;
     } else {
@@ -6497,12 +6524,12 @@ std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self
             if (s->isAlive(idx)) call->items.push_back(s->keyAt(idx));
         }
     }
-    bool needed = false;
+    bool needed = !call->cmpValue.isNone();
     for (auto& v : call->items) {
         if (v.isInstance()) { needed = true; break; }
     }
     if (!needed || call->items.empty()) return nullptr;
-    if (kind == 0) {
+    if (kind == 0 || kind == 3) {
         call->sorted.push_back(call->items[0]);
         call->i = 1;
         call->j = call->sorted.size();
@@ -6519,7 +6546,7 @@ std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self
 void VM::registerOrderOperation(ObjClosure* closure, int kind) {
     nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
         (void)args;
-        return makeOrderOperation(kind, self);
+        return makeOrderOperation(kind, self, args);
     };
 }
 struct VM::CallbackOp {

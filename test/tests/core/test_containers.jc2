@@ -1159,3 +1159,16 @@ test_sort_resumes_inside_task() = {
     assert(v == 1, "sort suspends in __lt__ and completes")
 }
 test_sort_resumes_inside_task()
+
+class YieldingReprProbe {
+    __repr__() = { yield "r"; return "R!" }
+}
+
+test_repr_resumes_inside_task() = {
+    job = spawn { return repr(YieldingReprProbe()) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == "R!", "repr renders __repr__ across a suspension")
+}
+test_repr_resumes_inside_task()

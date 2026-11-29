@@ -1021,6 +1021,14 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return makeDunderOperation(args[0], "__hash__", {}, 1);
         };
     }
+    if (name == "repr") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1 || !args[0].isInstance()) return nullptr;
+            if (findDunder(args[0], "__repr__").first) return makeDunderOperation(args[0], "__repr__", {}, 2);
+            if (findDunder(args[0], "__str__").first) return makeDunderOperation(args[0], "__str__", {}, 2);
+            return nullptr;
+        };
+    }
     }
 
 Value VM::getBuiltinClosure(const std::string& name) {
@@ -5592,6 +5600,9 @@ struct VM::DunderCall {
         if (postprocess == 1) {
             size_t h = 0;
             if (hashFromDunderResult(v, h)) return Value(BigInt(static_cast<int64_t>(h)));
+        } else if (postprocess == 2) {
+            if (v.isString()) return v;
+            return Value(v.toString());
         }
         return v;
     }

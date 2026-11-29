@@ -841,6 +841,13 @@ uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t
                         Value::none(), cl->kwargHasDefault);
                     argPtr = &aligned;
                 }
+                auto factoryIt = VM::activeVM->nativeOperationFactories.find(cl);
+                if (factoryIt != VM::activeVM->nativeOperationFactories.end()) {
+                    if (factoryIt->second(Value::none(), *argPtr)) {
+                        jit::g_jit_operation_deopt = 1;
+                        return 0;
+                    }
+                }
                 helpers::nativeSelfStack.push_back(Value::none());
                 helpers::nativeClassStack.push_back(cl->owner_class ? Value(cl->owner_class) : Value::none());
                 Value res;
@@ -966,6 +973,13 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
     builtinKwargDefaultValueTexts[name] = std::move(kwargDefaultValueTexts);
     builtinParamTypes[name] = std::move(paramTypes);
     builtinReturnType[name] = std::move(returnType);
+    if (name == "len" || name == "str" || name == "print") {
+        ProtocolKind kind = name == "len" ? ProtocolKind::Len
+                          : (name == "str" ? ProtocolKind::Str : ProtocolKind::Print);
+        nameOperationFactories[name] = [this, kind](const std::vector<Value>& args) {
+            return makeProtocolOperation(kind, args, " ", "\n");
+        };
+    }
 }
 
 Value VM::getBuiltinClosure(const std::string& name) {
@@ -1011,6 +1025,25 @@ Value VM::getBuiltinClosure(const std::string& name) {
             }
             for (int j = minA; j < maxA; ++j) {
                 closure->defaultValues.push_back(Value::uninit());
+            }
+        }
+        auto nameFactoryIt = nameOperationFactories.find(name);
+        if (nameFactoryIt != nameOperationFactories.end()) {
+            if (name == "print") {
+                nativeOperationFactories[closure] = [this](const Value&, const std::vector<Value>& args) {
+                    std::vector<Value> items;
+                    if (!args.empty() && args[0].isObjType(ObjType::LIST)) {
+                        items = static_cast<ObjList*>(args[0].asObj())->vec;
+                    }
+                    std::string sep = (args.size() > 1 && !args[1].isUninit()) ? args[1].asString() : " ";
+                    std::string end = (args.size() > 2 && !args[2].isUninit()) ? args[2].asString() : "\n";
+                    return makeProtocolOperation(ProtocolKind::Print, std::move(items), sep, end);
+                };
+            } else {
+                auto nameFactory = nameFactoryIt->second;
+                nativeOperationFactories[closure] = [nameFactory](const Value&, const std::vector<Value>& args) {
+                    return nameFactory(args);
+                };
             }
         }
         Value val(closure);
@@ -1348,7 +1381,7 @@ Value VM::callTypeConverter(ObjTypeDef* td, int posArgc, int kwArgc, Value* args
     return td->converter(args);
 }
 
-void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCall, Value explicitSelf) {
+void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCall, Value explicitSelf, int resumeIp) {
     CallFrame* currentFrame = &frames[frameCount - 1];
     // A tail call reuses the current register window. Close open upvalues before
     // argument setup overwrites that window; otherwise a by-reference capture
@@ -1384,6 +1417,17 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                     for (int i = 0; i < argc; ++i) {
                         args.push_back(registers[currentFrame->registerBase + calleeReg + 1 + i]);
                     }
+                auto nameFactoryIt = nameOperationFactories.find(tag);
+                if (nameFactoryIt != nameOperationFactories.end()) {
+                    auto op = nameFactoryIt->second(args);
+                    if (op) {
+                op->sink = isTailCall ? OperationSink::FrameReturn : OperationSink::Register;
+                        op->sinkRegister = dstReg;
+                        if (!isTailCall) op->resumeIp = resumeIp >= 0 ? resumeIp : currentFrame->ip;
+                        currentFrame->operation = std::move(op);
+                        return;
+                    }
+                }
                     pendingCallRefs.clear();
                     registers[currentFrame->registerBase + dstReg] = nIt->second(args);
                     return;
@@ -1673,6 +1717,17 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
             // 注意：普通全局 native 的 args 不补位 —— reg() 的多 arity native（ones/zeros/
             // randmat/seq…）用 args.size() 区分重载，补位会改变判定。只有原型方法
             // （regMethod）声明了固定可选形参，在方法调用路径里补（见 padOptionalArgs）。
+            auto closureFactoryIt = nativeOperationFactories.find(closure);
+            if (closureFactoryIt != nativeOperationFactories.end()) {
+                auto op = closureFactoryIt->second(explicitSelf, args);
+                if (op) {
+                op->sink = isTailCall ? OperationSink::FrameReturn : OperationSink::Register;
+                    op->sinkRegister = dstReg;
+                    if (!isTailCall) op->resumeIp = resumeIp >= 0 ? resumeIp : currentFrame->ip;
+                    currentFrame->operation = std::move(op);
+                    return;
+                }
+            }
             helpers::nativeSelfStack.push_back(explicitSelf);
             helpers::nativeClassStack.push_back(closure->owner_class ? Value(closure->owner_class) : Value::none());
             pendingCallRefs.clear();
@@ -5356,6 +5411,8 @@ struct VM::ProtocolCall {
     std::vector<Value> rendered;   // Print 已完成的片段（原始值或 __str__ 的结果）
     size_t index = 0;
     bool awaiting = false;
+    std::string sep = " ";
+    std::string end = "\n";
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -5381,6 +5438,9 @@ struct VM::ProtocolCall {
     Step resume(Value input) {
         if (kind == ProtocolKind::Len || kind == ProtocolKind::Str) {
             if (awaiting) return done(input);
+            auto [method, owner] = vm->findDunder(target, kind == ProtocolKind::Len ? "__len__" : "__str__");
+            if (!method) return done(Value::none());
+            if (!method->isBytecode()) return done(vm->callDunder(target, method, owner, {}));
             awaiting = true;
             return suspend(target, kind == ProtocolKind::Len ? "__len__" : "__str__");
         }
@@ -5391,10 +5451,10 @@ struct VM::ProtocolCall {
         for (;;) {
             if (index >= items.size()) {
                 for (size_t i = 0; i < rendered.size(); ++i) {
-                    if (i > 0) std::cout << ' ';
+                    if (i > 0) std::cout << sep;
                     std::cout << rendered[i];
                 }
-                std::cout << '\n' << std::flush;
+                std::cout << end << std::flush;
                 return done(Value::none());
             }
             Value v = items[index++];
@@ -5415,20 +5475,44 @@ struct VM::ProtocolCall {
     }
 };
 
-void VM::startProtocolCall(CallFrame* frame, ProtocolKind kind, const Value& target,
-                           std::vector<Value> items, int sinkRegister, int resumeIp) {
+std::shared_ptr<Continuation> VM::makeProtocolOperation(ProtocolKind kind, std::vector<Value> items,
+                                                         std::string sep, std::string end) {
+    bool needed = false;
+    if (kind == ProtocolKind::Len || kind == ProtocolKind::Str) {
+        if (items.size() != 1 || !items[0].isInstance()) return nullptr;
+        auto [method, owner] = findDunder(items[0], kind == ProtocolKind::Len ? "__len__" : "__str__");
+        (void)owner;
+        if (!method) return nullptr;
+        needed = true;
+    } else {
+        for (auto& v : items) {
+            if (!v.isInstance()) continue;
+            auto [method, owner] = findDunder(v, "__str__");
+            (void)owner;
+            if (method) { needed = true; break; }
+        }
+        if (!needed) return nullptr;
+    }
     auto call = std::make_shared<ProtocolCall>();
     call->vm = this;
     call->kind = kind;
-    call->target = target;
-    call->items = std::move(items);
+    call->sep = std::move(sep);
+    call->end = std::move(end);
+    if (kind == ProtocolKind::Print) call->items = std::move(items);
+    else call->target = items[0];
     auto op = std::make_shared<Continuation>();
     op->resume = [call](Value input) { return call->resume(std::move(input)); };
     op->mark = [call]() { call->mark(); };
-    op->sinkRegister = sinkRegister;
-    op->resumeIp = resumeIp;
-    frame->operation = std::move(op);
+    return op;
 }
+
+void VM::registerLenMethodOperation(ObjClosure* closure) {
+    nativeOperationFactories[closure] = [this](const Value& self, const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+        if (!args.empty()) return nullptr;
+        return makeProtocolOperation(ProtocolKind::Len, {self}, " ", "\n");
+    };
+}
+
 
 bool VM::scheduleProtocolDunder(const Value& self, ObjClosure* method, ObjClass* owner,
                                 std::vector<Value> args, int dst,
@@ -5643,6 +5727,37 @@ Value VM::run(int targetFrameDepth) {
     const Instruction* code = chunk->code.data();
     Value* frameRegs = &registers[frame->registerBase];
     int ip = frame->ip;
+
+    // 尾调用完成后从当前帧返回。正常尾调用与“尾调用被转成操作”共用这一条路径：
+    // 返回 nullopt 表示已切回调用方帧，返回值表示 run 应当带着该值返回。
+    auto finishTailReturn = [&](Value res) -> std::optional<Value> {
+        while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+            exceptionHandlers.pop_back();
+        }
+        closeUpvalues(frame->registerBase);
+        int tailTargetReg = frame->returnRegister;
+        bool tailIsInit = (frame->function && frame->function->name == "init");
+        Value tailSelfCtx = frame->selfContext;
+        int tailClearBase = frame->registerBase;
+        int tailClearCount = frame->function->localCount + frame->function->refCount;
+        for (int i = 0; i < tailClearCount; ++i) registers[tailClearBase + i] = Value::none();
+        frame->jitReturnSlot = Value::none();
+        frame->selfContext = Value::none();
+        frame->classContext = Value::none();
+        frameCount--;
+        deliverToOperationOwner(res);
+        if (frameCount <= targetFrameDepth) return res;
+        frame = &frames[frameCount - 1];
+        chunk = frame->chunk;
+        code = chunk->code.data();
+        frameRegs = &registers[frame->registerBase];
+        ip = frame->ip;
+        if (tailTargetReg >= 0) {
+            if (tailIsInit) frameRegs[tailTargetReg] = tailSelfCtx.isNone() ? res : tailSelfCtx;
+            else frameRegs[tailTargetReg] = res;
+        }
+        return std::nullopt;
+    };
     
     // 提取 EXTRAARG 扩展操作数 (24-bit)
     #define FETCH_EXTRA() (code[ip++] >> 8)
@@ -5860,6 +5975,12 @@ Value VM::run(int targetFrameDepth) {
                     frame->operationResult.reset();
                     Step step = operation->resume(input);
                     if (step.kind == StepKind::Done) {
+                        if (operation->sink == OperationSink::FrameReturn) {
+                            frame->operation.reset();
+                            auto tailResult = finishTailReturn(step.value);
+                            if (tailResult) return *tailResult;
+                            continue;
+                        }
                         if (operation->sinkRegister >= 0) {
                             getReg(operation->sinkRegister) = step.value;
                         }
@@ -9787,36 +9908,8 @@ Value VM::run(int targetFrameDepth) {
                 
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
-                    while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
-                        exceptionHandlers.pop_back();
-                    }
-                    closeUpvalues(frame->registerBase);
-                    int targetReg = frame->returnRegister;
-                    bool isInit = (frame->function && frame->function->name == "init");
-                    Value selfCtx = frame->selfContext;
-
-                    int clearBase = frame->registerBase;
-                    int clearCount = frame->function->localCount + frame->function->refCount;
-                    for (int i = 0; i < clearCount; ++i) {
-                        registers[clearBase + i] = Value::none();
-                    }
-                    frame->jitReturnSlot = Value::none();
-                    frame->selfContext = Value::none();
-                    frame->classContext = Value::none();
-
-                    frameCount--;
-                    deliverToOperationOwner(res);
-                    if (frameCount <= targetFrameDepth) return res;
-                    
-                    frame = &frames[frameCount - 1];
-                    chunk = frame->chunk;
-                    code = chunk->code.data();
-                    frameRegs = &registers[frame->registerBase];
-                    
-                    if (targetReg >= 0) {
-                        if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
-                        else getReg(targetReg) = res;
-                    }
+                    auto tailResult = finishTailReturn(std::move(res));
+                    if (tailResult) return *tailResult;
                 } else {
                     frame = &frames[frameCount - 1];
                     chunk = frame->chunk;
@@ -10059,48 +10152,9 @@ Value VM::run(int targetFrameDepth) {
                 if (mappingSuspended) break;
                 pendingKwArgc = 0;
 
-                // 全局 len / str / print：参数是实例且协议方法是脚本函数时改走可挂起
-                // 协议调用，否则保持原生实现。print 的整批参数一起交给状态机，等所有
-                // __str__ 完成后再输出。
-                if (!isTailCall && kwArgc == 0 && getReg(b).isFunctionClosure()) {
-                    ObjClosure* callee = getReg(b).asFunction();
-                    if (callee->isNative() && !callee->isBytecode()) {
-                        // 原生闭包的名字沿用既有约定存放在 rawBody 中（getBuiltinClosure
-                        // 与模块加载都这样构造），字节码闭包不会走到这里。
-                        const std::string& fname = callee->rawBody;
-                        if ((fname == "len" || fname == "str") && c == 1 && getReg(b + 1).isInstance()) {
-                            auto [method, owner] = findDunder(getReg(b + 1), fname == "len" ? "__len__" : "__str__");
-                            (void)owner;
-                            if (method && method->isBytecode()) {
-                                frame->ip = ip;
-                                startProtocolCall(frame,
-                                                  fname == "len" ? ProtocolKind::Len : ProtocolKind::Str,
-                                                  getReg(b + 1), {}, a, ip);
-                                break;
-                            }
-                        } else if (fname == "print" && c >= 1) {
-                            bool needsContinuation = false;
-                            for (int i = 0; i < c && !needsContinuation; ++i) {
-                                Value v = getReg(b + 1 + i);
-                                if (!v.isInstance()) continue;
-                                auto [method, owner] = findDunder(v, "__str__");
-                                (void)owner;
-                                needsContinuation = (method && method->isBytecode());
-                            }
-                            if (needsContinuation) {
-                                std::vector<Value> items;
-                                items.reserve(static_cast<size_t>(c));
-                                for (int i = 0; i < c; ++i) items.push_back(getReg(b + 1 + i));
-                                frame->ip = ip;
-                                startProtocolCall(frame, ProtocolKind::Print, Value::none(),
-                                                  std::move(items), a, ip);
-                                break;
-                            }
-                        }
-                    }
-                }
 
-                execCall(b, c, kwArgc, a, isTailCall);
+                execCall(b, c, kwArgc, a, isTailCall, Value::none(), ip);
+                if (frame->operation) break;
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
                     while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {

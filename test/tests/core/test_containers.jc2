@@ -918,3 +918,64 @@ test_set_add_keyword_form_resumes() = {
     assert(s.len() == 1, "keyword-form add completes")
 }
 test_set_add_keyword_form_resumes()
+
+// ── 协议方法在任务中让出（工厂路径）─────────────────────────────
+class YieldingProtocolProbe {
+    __str__() = { yield "s"; return "X" }
+    __len__() = { yield "l"; return 7 }
+}
+
+test_protocol_str_tail_resumes() = {
+    job = spawn { return str(YieldingProtocolProbe()) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == "X", "tail str returns the __str__ result")
+}
+test_protocol_str_tail_resumes()
+
+test_protocol_len_tail_resumes() = {
+    job = spawn { return len(YieldingProtocolProbe()) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == 7, "tail len returns the __len__ result")
+}
+test_protocol_len_tail_resumes()
+
+test_protocol_print_positional_resumes() = {
+    job = spawn { print(YieldingProtocolProbe(), YieldingProtocolProbe()) }
+    a = job.resume()
+    sys.gc()
+    job.join()
+}
+test_protocol_print_positional_resumes()
+
+test_protocol_print_keyword_resumes() = {
+    job = spawn { print(YieldingProtocolProbe(), YieldingProtocolProbe(), sep=",", end="!") }
+    a = job.resume()
+    sys.gc()
+    job.join()
+}
+test_protocol_print_keyword_resumes()
+
+class ThrowingProtocolProbe {
+    __str__() = { undefined_helper_call(); return "X" }
+}
+
+test_protocol_dunder_failure_cleans_up() = {
+    job = spawn { print(ThrowingProtocolProbe(), sep=",", end="!") }
+    caught = false
+    try { job.join() } catch (e) { caught = true }
+    assert(caught, "a failing __str__ surfaces to the caller")
+}
+test_protocol_dunder_failure_cleans_up()
+
+test_protocol_len_invoke_resumes() = {
+    job = spawn { return YieldingProtocolProbe().len() }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == 7, "the method form of len returns the __len__ result")
+}
+test_protocol_len_invoke_resumes()

@@ -48,10 +48,13 @@ struct Step {
     std::vector<Value> args;
 };
 
+enum class OperationSink : uint8_t { Register, FrameReturn };
+
 struct Continuation {
     std::function<Step(Value)> resume;
     std::function<void()> mark;
 
+    OperationSink sink = OperationSink::Register;
     int sinkRegister = -1;
     int resumeIp = -1;
 };
@@ -354,7 +357,7 @@ private:
 
     // explicitSelf：调用点提供的接收者（隐藏通道 self）。普通调用没有 receiver。
     void execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCall = false,
-                  Value explicitSelf = Value::none());
+                  Value explicitSelf = Value::none(), int resumeIp = -1);
     void populateRefParams(CallFrame& newFrame, const CompiledFunction* fn);
 
     Value execImport(std::string name, bool packagePath = false);
@@ -375,8 +378,7 @@ private:
     // 由状态机接管；print 要等所有参数的 __str__ 完成后一次性输出。
     struct ProtocolCall;
     enum class ProtocolKind : uint8_t { Len, Str, Print };
-    void startProtocolCall(CallFrame* frame, ProtocolKind kind, const Value& target,
-                           std::vector<Value> items, int sinkRegister, int resumeIp);
+
 
 public:
     Value run(int targetFrameDepth = 0);
@@ -385,6 +387,9 @@ public:
     //   是“直接执行”还是“压入操作帧”。没有标志位参与路由。
     std::unordered_map<ObjClosure*, std::function<std::shared_ptr<Continuation>(const Value&, const std::vector<Value>&)>> nativeOperationFactories;
     void registerSetMethodOperation(ObjClosure* closure, LookupMode mode);
+    std::unordered_map<std::string, std::function<std::shared_ptr<Continuation>(const std::vector<Value>&)>> nameOperationFactories;
+    std::shared_ptr<Continuation> makeProtocolOperation(ProtocolKind kind, std::vector<Value> items, std::string sep, std::string end);
+    void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 
     enum class AssertContext { Param, Return, Variable };
@@ -455,6 +460,11 @@ public:
                 frames[i].classContext = Value::none();
                 frames[i].jitReturnSlot = Value::none();
                 frames[i].closure = nullptr;
+                // ★ 操作持有 Value（键、目标、已渲染片段），同样要先断根：
+                //   否则最后一轮 GC 释放这些对象后，~VM 销毁 frames 时会对已释放内存
+                //   做 releaseObj。
+                frames[i].operation.reset();
+                frames[i].operationResult.reset();
             }
         }
         // The caller has unwound before shutdown; do not let the final GC

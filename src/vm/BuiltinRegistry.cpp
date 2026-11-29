@@ -3015,12 +3015,7 @@ void BuiltinRegistry::registerControlFlow() {
             for (size_t i = 0; i < items->size(); ++i) {
                 if (i > 0) std::cout << sep;
                 const Value& v = (*items)[i];
-                // ★ Dunder 钩子: __str__
-                if (v.isInstance()) {
-                    auto inst = v.asInstance();
-                    auto [found, result] = invokeDunder(inst, DUNDER_STR, {});
-                    if (found) { std::cout << result; continue; }
-                }
+
                 std::cout << v;
             }
         }
@@ -3168,12 +3163,7 @@ void BuiltinRegistry::registerControlFlow() {
 // =================================================================
 void BuiltinRegistry::registerStringFunctions() {
     reg("str", { 1 }, [](const std::vector<Value>& args) -> Value {
-        // ★ Dunder 钩子: __str__
-        if (args[0].isInstance()) {
-            auto inst = args[0].asInstance();
-            auto [found, result] = invokeDunder(inst, DUNDER_STR, {});
-            if (found) return result;
-        }
+
         if (args[0].isString()) return args[0];
         std::ostringstream oss; oss << args[0]; return Value(oss.str());
         }, {"x"}, "", {}, "", 0, {}, {}, TypeSig::bt(BuiltinType::STRING));
@@ -3182,12 +3172,8 @@ void BuiltinRegistry::registerStringFunctions() {
         }, {"x"}, "", {}, "", 0, {}, {}, TypeSig::bt(BuiltinType::STRING));
     // ★ len 的实现抽成一份：全局 len(x) 与原型方法 .len() 共用，保证两者行为逐字一致。
     auto lenImpl = [](const Value& v) -> Value {
-        // ★ Dunder 钩子: __len__
         if (v.isInstance()) {
-            auto inst = v.asInstance();
-            auto [found, result] = invokeDunder(inst, DUNDER_LEN, {});
-            if (found) return result;
-            return Value::fromInt32(static_cast<int32_t>(inst->ownSize()));
+            return Value::fromInt32(static_cast<int32_t>(v.asInstance()->ownSize()));
         }
         if (v.isString()) return Value::fromInt32(static_cast<int32_t>(v.asObjString()->charLength));
         if (v.isObjType(ObjType::REAL_MATRIX)) { const auto& m = static_cast<ObjRealMatrix*>(v.asObj())->mat; return Value::fromInt32(m.getRows() * m.getCols()); }
@@ -4846,7 +4832,7 @@ void BuiltinRegistry::registerIntrospection() {
     regMethod(VM::activeVM->instanceProto, "remove", {"key"}, removeMemberFn);
     regMethod(VM::activeVM->instanceProto, "discard", {"key"}, discardMemberFn);
     regMethod(VM::activeVM->instanceProto, "clear", {}, clearMembersFn);
-    regMethod(VM::activeVM->instanceProto, "len", {}, containerLenFn);
+    VM::activeVM->registerLenMethodOperation(regMethod(VM::activeVM->instanceProto, "len", {}, containerLenFn));
 
     regMethod(VM::activeVM->namespaceProto, "fields", {}, fieldsFn);
     regMethod(VM::activeVM->namespaceProto, "has", {"key"}, hasMemberFn);

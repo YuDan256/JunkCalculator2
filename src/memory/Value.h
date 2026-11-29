@@ -2848,8 +2848,7 @@ namespace jc {
                 }
                 case ObjType::INSTANCE: {
                     auto inst1 = static_cast<ObjInstance*>(lobj);
-                    auto [found, res] = invokeDunder(inst1, "__eq__", {rhs});
-                    if (found) return res.truthy();
+
                     auto inst2 = static_cast<ObjInstance*>(robj);
                     if (inst1->is_frozen && inst2->is_frozen && inst1->classDef == inst2->classDef) {
                         if (inst1->ownSize() != inst2->ownSize()) return false;
@@ -2931,14 +2930,7 @@ namespace jc {
             catch (...) { return false; }
         }
 
-        if (lhs.isInstance()) {
-            auto [found, res] = invokeDunder(lhs.asInstance(), "__eq__", {rhs});
-            if (found) return res.truthy();
-        }
-        if (rhs.isInstance()) {
-            auto [found, res] = invokeDunder(rhs.asInstance(), "__eq__", {lhs});
-            if (found) return res.truthy();
-        }
+
 
 
         auto getNumeric = [](const Value& v) -> std::optional<Complex> {
@@ -3830,11 +3822,7 @@ inline size_t ValueHasher::operator()(const Value& v) const {
         }
         case ObjType::INSTANCE: {
             auto inst = static_cast<ObjInstance*>(obj);
-            auto [found, res] = invokeDunder(inst, "__hash__");
-            if (found) {
-                size_t h = 0;
-                if (hashFromDunderResult(res, h)) return h;
-            }
+
             if (inst->is_frozen) return frozenInstanceHash(inst);
             errUnhashable();
         }

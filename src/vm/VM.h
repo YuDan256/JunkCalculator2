@@ -180,7 +180,7 @@ struct Invocation {
 // 寄存器虚拟机核心引擎
 // ============================================================================
     enum class LookupContainer : uint8_t { Dict, Set };
-    enum class LookupMode : uint8_t { Find, Insert, Erase, Discard };
+    enum class LookupMode : uint8_t { Find, Insert, Erase, Discard, Has, Get };
 
 class VM {
 private:
@@ -382,6 +382,10 @@ private:
     struct ProtocolCall;
     struct DunderCall;
     struct IterCollect;
+    struct DictMemberOp;
+    struct ContainerInsertOp;
+    struct ListContainsOp;
+    struct ListScanOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
 
 
@@ -395,8 +399,14 @@ public:
     std::unordered_map<std::string, std::function<std::shared_ptr<Continuation>(const std::vector<Value>&)>> nameOperationFactories;
     std::shared_ptr<Continuation> makeProtocolOperation(ProtocolKind kind, std::vector<Value> items, std::string sep, std::string end);
     std::shared_ptr<Continuation> makeFormatOperation(const std::string& fmt, std::vector<Value> items);
-    std::shared_ptr<Continuation> makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args);
+    std::shared_ptr<Continuation> makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args, int postprocess = 0);
     std::shared_ptr<Continuation> makeIterCollectOperation(const Value& target, bool toSet);
+    std::shared_ptr<Continuation> makeDictMemberOperation(int kind, const Value& self, const std::vector<Value>& args);
+    void registerDictMemberOperation(ObjClosure* closure, int kind);
+    std::shared_ptr<Continuation> makeContainerInsertOperation(bool isSet, const Value& container, std::vector<Value> keys, std::vector<Value> values);
+    std::shared_ptr<Continuation> makeListContainsOperation(const Value& list, const Value& needle);
+    std::shared_ptr<Continuation> makeListScanOperation(int kind, const Value& list, const Value& needle);
+    void registerListScanOperation(ObjClosure* closure, int kind);
     void registerLenMethodOperation(ObjClosure* closure);
     void execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTailCall);
 

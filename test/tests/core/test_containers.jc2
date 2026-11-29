@@ -1076,3 +1076,35 @@ test_to_set_inserts_suspending_keys() = {
     assert(v.len() == 2, "toSet inserts instance keys through KeyLookup")
 }
 test_to_set_inserts_suspending_keys()
+
+class ListEqProbe {
+    init(v) = { self.v = v }
+    __eq__(o) = { return isinstance(o, ListEqProbe) && self.v == o.v }
+}
+
+test_list_equality_methods_use_dunder() = {
+    l = @[ListEqProbe(1), ListEqProbe(2)]
+    assert(l.has(ListEqProbe(1)), "list.has uses __eq__")
+    assert(l.indexOf(ListEqProbe(2)) == 1, "list.indexOf uses __eq__")
+    assert(l.count(ListEqProbe(1)) == 1, "list.count uses __eq__")
+    l.remove(ListEqProbe(1))
+    assert(l.len() == 1, "list.remove uses __eq__")
+}
+
+test_list_equality_methods_use_dunder()
+
+class YieldingEqProbe {
+    init(v) = { self.v = v }
+    __eq__(o) = { yield "e"; return isinstance(o, YieldingEqProbe) && self.v == o.v }
+}
+
+test_list_has_resumes_inside_task() = {
+    l = @[YieldingEqProbe(1)]
+    job = spawn { return l.has(YieldingEqProbe(1)) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v, "list.has suspends in __eq__ and completes")
+}
+
+test_list_has_resumes_inside_task()

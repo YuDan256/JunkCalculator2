@@ -339,78 +339,6 @@ static Value staticsOfValue(const Value& self, const char* what) {
     // =================================================================
     // 容器元素键生成器（保证内容相同的 Set/Dict 无论插入顺序如何，都能生成相同的键用于去重）
     // =================================================================
-    std::string setValueKey(const Value& v) {
-        static thread_local std::vector<const void*> visited;
-        std::ostringstream oss;
-        oss << (v.isObj() ? static_cast<int>(v.asObj()->type) : (v.isNumber() ? -1 : -2)) << ":";
-
-        if (v.isNone()) {
-            oss << "none";
-        }
-        else if (v.isObjType(ObjType::LIST)) {
-            auto l = static_cast<ObjList*>(v.asObj());
-            RecursionGuard guard(visited, l);
-            if (guard.isCycle) { oss << "CYCLE"; return oss.str(); }
-            oss << "[";
-            for (const auto& e : l->vec) {
-                oss << setValueKey(e) << ",";
-            }
-            oss << "]";
-        }
-        else if (v.isObjType(ObjType::DICT)) {
-            auto d = static_cast<ObjDict*>(v.asObj());
-            RecursionGuard guard(visited, d);
-            if (guard.isCycle) { oss << "CYCLE"; return oss.str(); }
-            std::vector<std::string> pairs;
-            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& val = d->values[_i];
-                pairs.push_back(setValueKey(k) + ":" + setValueKey(val));
-            }
-            std::sort(pairs.begin(), pairs.end());
-            oss << "{";
-            for (const auto& p : pairs) oss << p << ",";
-            oss << "}";
-        }
-        else if (v.isObjType(ObjType::SET)) {
-            auto s = static_cast<ObjSet*>(v.asObj());
-            RecursionGuard guard(visited, s);
-            if (guard.isCycle) { oss << "CYCLE"; return oss.str(); }
-            std::vector<std::string> elems;
-            for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
-                elems.push_back(setValueKey(val));
-            }
-            std::sort(elems.begin(), elems.end());
-            oss << "Set{";
-            for (const auto& e : elems) oss << e << ",";
-            oss << "}";
-        }
-        else if (v.isInstance()) {
-            auto inst = v.asInstance();
-            auto [found, res] = invokeDunder(inst, DUNDER_HASH, {});
-            if (found) {
-                GcValueGuard resGuard(res);
-                oss << res.toString();
-            } else {
-                oss << inst;
-            }
-        }
-        else if (v.isSymbolic()) {
-            auto sym = static_cast<ObjSym*>(v.asObj());
-            if (sym->sym.ptr) oss << sym->sym.ptr->hashValue;
-            else oss << "null";
-        }
-        else if (v.isObjType(ObjType::NAMESPACE)) {
-            oss << static_cast<ObjNamespace*>(v.asObj())->name;
-        }
-        else if (v.isFunctionClosure()) {
-            auto cl = v.asFunction();
-            if (cl->compiledFnIndex >= 0) oss << "fn:" << cl->compiledFnIndex;
-            else oss << "native:" << cl->rawBody;
-        }
-        else {
-            oss << v;
-        }
-        return oss.str();
-    }
 
     // =================================================================
 // 符号函数坍缩器：递归求值所有参数已为纯数字的 SymFunc 节点
@@ -3561,7 +3489,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         }
         JC2_THROW(RuntimeError, "remove() value not found.");
     };
-    regMethod(VM::activeVM->listProto, "remove", {"value"}, removeValueFn);
+    VM::activeVM->registerListScanOperation(regMethod(VM::activeVM->listProto, "remove", {"value"}, removeValueFn), 3);
 
     auto hasValueFn = [expectContainer](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -3570,7 +3498,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         for (const auto& e : l->vec) if (Value::equals(e, args[0])) return Value(true);
         return Value(false);
     };
-    regMethod(VM::activeVM->listProto, "has", {"value"}, hasValueFn);
+    VM::activeVM->registerListScanOperation(regMethod(VM::activeVM->listProto, "has", {"value"}, hasValueFn), 0);
 
     auto clearListFn = [expectContainer](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -3721,7 +3649,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         }
         return expectContainer("indexOf");
     };
-    regMethod(VM::activeVM->listProto, "indexOf", {"val"}, indexOfFn);
+    VM::activeVM->registerListScanOperation(regMethod(VM::activeVM->listProto, "indexOf", {"val"}, indexOfFn), 1);
     regMethod(VM::activeVM->stringProto, "indexOf", {"val"}, indexOfFn);
 
     auto countFn = [expectContainer, this](const std::vector<Value>& args) -> Value {
@@ -3753,7 +3681,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         }
         return expectContainer("count");
     };
-    regMethod(VM::activeVM->listProto, "count", {"val"}, countFn);
+    VM::activeVM->registerListScanOperation(regMethod(VM::activeVM->listProto, "count", {"val"}, countFn), 2);
     regMethod(VM::activeVM->stringProto, "count", {"val"}, countFn);
 
     auto joinFn = [expectContainer, this](const std::vector<Value>& args) -> Value {
@@ -4005,7 +3933,7 @@ void BuiltinRegistry::registerDictFunctions() {
     auto hasKeyFn = [](const std::vector<Value>& args) -> Value {
         return hasFieldOfValue(helpers::nativeSelfStack.back(), args[0], "has");
     };
-    regMethod(VM::activeVM->dictProto, "has", {"key"}, hasKeyFn);
+    VM::activeVM->registerDictMemberOperation(regMethod(VM::activeVM->dictProto, "has", {"key"}, hasKeyFn), 0);
 
     auto dictAddFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -4025,7 +3953,7 @@ void BuiltinRegistry::registerDictFunctions() {
         d->set(args[0], args[1]);
         return self;
     };
-    regMethod(VM::activeVM->dictProto, "add", {"key", "value"}, dictAddFn);
+    VM::activeVM->registerDictMemberOperation(regMethod(VM::activeVM->dictProto, "add", {"key", "value"}, dictAddFn), 2);
 
     auto dictClearFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -4066,7 +3994,7 @@ void BuiltinRegistry::registerDictFunctions() {
         if (it == d->keyMap.end()) return fallback;
         return d->values[it->second];
     };
-    regMethod(VM::activeVM->dictProto, "get", {"key", "default"}, dictGetFn, 1);
+    VM::activeVM->registerDictMemberOperation(regMethod(VM::activeVM->dictProto, "get", {"key", "default"}, dictGetFn, 1), 1);
 
     // ★ pop(key)：删除并返回对应的值；键不存在时报错（与 removeKey 一致）。
     auto dictPopFn = [](const std::vector<Value>& args) -> Value {
@@ -4099,7 +4027,7 @@ void BuiltinRegistry::registerDictFunctions() {
         d->remove(args[0]);
         return out;
     };
-    regMethod(VM::activeVM->dictProto, "pop", {"key"}, dictPopFn);
+    VM::activeVM->registerDictMemberOperation(regMethod(VM::activeVM->dictProto, "pop", {"key"}, dictPopFn), 3);
 
     auto removeKeyFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -4119,7 +4047,7 @@ void BuiltinRegistry::registerDictFunctions() {
         d->remove(args[0]);
         return self;
     };
-    regMethod(VM::activeVM->dictProto, "remove", {"key"}, removeKeyFn);
+    VM::activeVM->registerDictMemberOperation(regMethod(VM::activeVM->dictProto, "remove", {"key"}, removeKeyFn), 4);
 
     auto dictMergeFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -4695,10 +4623,7 @@ void BuiltinRegistry::registerIntrospection() {
     auto containerLenFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
         if (self.isInstance()) {
-            auto inst = self.asInstance();
-            auto [found, result] = invokeDunder(inst, DUNDER_LEN, {});
-            if (found) return result;
-            return Value::fromInt32(static_cast<int32_t>(inst->ownSize()));
+            return Value::fromInt32(static_cast<int32_t>(self.asInstance()->ownSize()));
         }
         if (self.isObjType(ObjType::NAMESPACE))
             return Value::fromInt32(static_cast<int32_t>(static_cast<ObjNamespace*>(self.asObj())->fields.size()));

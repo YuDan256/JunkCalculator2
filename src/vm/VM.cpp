@@ -1015,6 +1015,12 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return makeIterCollectOperation(args[0], true);
         };
     }
+    if (name == "hash") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1) return nullptr;
+            return makeDunderOperation(args[0], "__hash__", {}, 1);
+        };
+    }
     }
 
 Value VM::getBuiltinClosure(const std::string& name) {
@@ -5265,18 +5271,24 @@ struct VM::KeyLookup {
     Step finishFound() {
         if (kind == LookupContainer::Set) {
             ObjSet* s = set();
-            // 集合的命中：包含判断返回真；其余模式都返回容器自身，与原生方法一致。
-            if (mode == LookupMode::Find) return done(Value(true));
+            if (mode == LookupMode::Find || mode == LookupMode::Has) return done(Value(true));
+            if (mode == LookupMode::Get) return done(Value::uninit());
             s->checkModify();
-            if (mode != LookupMode::Insert) {
-                // 擦除与丢弃命中：按下标删除，不再按键重新比较一次。
+            if (mode == LookupMode::Erase || mode == LookupMode::Discard) {
                 s->keys.eraseElement(idx);
                 s->keys.compactIfNeeded();
             }
             return done(container);
         }
         ObjDict* d = dict();
-        if (mode == LookupMode::Find) return done(d->values[idx]);
+        if (mode == LookupMode::Find || mode == LookupMode::Get) return done(d->values[idx]);
+        if (mode == LookupMode::Has) return done(Value(true));
+        if (mode == LookupMode::Erase || mode == LookupMode::Discard) {
+            Value old = d->values[idx];
+            d->checkModify();
+            d->keyMap.eraseElement(idx);
+            return done(old);
+        }
         d->checkModify();
         vm->invalidateJITOnContainerReplace(d->values[idx], value);
         d->values[idx] = value;
@@ -5287,26 +5299,28 @@ struct VM::KeyLookup {
     Step finishMissing() {
         if (kind == LookupContainer::Set) {
             ObjSet* s = set();
-            if (mode == LookupMode::Find) return done(Value(false));
+            if (mode == LookupMode::Find || mode == LookupMode::Has) return done(Value(false));
+            if (mode == LookupMode::Get) return done(Value::uninit());
             s->checkModify();
             if (mode == LookupMode::Erase) {
+                if (noThrow) return done(Value::uninit());
                 JC2_THROW(RuntimeError, "Element " + key.toRepr() + " not found in Set.");
             }
-            if (mode != LookupMode::Discard) {
-                s->keys.appendHashed(key, hash);
-                s->keys.compactIfNeeded();
-            }
+            if (mode == LookupMode::Discard) return done(container);
+            s->keys.appendHashed(key, hash);
+            s->keys.compactIfNeeded();
             return done(container);
         }
         ObjDict* d = dict();
         if (mode == LookupMode::Insert) {
-            // 与新键同旧行为：容器值时先清 JIT 缓存，再用扫描阶段的哈希落槽，
-            // 不重新计算哈希（否则会再次调用用户的 __hash__）。
             vm->invalidateJITOnContainerReplace(Value::none(), value);
             d->appendWithHash(key, value, hash);
             d->keyMap.compactIfNeeded();
             return done(value);
         }
+        if (mode == LookupMode::Has) return done(Value(false));
+        if (mode == LookupMode::Get) return done(Value::uninit());
+        if (mode == LookupMode::Discard) return done(container);
         if (noThrow) return done(Value::uninit());
         JC2_THROW(RuntimeError, "Key '" + key.toRepr() + "' not found.");
     }
@@ -5566,6 +5580,7 @@ struct VM::DunderCall {
     std::string methodName;
     std::vector<Value> args;
     bool awaiting = false;
+    int postprocess = 0;   // 1 = __hash__ 结果按顶层哈希器归一
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -5573,11 +5588,19 @@ struct VM::DunderCall {
         for (auto& v : args) heap.markValue(v);
     }
 
+    Value applyPostprocess(Value v) {
+        if (postprocess == 1) {
+            size_t h = 0;
+            if (hashFromDunderResult(v, h)) return Value(BigInt(static_cast<int64_t>(h)));
+        }
+        return v;
+    }
+
     Step resume(Value input) {
         Step step;
         if (awaiting) {
             step.kind = StepKind::Done;
-            step.value = std::move(input);
+            step.value = applyPostprocess(std::move(input));
             return step;
         }
         auto [method, owner] = vm->findDunder(target, methodName);
@@ -5588,7 +5611,7 @@ struct VM::DunderCall {
         }
         if (!method->isBytecode()) {
             step.kind = StepKind::Done;
-            step.value = vm->callDunder(target, method, owner, args);
+            step.value = applyPostprocess(vm->callDunder(target, method, owner, args));
             return step;
         }
         awaiting = true;
@@ -5600,7 +5623,7 @@ struct VM::DunderCall {
     }
 };
 
-std::shared_ptr<Continuation> VM::makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args) {
+std::shared_ptr<Continuation> VM::makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args, int postprocess) {
     if (!target.isInstance()) return nullptr;
     auto [found, owner] = findDunder(target, method);
     (void)owner;
@@ -5610,6 +5633,7 @@ std::shared_ptr<Continuation> VM::makeDunderOperation(const Value& target, const
     call->target = target;
     call->methodName = method;
     call->args = std::move(args);
+    call->postprocess = postprocess;
     auto op = std::make_shared<Continuation>();
     op->resume = [call](Value input) { return call->resume(std::move(input)); };
     op->mark = [call]() { call->mark(); };
@@ -5761,6 +5785,356 @@ std::shared_ptr<Continuation> VM::makeIterCollectOperation(const Value& target, 
     op->resume = [call](Value input) { return call->resume(std::move(input)); };
     op->mark = [call]() { call->mark(); };
     return op;
+}
+struct VM::DictMemberOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 has / 1 get / 2 add / 3 pop / 4 remove
+    Value self;
+    Value key;
+    Value valueArg;
+    Value defaultVal;
+    std::shared_ptr<KeyLookup> lookup;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(self);
+        heap.markValue(key);
+        heap.markValue(valueArg);
+        heap.markValue(defaultVal);
+        if (lookup) lookup->mark();
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step resume(Value input) {
+        if (!lookup) {
+            LookupMode mode = LookupMode::Has;
+            if (kind == 1) mode = LookupMode::Get;
+            else if (kind == 2) mode = LookupMode::Insert;
+            else if (kind >= 3) mode = LookupMode::Erase;
+            lookup = std::make_shared<KeyLookup>(vm, LookupContainer::Dict, self, key, valueArg, mode, kind == 1);
+        }
+        Step s = lookup->resume(std::move(input));
+        if (s.kind != StepKind::Done) return s;
+        Value out = std::move(s.value);
+        if (kind == 1) {
+            if (out.isUninit()) out = defaultVal;
+        } else if (kind == 2 || kind == 4) {
+            out = self;
+        }
+        return done(out);
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeDictMemberOperation(int kind, const Value& self, const std::vector<Value>& args) {
+    if (!self.isObjType(ObjType::DICT) || args.empty()) return nullptr;
+    const Value& key = args[0];
+    if (!lookupNeedsContinuation(LookupContainer::Dict, self, key)) return nullptr;
+    auto call = std::make_shared<DictMemberOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->self = self;
+    call->key = key;
+    if (kind == 2 && args.size() > 1) call->valueArg = args[1];
+    if (kind == 1 && args.size() > 1 && !args[1].isUninit()) call->defaultVal = args[1];
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value input) { return call->resume(std::move(input)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerDictMemberOperation(ObjClosure* closure, int kind) {
+    nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
+        return makeDictMemberOperation(kind, self, args);
+    };
+}
+struct VM::ContainerInsertOp {
+    VM* vm = nullptr;
+    bool isSet = true;
+    Value container;
+    std::vector<Value> keys;
+    std::vector<Value> values;
+    size_t index = 0;
+    std::shared_ptr<KeyLookup> lookup;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(container);
+        for (auto& k : keys) heap.markValue(k);
+        for (auto& v : values) heap.markValue(v);
+        if (lookup) lookup->mark();
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step resume(Value input) {
+        for (;;) {
+            if (lookup) {
+                Step s = lookup->resume(std::move(input));
+                if (s.kind != StepKind::Done) return s;
+                lookup.reset();
+                ++index;
+                input = Value::none();
+            }
+            if (index >= keys.size()) return done(Value::none());
+            Value writeVal = isSet ? Value::none() : values[index];
+            lookup = std::make_shared<KeyLookup>(vm, isSet ? LookupContainer::Set : LookupContainer::Dict,
+                                                 container, keys[index], writeVal,
+                                                 LookupMode::Insert, false);
+            Step s = lookup->resume(Value::none());
+            if (s.kind != StepKind::Done) return s;
+            lookup.reset();
+            ++index;
+        }
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeContainerInsertOperation(bool isSet, const Value& container,
+                                                               std::vector<Value> keys, std::vector<Value> values) {
+    if (keys.empty()) return nullptr;
+    bool needed = false;
+    for (auto& k : keys) {
+        if (lookupNeedsContinuation(isSet ? LookupContainer::Set : LookupContainer::Dict, container, k)) {
+            needed = true;
+            break;
+        }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<ContainerInsertOp>();
+    call->vm = this;
+    call->isSet = isSet;
+    call->container = container;
+    call->keys = std::move(keys);
+    call->values = std::move(values);
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value input) { return call->resume(std::move(input)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+struct VM::ListContainsOp {
+    VM* vm = nullptr;
+    Value list;
+    Value needle;
+    size_t index = 0;
+    bool awaiting = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(list);
+        heap.markValue(needle);
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step suspend(const Value& receiver, const char* method, const Value& other) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = receiver;
+        s.method = method;
+        s.args = {other};
+        return s;
+    }
+
+    Step resume(Value input) {
+        const auto& vec = static_cast<ObjList*>(list.asObj())->vec;
+        if (awaiting) {
+            awaiting = false;
+            if (vm->evaluateTruthiness(input)) return done(Value(true));
+            ++index;
+        }
+        for (; index < vec.size(); ++index) {
+            const Value& e = vec[index];
+            if (needle.isString() && e.isString()) {
+                if (needle.asString() == e.asString()) return done(Value(true));
+                continue;
+            }
+            if (needle.isInstance() || e.isInstance()) {
+                ObjClosure* method = nullptr;
+                ObjClass* owner = nullptr;
+                Value receiver;
+                Value other;
+                if (needle.isInstance()) {
+                    auto found = vm->findDunder(needle, "__eq__");
+                    method = found.first;
+                    owner = found.second;
+                    receiver = needle;
+                    other = e;
+                }
+                if (!method && e.isInstance()) {
+                    auto found = vm->findDunder(e, "__eq__");
+                    method = found.first;
+                    owner = found.second;
+                    receiver = e;
+                    other = needle;
+                }
+                if (method) {
+                    if (method->isBytecode()) {
+                        awaiting = true;
+                        return suspend(receiver, "__eq__", other);
+                    }
+                    if (vm->evaluateTruthiness(vm->callDunder(receiver, method, owner, {other}))) return done(Value(true));
+                    continue;
+                }
+            }
+            if (Value::equals(needle, e)) return done(Value(true));
+        }
+        return done(Value(false));
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeListContainsOperation(const Value& list, const Value& needle) {
+    if (!list.isObjType(ObjType::LIST)) return nullptr;
+    const auto& vec = static_cast<ObjList*>(list.asObj())->vec;
+    bool needed = needle.isInstance();
+    if (!needed) {
+        for (auto& e : vec) {
+            if (e.isInstance()) { needed = true; break; }
+        }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<ListContainsOp>();
+    call->vm = this;
+    call->list = list;
+    call->needle = needle;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+struct VM::ListScanOp {
+    VM* vm = nullptr;
+    int kind = 0;   // 0 has / 1 indexOf / 2 count / 3 remove
+    Value list;
+    Value needle;
+    size_t index = 0;
+    int count = 0;
+    bool awaiting = false;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(list);
+        heap.markValue(needle);
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step suspend(const Value& receiver, const char* method, const Value& other) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = receiver;
+        s.method = method;
+        s.args = {other};
+        return s;
+    }
+
+    Step matched() {
+        if (kind == 0) return done(Value(true));
+        if (kind == 1) return done(Value::fromInt32(static_cast<int32_t>(index)));
+        if (kind == 2) { ++count; ++index; return Step{}; }
+        auto* l = static_cast<ObjList*>(list.asObj());
+        l->vec.erase(l->vec.begin() + static_cast<std::ptrdiff_t>(index));
+        return done(list);
+    }
+
+    Step resume(Value input) {
+        auto* l = static_cast<ObjList*>(list.asObj());
+        if (awaiting) {
+            awaiting = false;
+            if (vm->evaluateTruthiness(input)) {
+                if (kind == 2) { ++count; ++index; }
+                else return matched();
+            } else {
+                ++index;
+            }
+        }
+        for (; index < l->vec.size(); ++index) {
+            const Value& e = l->vec[index];
+            bool eq = false;
+            if (needle.isString() && e.isString()) {
+                eq = needle.asString() == e.asString();
+            } else if (needle.isInstance() || e.isInstance()) {
+                ObjClosure* method = nullptr;
+                ObjClass* owner = nullptr;
+                Value receiver;
+                Value other;
+                if (needle.isInstance()) {
+                    auto found = vm->findDunder(needle, "__eq__");
+                    method = found.first; owner = found.second; receiver = needle; other = e;
+                }
+                if (!method && e.isInstance()) {
+                    auto found = vm->findDunder(e, "__eq__");
+                    method = found.first; owner = found.second; receiver = e; other = needle;
+                }
+                if (method) {
+                    if (method->isBytecode()) {
+                        awaiting = true;
+                        return suspend(receiver, "__eq__", other);
+                    }
+                    eq = vm->evaluateTruthiness(vm->callDunder(receiver, method, owner, {other}));
+                } else {
+                    eq = Value::equals(needle, e);
+                }
+            } else {
+                eq = Value::equals(needle, e);
+            }
+            if (eq) {
+                if (kind == 2) { ++count; continue; }
+                return matched();
+            }
+        }
+        if (kind == 0) return done(Value(false));
+        if (kind == 1) return done(Value::fromInt32(-1));
+        if (kind == 2) return done(Value::fromInt32(count));
+        JC2_THROW(RuntimeError, "remove() value not found.");
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeListScanOperation(int kind, const Value& list, const Value& needle) {
+    if (!list.isObjType(ObjType::LIST)) return nullptr;
+    const auto& vec = static_cast<ObjList*>(list.asObj())->vec;
+    bool needed = needle.isInstance();
+    if (!needed) {
+        for (auto& e : vec) {
+            if (e.isInstance()) { needed = true; break; }
+        }
+    }
+    if (!needed) return nullptr;
+    auto call = std::make_shared<ListScanOp>();
+    call->vm = this;
+    call->kind = kind;
+    call->list = list;
+    call->needle = needle;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
+void VM::registerListScanOperation(ObjClosure* closure, int kind) {
+    nativeOperationFactories[closure] = [this, kind](const Value& self, const std::vector<Value>& args) {
+        if (args.empty()) return std::shared_ptr<Continuation>();
+        return makeListScanOperation(kind, self, args[0]);
+    };
 }
 
 
@@ -7741,6 +8115,8 @@ Value VM::run(int targetFrameDepth) {
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
                 ObjDict* dict = GcHeap::get().allocate<ObjDict>();
                 getReg(a) = Value(dict); // ★ 立即 Root 防止 GC 误杀
+                std::vector<Value> insKeys;
+                std::vector<Value> insVals;
                 for (int i = 0; i < c; ++i) {
                     Value k = getReg(b + i * 2);
                     Value v = getReg(b + i * 2 + 1);
@@ -7778,11 +8154,21 @@ Value VM::run(int targetFrameDepth) {
                             }
                         }
                         for (const auto& [kk, vv] : static_cast<ObjDict*>(kwDictVal.asObj())->entries()) {
-                            dict->set(kk, vv);
+                            insKeys.push_back(kk); insVals.push_back(vv);
                         }
                     } else {
-                        dict->set(k, v);
+                        insKeys.push_back(k); insVals.push_back(v);
                     }
+                }
+                {
+                    auto insertOp = makeContainerInsertOperation(false, Value(dict), insKeys, insVals);
+                    if (insertOp) {
+                        insertOp->resumeIp = ip;
+                        insertOp->sinkRegister = -1;
+                        frame->operation = std::move(insertOp);
+                        break;
+                    }
+                    for (size_t ii = 0; ii < insKeys.size(); ++ii) dict->set(insKeys[ii], insVals[ii]);
                 }
                 break;
             }
@@ -7813,6 +8199,7 @@ Value VM::run(int targetFrameDepth) {
                 {
                     ObjSet* set = GcHeap::get().allocate<ObjSet>();
                     getReg(a) = Value(set); // ★ 立即 Root 防止 GC 误杀
+                    std::vector<Value> keys;
                     for (int i = 0; i < c; ++i) {
                         Value v = getReg(b + i);
                         if (v.isSpread()) {
@@ -7820,11 +8207,19 @@ Value VM::run(int targetFrameDepth) {
                             if (sp->isKeyword) JC2_THROW(TypeError, "keyword spread not allowed in set literal.");
                             std::vector<Value> tmp;
                             helpers::spreadPositional(sp->value, tmp);
-                            for (auto& e : tmp) set->add(e);
+                            for (auto& e : tmp) keys.push_back(e);
                         } else {
-                            set->add(v);
+                            keys.push_back(v);
                         }
                     }
+                    auto insertOp = makeContainerInsertOperation(true, Value(set), keys, {});
+                    if (insertOp) {
+                        insertOp->resumeIp = ip;
+                        insertOp->sinkRegister = -1;
+                        frame->operation = std::move(insertOp);
+                        break;
+                    }
+                    for (auto& e : keys) set->add(e);
                 }
                 break;
             build_set_suspended:
@@ -8750,6 +9145,29 @@ Value VM::run(int targetFrameDepth) {
                 
                 Value needle = getReg(b);
                 Value haystack = getReg(c);
+                if (haystack.isObjType(ObjType::DICT) || haystack.isObjType(ObjType::SET)) {
+                    LookupContainer lc = haystack.isObjType(ObjType::DICT) ? LookupContainer::Dict : LookupContainer::Set;
+                    if (lookupNeedsContinuation(lc, haystack, needle)) {
+                        auto lookup = std::make_shared<KeyLookup>(this, lc, haystack, needle, Value::none(), LookupMode::Has, false);
+                        auto lookupOp = std::make_shared<Continuation>();
+                        lookupOp->resume = [lookup](Value in) { return lookup->resume(std::move(in)); };
+                        lookupOp->mark = [lookup]() { lookup->mark(); };
+                        lookupOp->sinkRegister = a;
+                        lookupOp->resumeIp = ip;
+                        frame->operation = std::move(lookupOp);
+                        break;
+                    }
+                }
+                if (haystack.isObjType(ObjType::LIST)) {
+                    auto containsOp = makeListContainsOperation(haystack, needle);
+                    if (containsOp) {
+                        containsOp->sinkRegister = a;
+                        containsOp->resumeIp = ip;
+                        frame->operation = std::move(containsOp);
+                        break;
+                    }
+                }
+
                 bool found = false;
                 
                 if (needle.isString() && haystack.isString()) {
@@ -12137,6 +12555,7 @@ uint64_t jc2_jit_is_subset(uint64_t b_bits, uint64_t c_bits) {
 uint64_t jc2_jit_index_get(uint64_t* values, uint32_t dims, uint32_t noThrow) {
 
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(values[0])) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     CallFrame* frame = vm->getCurrentFrame();
 
@@ -12525,6 +12944,7 @@ static Value vmIndexSetCore(VM* vm, Value obj, std::vector<Value>& args, Value v
 uint64_t jc2_jit_index_set(uint64_t* values, uint32_t dims, uint32_t objReg) {
 
     JIT_CALLOUT_TRY
+    if (jc2_jit_value_is_instance(values[0])) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
     Value obj = Value::fromRawBits(values[0]);
     Value val = Value::fromRawBits(values[dims + 1]);

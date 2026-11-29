@@ -295,6 +295,14 @@ static Value staticsOfValue(const Value& self, const char* what) {
     static const char* DUNDER_CALL = "__call__";
     static const char* DUNDER_GETITEM = "__getitem__";
 
+    std::pair<bool, Value> invokeNativeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
+        if (!VM::activeVM) return {false, Value::none()};
+        Value self(inst);
+        auto [method, owner] = VM::activeVM->findDunder(self, std::string(methodName));
+        if (!method || method->isBytecode()) return {false, Value::none()};
+        return {true, VM::activeVM->callDunder(self, method, owner, args)};
+    }
+
     std::pair<bool, Value> invokeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
         ObjClosure* method = nullptr;
         ObjClass* ownerClass = nullptr;

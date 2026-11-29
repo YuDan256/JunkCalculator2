@@ -168,6 +168,8 @@ namespace jc {
     template<typename> struct always_false : std::false_type {};
 
     std::pair<bool, Value> invokeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args = {});
+    // 只调用“原生” dunder（不会让出）；脚本 dunder 必须走可挂起操作，禁止在 C++ 侧同步执行。
+    std::pair<bool, Value> invokeNativeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args = {});
 
     struct SliceInfo {
         int start;
@@ -2677,7 +2679,16 @@ inline bool Value::truthy() const {
             case ObjType::COMPLEX_MATRIX: return static_cast<ObjComplexMatrix*>(obj)->mat.getRows() * static_cast<ObjComplexMatrix*>(obj)->mat.getCols() > 0;
             case ObjType::NAMESPACE: return true;
             case ObjType::SLICE: return true;
-            case ObjType::INSTANCE: return true;
+            case ObjType::INSTANCE: {
+                auto inst = static_cast<ObjInstance*>(obj);
+                auto [foundBool, boolRes] = invokeNativeDunder(inst, "__bool__");
+                if (foundBool) {
+                    if (boolRes.isBool()) return boolRes.asBool();
+                    if (boolRes.isNumber()) return boolRes.asFloat() != 0.0;
+                    return boolRes.truthy();
+                }
+                return true;
+            }
             default: return true;
         }
     }
@@ -2851,6 +2862,8 @@ inline bool Value::truthy() const {
                 }
                 case ObjType::INSTANCE: {
                     auto inst1 = static_cast<ObjInstance*>(lobj);
+                    auto [foundEq, eqRes] = invokeNativeDunder(inst1, "__eq__", {rhs});
+                    if (foundEq) return eqRes.truthy();
 
                     auto inst2 = static_cast<ObjInstance*>(robj);
                     if (inst1->is_frozen && inst2->is_frozen && inst1->classDef == inst2->classDef) {
@@ -2935,6 +2948,15 @@ inline bool Value::truthy() const {
 
 
 
+
+        if (lhs.isInstance()) {
+            auto [foundEq, eqRes] = invokeNativeDunder(lhs.asInstance(), "__eq__", {rhs});
+            if (foundEq) return eqRes.truthy();
+        }
+        if (rhs.isInstance()) {
+            auto [foundEq, eqRes] = invokeNativeDunder(rhs.asInstance(), "__eq__", {lhs});
+            if (foundEq) return eqRes.truthy();
+        }
 
         auto getNumeric = [](const Value& v) -> std::optional<Complex> {
             try {
@@ -3442,6 +3464,36 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             std::string cname = inst->classDef ? inst->classDef->name : "unknown";
             std::string prefix = cname.empty() ? "anonymous class" : cname;
             if (guard.isCycle) { os << "<" << prefix << " {...}>"; break; }
+
+            try {
+                if (full || nested) {
+                    auto [foundRepl, replRes] = invokeNativeDunder(inst, "__repr__");
+                    if (foundRepl) {
+                        if (replRes.isString()) os << replRes.asString();
+                        else printValue(os, replRes, full, visited, true);
+                        break;
+                    }
+                    auto [foundStr, strRes] = invokeNativeDunder(inst, "__str__");
+                    if (foundStr) {
+                        if (strRes.isString()) os << strRes.asString();
+                        else printValue(os, strRes, full, visited, true);
+                        break;
+                    }
+                } else {
+                    auto [foundStr, strRes] = invokeNativeDunder(inst, "__str__");
+                    if (foundStr) {
+                        if (strRes.isString()) os << strRes.asString();
+                        else printValue(os, strRes, full, visited, true);
+                        break;
+                    }
+                    auto [foundRepl, replRes] = invokeNativeDunder(inst, "__repr__");
+                    if (foundRepl) {
+                        if (replRes.isString()) os << replRes.asString();
+                        else printValue(os, replRes, full, visited, true);
+                        break;
+                    }
+                }
+            } catch (...) {}
                 
 
             os << "<" << prefix << " {";
@@ -3797,6 +3849,11 @@ inline size_t ValueHasher::operator()(const Value& v) const {
         case ObjType::INSTANCE: {
             auto inst = static_cast<ObjInstance*>(obj);
 
+            auto [foundHash, hashRes] = invokeNativeDunder(inst, "__hash__");
+            if (foundHash) {
+                size_t h = 0;
+                if (hashFromDunderResult(hashRes, h)) return h;
+            }
             if (inst->is_frozen) return frozenInstanceHash(inst);
             errUnhashable();
         }

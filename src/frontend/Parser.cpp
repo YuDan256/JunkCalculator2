@@ -3219,6 +3219,17 @@ namespace jc {
             props.push_back({"body", transformQuote(qe->body.get())});
             return makeASTNodeCall("QuoteExpr", 0, std::move(props));
         }
+        if (auto* y = dynamic_cast<YieldExpr*>(expr)) {
+            std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
+            props.push_back({"value", transformQuote(y->value.get())});
+            return makeASTNodeCall("YieldExpr", y->keyword.line, std::move(props));
+        }
+        if (auto* sp = dynamic_cast<SpawnExpr*>(expr)) {
+            std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
+            props.push_back({"body", transformQuote(sp->body.get())});
+            props.push_back({"label", std::make_unique<Literal>(sp->label, true)});
+            return makeASTNodeCall("SpawnExpr", sp->keyword.line, std::move(props));
+        }
         if (auto* def = dynamic_cast<DeferExpr*>(expr)) {
             std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
             props.push_back({"body", transformQuote(def->body.get())});

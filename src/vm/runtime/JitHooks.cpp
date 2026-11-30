@@ -65,7 +65,8 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
     bool supported = true;
     for (Instruction inst : fnDef->chunk.code) {
         OpCode op = GET_OPCODE(inst);
-        if (op == OpCode::TRY_BEGIN || op == OpCode::DEFER || op == OpCode::RUN_DEFERS) {
+        if (op == OpCode::TRY_BEGIN || op == OpCode::DEFER || op == OpCode::RUN_DEFERS ||
+            op == OpCode::YIELD || op == OpCode::SPAWN) {
             supported = false;
             break;
         }

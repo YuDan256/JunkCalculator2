@@ -673,5 +673,23 @@ assert(Lex.x == 2, "namespace exports captured final value")
 assert(Lex.f() == 2, "namespace function sees captured value")
 Lex.x = 5
 assert(Lex.f() == 2, "namespace function keeps lexical capture")
+
+// Task/defer syntax must survive quote → AST → expression round trip.
+{
+    local log = @[]
+    macro make_task() = {
+        return quote {
+            spawn {
+                defer log.push("done")
+                yield 5
+                return 6
+            }
+        }
+    }
+    t = @make_task()
+    assert(t.resume() == 5, "quote spawn/yield first yield")
+    assert(t.join() == 6, "quote spawn/yield return")
+    assert(log == @["done"], "quote defer runs")
+}
 }
 

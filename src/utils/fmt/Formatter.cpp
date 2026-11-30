@@ -76,6 +76,7 @@ bool isKeywordLike(TokenType t) {
     case TokenType::TRY: case TokenType::CATCH:
     case TokenType::ELSE: case TokenType::CLASS: case TokenType::TRAIT: case TokenType::WITH: case TokenType::EXTENDS:
     case TokenType::NAMESPACE: case TokenType::ENUM: case TokenType::DEFER:
+    case TokenType::YIELD: case TokenType::SPAWN:
     case TokenType::MACRO: case TokenType::SYNTAX: case TokenType::QUOTE:
         return true;
     default: return false;

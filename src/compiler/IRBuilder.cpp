@@ -2473,6 +2473,14 @@ void IRBuilder::visitIfExpr(IfExpr* expr) {
 }
 
 void IRBuilder::visitYieldExpr(YieldExpr* expr) {
+    // 构造期字段初始化与析构期 finalize 没有可挂起的执行上下文：直接禁止 yield。
+    // （通过调用其他函数间接让出的情况由 VM 的不可挂起作用域在运行时拦截。）
+    if (currentFunction
+        && (currentFunction->name == JC2_FIELD_INIT_NAME
+            || currentFunction->name == "<finalize>"
+            || currentFunction->name == "finalize")) {
+        JC2_THROW(ParserError, "yield is not allowed in field initializers or finalize().");
+    }
     IRNode* value = nullptr;
     if (expr->value) {
         expr->value->accept(*this);

@@ -573,6 +573,8 @@ public:
     }
 
     int parsingDepth = 0;
+    int nonSuspendableDepth = 0;
+    const char* nonSuspendableContext = nullptr;
     std::vector<std::string> comptimeGlobals;
     void cleanupComptimeGlobals(size_t restoreToSize) {
         while (comptimeGlobals.size() > restoreToSize) {

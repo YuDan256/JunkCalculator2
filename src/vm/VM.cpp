@@ -629,6 +629,23 @@ void VM::snapshotMembers(ObjClass* cls, const Value& self) {
     }
 }
 
+namespace {
+// 构造期的字段初始化与析构期 finalize 都不具备可挂起的执行上下文：进入这些
+// 作用域时禁止任务让出，违反者会得到明确错误而不是静默丢数据。
+struct NonSuspendableScope {
+    VM* vm;
+    const char* prev;
+    NonSuspendableScope(VM* v, const char* ctx) : vm(v), prev(v->nonSuspendableContext) {
+        ++vm->nonSuspendableDepth;
+        vm->nonSuspendableContext = ctx;
+    }
+    ~NonSuspendableScope() {
+        --vm->nonSuspendableDepth;
+        vm->nonSuspendableContext = prev;
+    }
+};
+}  // namespace
+
 // ★ 字段默认值初始化：祖先类 → 本类；每一级先跑其 trait 表里的初始化器（trait 声明顺序，
 //   后者覆盖先者），再跑该级自身的成员初始化器。每个初始化器以「声明它的类」同时作为
 //   self 的类上下文与词法类，从而让私有字段按各自的 classId 落键、互不覆盖。
@@ -638,6 +655,7 @@ void VM::runFieldInitializers(ObjClass* cls, const Value& self) {
         if (!declClass->hasFieldInit()) return;
         ObjClosure* fn = declClass->fieldInitFn.val.asFunction();
         if (!fn->isBytecode()) return;
+        NonSuspendableScope scope(this, "field initializer");
         callVMFunction(fn->compiledFnIndex, {}, fn, self, Value(ownerChain ? ownerChain : declClass));
     };
     std::vector<ObjClass*> chain;
@@ -2231,6 +2249,10 @@ bool VM::evaluateTruthiness(const Value& val) {
 }
 
 void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
+    if (nonSuspendableDepth > 0) {
+        JC2_THROW(RuntimeError, std::string("yield is not allowed in ") +
+            (nonSuspendableContext ? nonSuspendableContext : "this context") + ".");
+    }
     auto* state = static_cast<TaskState*>(task->state);
     if (!state) return;
     int root = taskRootDepth;
@@ -4652,6 +4674,7 @@ VM::VM() {
         ObjClosure* delMethod = inst->classDef->findFinalizeUp(&owner);
         if (delMethod) {
             try {
+                NonSuspendableScope scope(this, "finalize()");
                 callDunder(Value(inst), delMethod, owner, {});
             } catch (const std::exception& e) {
                 std::cerr << jc::col(jc::Ansi::RED) << "Exception ignored in finalize: " << e.what() << jc::col(jc::Ansi::RESET) << "\n";

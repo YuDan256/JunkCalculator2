@@ -1341,6 +1341,42 @@ test_dunder_result_truthiness_resumes_inside_task() = {
 }
 test_dunder_result_truthiness_resumes_inside_task()
 
+ctor_yielder_probe() = { yield "y"; return 1 }
+
+class RuntimeBadFieldProbe {
+    x = ctor_yielder_probe()
+}
+
+test_construction_hooks_reject_yield() = {
+    try {
+        eval("class BadFieldProbe { x = (yield 1) }")
+        assert(false, "yield in a field initializer must be rejected at compile time")
+    } catch (e) {
+        assert(str(e).contains("not allowed"), "compile-time field initializer yield error")
+    }
+
+    try {
+        eval("class BadFinalizeProbe { finalize() = { yield 1 } }")
+        assert(false, "yield in finalize must be rejected at compile time")
+    } catch (e) {
+        assert(str(e).contains("not allowed"), "compile-time finalize yield error")
+    }
+
+    job = spawn {
+        try {
+            r = RuntimeBadFieldProbe()
+            return "no-throw"
+        } catch (e) {
+            return e.message
+        }
+    }
+    a = job.resume()
+    sys.gc()
+    msg = job.join()
+    assert(str(msg).contains("not allowed"), "indirect yield in a field initializer is rejected at runtime")
+}
+test_construction_hooks_reject_yield()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

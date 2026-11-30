@@ -23,6 +23,7 @@ namespace lsp {
         if (name == "namespace_type") return Type(BuiltinType::NAMESPACE);
         if (name == "type") return Type(BuiltinType::TYPE_DEF);
         if (name == "slice") return Type(BuiltinType::SLICE);
+        if (name == "task") return Type(BuiltinType::TASK);
         if (name == "any") return Type::any();
         return Type::any();
     }
@@ -237,6 +238,12 @@ namespace lsp {
             Type r = Type::any();
             for (auto& s : blk->statements) if (s) r = inferExpr(s.get());
             result = r;
+        } else if (auto* sp = dynamic_cast<SpawnExpr*>(e)) {
+            if (sp->body) inferExpr(sp->body.get());
+            result = Type(BuiltinType::TASK);
+        } else if (auto* y = dynamic_cast<YieldExpr*>(e)) {
+            if (y->value) inferExpr(y->value.get());
+            result = Type::any();
         } else {
             result = Type::any();
         }

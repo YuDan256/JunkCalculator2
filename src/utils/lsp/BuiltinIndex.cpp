@@ -57,6 +57,7 @@ namespace lsp {
         if (name == "namespace_type") return TypeSig::bt(BuiltinType::NAMESPACE);
         if (name == "type") return TypeSig::bt(BuiltinType::TYPE_DEF);
         if (name == "slice") return TypeSig::bt(BuiltinType::SLICE);
+        if (name == "task") return TypeSig::bt(BuiltinType::TASK);
         if (name == "any") return TypeSig::bt(BuiltinType::ANY);
         return TypeSig();
     }
@@ -182,7 +183,7 @@ namespace lsp {
             {"matrix", "matrix_methods"}, {"list", "list_methods"},
             {"string", "string_methods"}, {"dict", "dict_methods"}, {"set", "set_methods"},
             {"instance", "instance_methods"}, {"class", "class_methods"},
-            {"namespace", "namespace_methods"}
+            {"namespace", "namespace_methods"}, {"task", "task_methods"}
         };
 
         for (const auto& [typeName, catName] : typeToCat) {
@@ -249,7 +250,7 @@ namespace lsp {
             "any", "int", "float", "string", "bool", "none_type", "list", "dict", "set",
             "fraction", "symbolic", "realmatrix", "complexmatrix", "symmatrix", "function",
             "class_type", "instance", "namespace_type", "custom_class", "type", "slice",
-            "complex", "matrix"
+            "complex", "matrix", "task"
         };
         for (const auto& n : names) {
             typeNameSet.insert(n);

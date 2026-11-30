@@ -114,6 +114,7 @@ namespace lsp {
         case BuiltinType::CUSTOM_CLASS: return "custom_class";
         case BuiltinType::TYPE_DEF: return "type";
         case BuiltinType::SLICE: return "slice";
+        case BuiltinType::TASK: return "task";
         default: return "unknown";
         }
     }

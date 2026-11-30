@@ -396,6 +396,42 @@ namespace lsp {
                             md = "```jc2\n(module_member) " + nr->moduleName + "." + nr->member->name + "\n```";
                             if (!nr->member->desc.empty()) md += "\n---\n" + nr->member->desc;
                         }
+                        if (md.empty()) {
+                            int offset = doc->positionToOffset(pos);
+                            int start = offset, end = offset;
+                            while (start > 0 && (std::isalnum(static_cast<unsigned char>(doc->content[start - 1])) || doc->content[start - 1] == '_')) start--;
+                            while (end < static_cast<int>(doc->content.length()) && (std::isalnum(static_cast<unsigned char>(doc->content[end])) || doc->content[end] == '_')) end++;
+                            std::string word = (start < end) ? doc->content.substr(start, end - start) : std::string();
+                            if (!word.empty()) {
+                                jc::HelpRouter::init();
+                                const Json& helpAst = jc::HelpRouter::helpAst;
+                                static const std::vector<std::string> cats = {
+                                    "matrix_methods", "list_methods", "string_methods", "dict_methods",
+                                    "set_methods", "instance_methods", "class_methods", "namespace_methods",
+                                    "task_methods", "sys_methods", "math_methods", "cas_methods", "random_methods"
+                                };
+                                for (const auto& cat : cats) {
+                                    if (!helpAst.isObject() || !helpAst.has(cat) || !helpAst[cat].has(word)) continue;
+                                    const Json& entry = helpAst[cat][word];
+                                    md = "```jc2\n(builtin_method) ";
+                                    md += entry.has("signature") ? entry["signature"].strVal : word;
+                                    md += "\n```";
+                                    if (entry.has("desc")) {
+                                        md += "\n---\n";
+                                        if (entry["desc"].isString()) md += entry["desc"].strVal;
+                                        else if (entry["desc"].isArray()) {
+                                            for (const auto& line : entry["desc"].arrVal) md += line.strVal + "\n";
+                                        }
+                                    }
+                                    if (entry.has("examples") && entry["examples"].isArray()) {
+                                        md += "\n\n**Examples:**\n```jc2\n";
+                                        for (const auto& ex : entry["examples"].arrVal) md += ex.strVal + "\n";
+                                        md += "```";
+                                    }
+                                    break;
+                                }
+                            }
+                        }
                         if (!md.empty()) {
                             contents["value"] = Json(md);
                             hover["contents"] = contents;
@@ -470,6 +506,7 @@ namespace lsp {
                                     "global_functions", "matrix_methods", "list_methods", 
                                     "string_methods", "dict_methods", "set_methods",
                                     "instance_methods", "class_methods", "namespace_methods",
+                                    "task_methods",
                                     "sys_methods", "math_methods", "cas_methods", "random_methods"
                                 };
                                 
@@ -722,6 +759,8 @@ namespace lsp {
                                 targetCategories.push_back("class_methods");
                             } else if (targetType == "namespace") {
                                 targetCategories.push_back("namespace_methods");
+                            } else if (targetType == "task") {
+                                targetCategories.push_back("task_methods");
                             } else if (objectName == "sys") {
                                 targetCategories.push_back("sys_methods");
                             } else if (objectName == "math") {
@@ -731,7 +770,7 @@ namespace lsp {
                             } else if (objectName == "random") {
                                 targetCategories.push_back("random_methods");
                             } else if (targetType.empty() || targetType == "any") {
-                                targetCategories = {"matrix_methods", "list_methods", "string_methods", "dict_methods", "set_methods", "instance_methods", "class_methods", "namespace_methods", "sys_methods", "math_methods", "cas_methods", "random_methods"};
+                                targetCategories = {"matrix_methods", "list_methods", "string_methods", "dict_methods", "set_methods", "instance_methods", "class_methods", "namespace_methods", "task_methods", "sys_methods", "math_methods", "cas_methods", "random_methods"};
                             }
                             
                             for (const auto& cat : targetCategories) {

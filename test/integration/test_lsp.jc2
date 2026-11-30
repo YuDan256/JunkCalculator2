@@ -1,0 +1,98 @@
+import sys
+import json
+
+// End-to-end LSP smoke test over stdio.
+// Run from the repository root with:
+//   $env:JC2_TEST_EXE = (Resolve-Path out\build\x64-release\jc2.exe)
+//   out\build\x64-release\jc2.exe run test/integration/test_lsp.jc2
+
+exe = sys.getenv("JC2_TEST_EXE")
+if (exe == none || exe == "") throw "JC2_TEST_EXE is not set"
+
+frame(body) = f"Content-Length: {len(body)}\r\n\r\n{body}"
+
+uri_main = "file:///lsp-smoke-main.jc2"
+uri_hover = "file:///lsp-smoke-hover.jc2"
+mainText = "t = spawn { return 1 }\nt."
+hoverText = "t = spawn { return 1 }\nt.resume"
+
+initMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": %{"capabilities": %{}}
+})
+initializedMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "method": "initialized",
+    "params": %{}
+})
+openMain = json.stringify(%{
+    "jsonrpc": "2.0",
+    "method": "textDocument/didOpen",
+    "params": %{"textDocument": %{"uri": uri_main, "languageId": "jc2", "version": 1, "text": mainText}}
+})
+openHover = json.stringify(%{
+    "jsonrpc": "2.0",
+    "method": "textDocument/didOpen",
+    "params": %{"textDocument": %{"uri": uri_hover, "languageId": "jc2", "version": 1, "text": hoverText}}
+})
+completionMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "textDocument/completion",
+    "params": %{"textDocument": %{"uri": uri_main}, "position": %{"line": 1, "character": 2}}
+})
+hoverMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "textDocument/hover",
+    "params": %{"textDocument": %{"uri": uri_hover}, "position": %{"line": 1, "character": 2}}
+})
+shutdownMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "shutdown",
+    "params": %{}
+})
+exitMsg = json.stringify(%{
+    "jsonrpc": "2.0",
+    "method": "exit",
+    "params": %{}
+})
+
+payload = frame(initMsg) + frame(initializedMsg) + frame(openMain) + frame(completionMsg)
+payload += frame(openHover) + frame(hoverMsg) + frame(shutdownMsg) + frame(exitMsg)
+
+res = sys.exec(exe, @["lsp"], %{"stdin": payload, "timeoutMs": 30000})
+assert(res["code"] == 0, "lsp exited with code " + str(res["code"]) + ": " + res["stderr"])
+assert(!res["timedOut"], "lsp timed out")
+
+responses = %{}
+parts = res["stdout"].split("Content-Length:")
+for (local part in parts) {
+    local sep = part.find("\r\n\r\n")
+    if (sep < 0) continue
+    local body = part.substr(sep + 4)
+    local obj = json.parse(body)
+    if (obj == none || !obj.has("id")) continue
+    responses[obj["id"]] = obj
+}
+
+assert(responses.get(2) != none, "completion response missing")
+items = responses.get(2)["result"]
+labels = @[]
+for (local item in items) labels.push(item["label"])
+for (local m in @["done", "failed", "error", "result", "resume", "join", "isAlive", "cancel", "name"]) {
+    assert(m in labels, "completion missing task method: " + m)
+}
+
+assert(responses.get(3) != none, "hover response missing")
+hover = responses.get(3)["result"]
+assert(hover != none, "hover returned null")
+md = hover["contents"]["value"]
+assert("resume" in md, "task method hover missing signature: " + md)
+assert("v.resume" in md, "task method hover has wrong signature: " + md)
+
+print("LSP TASK TESTS PASSED!")
+

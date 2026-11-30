@@ -14,6 +14,9 @@
 #include "../compiler/Emitter.h"
 #include "EngineInterrupt.h"
 #include "BytecodeSerializer.h"
+#include "internal/DunderNames.h"
+#include "internal/JitRuntime.h"
+#include "internal/VmInternal.h"
 #include "../jit/runtime/Deoptimization.h"
 #include "../jit/frontend/BytecodeCFG.h"
 #include "../jit/frontend/BytecodeToHIR.h"
@@ -88,16 +91,6 @@ extern bool g_enableJit;
 #define NOMINMAX
 #include <windows.h>
 
-// ★ JIT 调用是宿主栈递归：进入前检查原生栈余量，余量不足就退回解释器（帧数组执行），
-//   否则深层递归会把原生栈耗尽，表现为 0xC0000005 而不是 CallFrame stack overflow。
-static bool hasNativeStackHeadroom(size_t marginBytes = 256 * 1024) {
-    char probe = 0;
-    uintptr_t sp = reinterpret_cast<uintptr_t>(&probe);
-    NT_TIB* tib = reinterpret_cast<NT_TIB*>(NtCurrentTeb());
-    uintptr_t limit = reinterpret_cast<uintptr_t>(tib->StackLimit);
-    return sp > limit && (sp - limit) > marginBytes;
-}
-
 #undef IN
 #else
 #include <dlfcn.h>
@@ -144,29 +137,6 @@ static bool hasNativeStackHeadroom(size_t marginBytes = 256 * 1024) {
     }
 
 namespace jc {
-
-// 判断值是否是 Exception（含子类）的实例（trait 组合也算）
-static bool isExceptionInstance(const Value& v) {
-    if (!v.isInstance()) return false;
-    ObjClass* exceptionClass = VM::activeVM ? VM::activeVM->exceptionClass : nullptr;
-    if (!exceptionClass) return false;
-    return v.asInstance()->classDef->conformsTo(exceptionClass);
-}
-
-// ★ 迭代结束信号：`__next__` 抛出的 StopIteration 被迭代协议当"到头了"吃掉，
-//   不当错误往外冒（docs/OOP_MODEL_DESIGN.md §2.1.1 / data/documentation.json 的 __next__）
-static bool isStopIteration(const Value& v) {
-    ObjClass* cls = err::StopIterationClass;
-    if (v.isClass()) {
-        auto* c = static_cast<ObjClass*>(v.asObj());
-        return c == cls || c->name == "StopIteration" || (cls && c->conformsTo(cls));
-    }
-    if (!cls || !v.isInstance()) return false;
-    return v.asInstance()->classDef->conformsTo(cls);
-}
-static bool isStopIteration(const Jc2Error& e) {
-    return e.errorClass && err::StopIterationClass && e.errorClass == err::StopIterationClass;
-}
 
 // trait 签名校验：抽象方法 vs 实现方法（参数名/rest/kwarg/参数类型/返回类型 全相等）
 static bool traitSignatureMatches(const ObjClosure* a, const ObjClosure* b) {
@@ -629,23 +599,6 @@ void VM::snapshotMembers(ObjClass* cls, const Value& self) {
     }
 }
 
-namespace {
-// 构造期的字段初始化与析构期 finalize 都不具备可挂起的执行上下文：进入这些
-// 作用域时禁止任务让出，违反者会得到明确错误而不是静默丢数据。
-struct NonSuspendableScope {
-    VM* vm;
-    const char* prev;
-    NonSuspendableScope(VM* v, const char* ctx) : vm(v), prev(v->nonSuspendableContext) {
-        ++vm->nonSuspendableDepth;
-        vm->nonSuspendableContext = ctx;
-    }
-    ~NonSuspendableScope() {
-        --vm->nonSuspendableDepth;
-        vm->nonSuspendableContext = prev;
-    }
-};
-}  // namespace
-
 // ★ 字段默认值初始化：祖先类 → 本类；每一级先跑其 trait 表里的初始化器（trait 声明顺序，
 //   后者覆盖先者），再跑该级自身的成员初始化器。每个初始化器以「声明它的类」同时作为
 //   self 的类上下文与词法类，从而让私有字段按各自的 classId 落键、互不覆盖。
@@ -764,16 +717,6 @@ void VM::checkRequiredMembersInitialized(ObjClass* cls, const Value& self) {
             callVMFunction(closure->compiledFnIndex, {}, closure, self, Value(c));
         }
     }
-}
-
-static inline bool jc2_jit_value_is_instance(uint64_t bits) {
-    return Value::fromRawBits(bits).isInstance();
-}
-
-// ★ 这些 callout 会执行脚本 dunder；操作数是实例时请求去优化，交解释器重放该指令。
-static inline uint64_t jc2_jit_deopt_to_interpreter() {
-    jit::g_jit_operation_deopt = 1;
-    return 0;
 }
 
 uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t* arg_bits, uint32_t argc) {
@@ -2171,56 +2114,6 @@ std::string VM::getTypeName(const Value& val) {
     if (val.isUninit()) return "Uninitialized";
     return val.typeName();
 }
-
-static const std::string DUNDER_ADD = "__add__";
-static const std::string DUNDER_RADD = "__radd__";
-static const std::string DUNDER_SUB = "__sub__";
-static const std::string DUNDER_RSUB = "__rsub__";
-static const std::string DUNDER_MUL = "__mul__";
-static const std::string DUNDER_RMUL = "__rmul__";
-static const std::string DUNDER_DIV = "__div__";
-static const std::string DUNDER_RDIV = "__rdiv__";
-static const std::string DUNDER_IDIV = "__idiv__";
-static const std::string DUNDER_RIDIV = "__ridiv__";
-static const std::string DUNDER_LDIV = "__ldiv__";
-static const std::string DUNDER_RLDIV = "__rldiv__";
-static const std::string DUNDER_MOD = "__mod__";
-static const std::string DUNDER_RMOD = "__rmod__";
-static const std::string DUNDER_POW = "__pow__";
-static const std::string DUNDER_RPOW = "__rpow__";
-static const std::string DUNDER_NEG = "__neg__";
-static const std::string DUNDER_BITNOT = "__bitnot__";
-static const std::string DUNDER_BITAND = "__bitand__";
-static const std::string DUNDER_RBITAND = "__rbitand__";
-static const std::string DUNDER_BITOR = "__bitor__";
-static const std::string DUNDER_RBITOR = "__rbitor__";
-static const std::string DUNDER_BITXOR = "__bitxor__";
-static const std::string DUNDER_RBITXOR = "__rbitxor__";
-static const std::string DUNDER_LSHIFT = "__lshift__";
-static const std::string DUNDER_RLSHIFT = "__rlshift__";
-static const std::string DUNDER_RSHIFT = "__rshift__";
-static const std::string DUNDER_RRSHIFT = "__rrshift__";
-static const std::string DUNDER_EQ = "__eq__";
-static const std::string DUNDER_NEQ = "__neq__";
-static const std::string DUNDER_LT = "__lt__";
-static const std::string DUNDER_LE = "__le__";
-static const std::string DUNDER_GT = "__gt__";
-static const std::string DUNDER_GE = "__ge__";
-static const std::string DUNDER_CMP = "__cmp__";
-static const std::string DUNDER_RCMP = "__rcmp__";
-static const std::string DUNDER_GETITEM = "__getitem__";
-static const std::string DUNDER_SETITEM = "__setitem__";
-static const std::string DUNDER_GETATTR = "__getattr__";
-static const std::string DUNDER_SETATTR = "__setattr__";
-static const std::string DUNDER_CALL = "__call__";
-static const std::string DUNDER_ITER = "__iter__";
-static const std::string DUNDER_NEXT = "__next__";
-static const std::string DUNDER_STR = "__str__";
-static const std::string DUNDER_BOOL = "__bool__";
-static const std::string DUNDER_CONTAINS = "__contains__";
-static const std::string DUNDER_SUBSET = "__subsets__";
-static const std::string DUNDER_UNPACK = "__unpack__";
-static const std::string DUNDER_MAPPING = "__mapping__";
 
 std::pair<ObjClosure*, ObjClass*> VM::findDunder(const Value& val, const std::string& name) {
     if (!val.isInstance()) return {nullptr, nullptr};

@@ -38,6 +38,7 @@ set(JC2_HEADERS
     "src/math/Complex.h" "src/math/Matrix.h" "src/math/BigInt.h" "src/math/Fraction.h" "src/math/Base.h" "src/math/Tolerance.h"
     "src/lib/image/Image.h" "src/lib/decimal/Decimal.h"
     "src/vm/HelpRouter.h" "src/vm/Bytecode.h" "src/vm/BytecodeSerializer.h" "src/vm/BuiltinRegistry.h" "src/vm/PredefinedClasses.h" "src/vm/EngineInterrupt.h" "src/vm/VM.h"
+    "src/vm/internal/DunderNames.h" "src/vm/internal/JitRuntime.h" "src/vm/internal/VmInternal.h"
     "src/cas/Symbolic.h" "src/cas/Integration.h" "src/cas/Factorization.h" "src/cas/Groebner.h" "src/cas/SymMatrix.h" "src/cas/SymIRCodegen.h"
     "src/compiler/Resolver.h" "src/compiler/IR.h" "src/compiler/IRBuilder.h" "src/compiler/IROptimizer.h" "src/compiler/RegisterAllocator.h" "src/compiler/Emitter.h"
     "src/lib/ExtensionBridge.h"

@@ -4489,7 +4489,7 @@ void BuiltinRegistry::registerListConversion() {
     };
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "groupBy", {"f"}, groupByFn), 8);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "groupBy", {"f"}, groupByFn), 8);
-    regMethod(VM::activeVM->stringProto, "groupBy", {"f"}, groupByFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "groupBy", {"f"}, groupByFn), 8);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "groupBy", {"f"}, groupByFn), 8);
 
     reg("cat", {}, [](const std::vector<Value>& args) -> Value {
@@ -4942,7 +4942,7 @@ void BuiltinRegistry::registerHigherOrder() {
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "map", {"f"}, mapFn), 0);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "map", {"f"}, mapFn), 0);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "map", {"f"}, mapFn), 0);
-    regMethod(VM::activeVM->setProto, "map", {"f"}, mapFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "map", {"f"}, mapFn), 0);
 
     auto filterCore = [this](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "filter() requires a single-parameter function.");
@@ -5028,7 +5028,7 @@ void BuiltinRegistry::registerHigherOrder() {
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->listProto, "filter", {"f"}, filterFn), 1);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->matrixProto, "filter", {"f"}, filterFn), 1);
     VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->stringProto, "filter", {"f"}, filterFn), 1);
-    regMethod(VM::activeVM->setProto, "filter", {"f"}, filterFn);
+    VM::activeVM->registerCallbackOperation(regMethod(VM::activeVM->setProto, "filter", {"f"}, filterFn), 1);
 
     auto reduceCore = [this](const Value& argList, const Value& f, const Value& initVal) -> Value {
         if (!callableAcceptsArgCount(f, 2)) JC2_THROW(RuntimeError, "reduce() requires a two-parameter function.");

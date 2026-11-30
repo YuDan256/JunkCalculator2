@@ -6749,6 +6749,9 @@ struct VM::CallbackOp {
     bool awaitingTruth = false;
     bool groupInsert = false;
     bool stringMode = false;
+    bool setMode = false;
+    Value setContainer;
+    std::shared_ptr<Continuation> setInner;
     int matrixKind = 0;
     int matrixRows = 1;
     int matrixCols = 1;
@@ -6760,9 +6763,11 @@ struct VM::CallbackOp {
         heap.markValue(acc);
         heap.markValue(groupKey);
         heap.markValue(dictResult);
+        heap.markValue(setContainer);
         for (auto& v : items) heap.markValue(v);
         for (auto& v : out) heap.markValue(v);
         if (insertLookup) insertLookup->mark();
+        if (setInner && setInner->mark) setInner->mark();
     }
 
     Step done(Value v) {
@@ -6777,6 +6782,21 @@ struct VM::CallbackOp {
         GcObjGuard guard(l);
         l->vec = out;
         return done(Value(l));
+    }
+
+    Step finishSet() {
+        auto* s = GcHeap::get().allocate<ObjSet>();
+        GcObjGuard guard(s);
+        setContainer = Value(s);
+        setInner = vm->makeContainerInsertOperation(true, setContainer, out, {});
+        if (!setInner) {
+            for (auto& v : out) s->add(v);
+            return done(setContainer);
+        }
+        Step st = setInner->resume(Value::none());
+        if (st.kind != StepKind::Done) return st;
+        setInner.reset();
+        return done(setContainer);
     }
 
     Value listValue() {
@@ -6823,6 +6843,12 @@ struct VM::CallbackOp {
 
     Step resume(Value input) {
         for (;;) {
+            if (setInner) {
+                Step s = setInner->resume(std::move(input));
+                if (s.kind != StepKind::Done) return s;
+                setInner.reset();
+                return done(setContainer);
+            }
             if (insertLookup) {
                 Step s = insertLookup->resume(std::move(input));
                 if (s.kind != StepKind::Done) return s;
@@ -6999,6 +7025,7 @@ struct VM::CallbackOp {
                     for (auto& v : out) kept += v.asString();
                     return done(Value(kept));
                 }
+                if (setMode) return finishSet();
                 if (kind == 0 || kind == 1 || kind == 6 || kind == 7) return dictMode ? done(dictResult) : finishList();
                 if (kind == 2) return done(Value(false));
                 if (kind == 3) return done(Value(true));
@@ -7040,6 +7067,7 @@ std::shared_ptr<Continuation> VM::makeCallbackOperation(int kind, const Value& s
     call->kind = kind;
     call->list = self;
     call->fn = fn;
+    if (self.isObjType(ObjType::SET) && (kind == 0 || kind == 1)) call->setMode = true;
     if (kind == 8) {
         call->dictResult = Value(GcHeap::get().allocate<ObjDict>());
     }

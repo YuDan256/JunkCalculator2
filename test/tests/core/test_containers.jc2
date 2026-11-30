@@ -1234,6 +1234,34 @@ test_set_callbacks_resume_inside_task() = {
 }
 test_set_callbacks_resume_inside_task()
 
+set_double(x) = { yield "d"; return x * 2 }
+set_keep_even(x) = { yield "e"; return x % 2 == 0 }
+string_group_id(ch) = { yield "g"; return ch }
+
+test_set_map_filter_resume_inside_task() = {
+    job = spawn { return @{1, 2}.map(set_double) }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m.len() == 2 && 2 in m && 4 in m, "set.map returns a set through a suspending callback")
+
+    job2 = spawn { return @{1, 2, 3, 4}.filter(set_keep_even) }
+    b = job2.resume()
+    sys.gc()
+    f = job2.join()
+    assert(f.len() == 2 && 2 in f && 4 in f, "set.filter returns a set through a suspending callback")
+}
+test_set_map_filter_resume_inside_task()
+
+test_string_group_by_resumes_inside_task() = {
+    job = spawn { return "ab".groupBy(string_group_id) }
+    a = job.resume()
+    sys.gc()
+    g = job.join()
+    assert(g.len() == 2 && g["a"].len() == 1, "string.groupBy drives a suspending callback")
+}
+test_string_group_by_resumes_inside_task()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

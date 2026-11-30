@@ -1310,6 +1310,37 @@ test_nested_truthiness_resumes_inside_task() = {
 }
 test_nested_truthiness_resumes_inside_task()
 
+class EqToBoolProbe {
+    init(v) = { self.v = v }
+    __hash__() = { return self.v }
+    __eq__(o) = { yield "e"; return BoolWrapper(self.v == o.v) }
+}
+
+class LtToBoolProbe {
+    init(v) = { self.v = v }
+    __lt__(o) = { yield "l"; return BoolWrapper(self.v < o.v) }
+    __eq__(o) = { return self.v == o.v }
+}
+
+test_dunder_result_truthiness_resumes_inside_task() = {
+    job = spawn { return EqToBoolProbe(1) in @[EqToBoolProbe(1)] }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == true, "in resumes truthiness of an __eq__ result")
+
+    job2 = spawn { return @[EqToBoolProbe(1), EqToBoolProbe(1)].unique().len() }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == 1, "unique resumes truthiness of an __eq__ result")
+
+    l = @[LtToBoolProbe(2), LtToBoolProbe(1)]
+    job3 = spawn { l.sort(); return l[0].v }
+    c = job3.resume()
+    sys.gc()
+    assert(job3.join() == 1, "sort resumes truthiness of an __lt__ result")
+}
+test_dunder_result_truthiness_resumes_inside_task()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

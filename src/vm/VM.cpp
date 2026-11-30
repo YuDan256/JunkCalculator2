@@ -6119,6 +6119,17 @@ struct VM::ListContainsOp {
         const auto& vec = static_cast<ObjList*>(list.asObj())->vec;
         if (awaiting) {
             awaiting = false;
+            if (input.isInstance()) {
+                auto f = vm->findDunder(input, "__bool__");
+                if (f.first && f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = input;
+                    s.method = "__bool__";
+                    awaiting = true;
+                    return s;
+                }
+            }
             if (vm->evaluateTruthiness(input)) return done(Value(true));
             ++index;
         }
@@ -6225,6 +6236,17 @@ struct VM::ListScanOp {
         auto* l = static_cast<ObjList*>(list.asObj());
         if (awaiting) {
             awaiting = false;
+            if (input.isInstance()) {
+                auto f = vm->findDunder(input, "__bool__");
+                if (f.first && f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = input;
+                    s.method = "__bool__";
+                    awaiting = true;
+                    return s;
+                }
+            }
             if (vm->evaluateTruthiness(input)) {
                 if (kind == 2) { ++count; ++index; }
                 else return matched();
@@ -6500,6 +6522,17 @@ struct VM::CompareOp {
         for (;;) {
             if (awaiting) {
                 awaiting = false;
+                if ((phase == 3 || phase == 4) && input.isInstance()) {
+                    auto f = vm->findDunder(input, "__bool__");
+                    if (f.first && f.first->isBytecode()) {
+                        Step s;
+                        s.kind = StepKind::Suspend;
+                        s.receiver = input;
+                        s.method = "__bool__";
+                        awaiting = true;
+                        return s;
+                    }
+                }
                 if (phase == 0) return done(VM::compareResultSign(input, "__cmp__"));
                 if (phase == 1) return done(VM::compareResultSign(input, "__rcmp__"));
                 if (phase == 2) return done(-VM::compareResultSign(input, "__cmp__"));
@@ -7382,6 +7415,17 @@ struct VM::ListUniqueOp {
         auto* l = static_cast<ObjList*>(list.asObj());
         if (awaiting) {
             awaiting = false;
+            if (input.isInstance()) {
+                auto f = vm->findDunder(input, "__bool__");
+                if (f.first && f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = input;
+                    s.method = "__bool__";
+                    awaiting = true;
+                    return s;
+                }
+            }
             if (vm->evaluateTruthiness(input)) { ++i; j = 0; }
             else { ++j; }
         }

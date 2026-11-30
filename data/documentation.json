@@ -2861,6 +2861,7 @@
       "",
       "  See also: /help spawn, /help yield"
     ],
+
     "class": [
       "═══ Classes, instances, Inheritance & Operator Overloading ═══",
       "",
@@ -6650,6 +6651,71 @@
       "desc": "Returns @[row, col] of the first occurrence of val, or -1 when absent."
     }
   },
+  "task_methods": {
+    "done": {
+      "signature": "v.done()",
+      "desc": "Returns true when the task has finished, failed, or been cancelled.",
+      "examples": [
+        "job = spawn { return 1 }; job.join(); job.done()"
+      ]
+    },
+    "failed": {
+      "signature": "v.failed()",
+      "desc": "Returns true when the task finished with an uncaught error.",
+      "examples": [
+        "job = spawn { throw \"boom\" }; try { job.join() } catch (e) {}; job.failed()"
+      ]
+    },
+    "error": {
+      "signature": "v.error()",
+      "desc": "Returns the uncaught error of a failed task, or none when the task did not fail.",
+      "examples": [
+        "job = spawn { throw \"boom\" }; try { job.join() } catch (e) {}; job.error()"
+      ]
+    },
+    "result": {
+      "signature": "v.result()",
+      "desc": "Returns the final result of a completed task, or none when there is no result.",
+      "examples": [
+        "job = spawn { return 7 }; job.join(); job.result()"
+      ]
+    },
+    "resume": {
+      "signature": "v.resume([value])",
+      "desc": "Continues a suspended or pending task. value becomes the result of its last yield; returns the next yielded or final value.",
+      "examples": [
+        "job = spawn { yield 1 }; job.resume()"
+      ]
+    },
+    "join": {
+      "signature": "v.join()",
+      "desc": "Drives the task to completion and returns its final result; rethrows an uncaught task error.",
+      "examples": [
+        "job = spawn { return 2 }; job.join()"
+      ]
+    },
+    "isAlive": {
+      "signature": "v.isAlive()",
+      "desc": "Returns true while the task is pending, running, or suspended.",
+      "examples": [
+        "job = spawn { yield 1 }; job.isAlive()"
+      ]
+    },
+    "cancel": {
+      "signature": "v.cancel()",
+      "desc": "Requests cancellation. A suspended task becomes cancelled; a finished, failed, or cancelled task is unchanged.",
+      "examples": [
+        "job = spawn { yield 1 }; job.cancel(); job.isAlive()"
+      ]
+    },
+    "name": {
+      "signature": "v.name()",
+      "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
+      "examples": [
+        "job = spawn 'worker' { return 1 }; job.name()"
+      ]
+    }
+  },
   "list_methods": {
     "join": {
       "signature": "v.join(delim)",
@@ -8899,6 +8965,7 @@
     }
   ]
 }
+
 
 
 

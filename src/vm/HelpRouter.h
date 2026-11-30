@@ -435,6 +435,7 @@ namespace jc {
             if (cat == "instance_methods") return "instance";
             if (cat == "class_methods") return "class";
             if (cat == "namespace_methods") return "namespace";
+            if (cat == "task_methods") return "task";
             if (cat == "sys_methods") return "sys";
             if (cat == "math_methods") return "math";
             if (cat == "cas_methods") return "cas";
@@ -554,6 +555,7 @@ namespace jc {
                 {"set_methods", "set"}, {"sys_methods", "sys"},
                 {"instance_methods", "instance"}, {"class_methods", "class"},
                 {"namespace_methods", "namespace"},
+                {"task_methods", "task"},
                 {"math_methods", "math"}, {"cas_methods", "cas"},
                 {"random_methods", "random"}
             };

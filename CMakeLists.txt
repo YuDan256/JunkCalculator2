@@ -62,7 +62,7 @@ set(JC2_SOURCES
     "src/compiler/RegisterAllocator.cpp"
     "src/compiler/Emitter.cpp"
     "src/vm/VM.cpp"
-    "src/vm/BytecodeSerializer.cpp"
+    "src/vm/serde/BytecodeSerializer.cpp"
     "src/vm/BuiltinRegistry.cpp" "src/vm/classes/PredefinedClasses.cpp" "src/vm/classes/Range.cpp" "src/vm/classes/Ast.cpp" "src/vm/classes/Exception.cpp" "src/vm/classes/BaseNum.cpp" "src/main.cpp"
     "src/cas/Symbolic.cpp" "src/cas/Integration.cpp" "src/cas/Factorization.cpp" "src/cas/Groebner.cpp" "src/cas/SymMatrix.cpp" "src/cas/SymIRCodegen.cpp"
     "src/resource.rc"

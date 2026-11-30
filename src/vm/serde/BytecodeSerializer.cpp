@@ -1,7 +1,7 @@
-#include "BytecodeSerializer.h"
-#include "VM.h"
-#include "../jit/frontend/BytecodeCFG.h"
-#include "../utils/deflate/Deflate.h"
+#include "vm/BytecodeSerializer.h"
+#include "vm/VM.h"
+#include "jit/frontend/BytecodeCFG.h"
+#include "utils/deflate/Deflate.h"
 #include <fstream>
 #include <sstream>
 #include <cstring>

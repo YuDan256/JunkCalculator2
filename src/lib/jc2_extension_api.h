@@ -24,7 +24,17 @@ extern "C" {
  * 隔离 C++ 的 jc::Value, ObjNamespace, VM 等复杂对象
  * ========================================================================= */
 #define JC2_EXT_MAGIC 0x4A433245 // 'JC2E'
-#define JC2_EXT_VERSION 13
+#define JC2_EXT_VERSION 14
+
+/* Task state values returned by JC2_HostAPI::task_state. */
+typedef enum JC2_TaskState {
+    JC2_TASK_PENDING = 0,
+    JC2_TASK_RUNNING = 1,
+    JC2_TASK_SUSPENDED = 2,
+    JC2_TASK_DONE = 3,
+    JC2_TASK_FAILED = 4,
+    JC2_TASK_CANCELLED = 5
+} JC2_TaskState;
 
 /* Symbolic AST node kinds exposed to extensions. */
 typedef enum JC2_SymbolicKind {
@@ -263,6 +273,17 @@ typedef struct JC2_HostAPI {
     void (*set_native_clone)(JC2_VMContext ctx,
                              JC2_ValueHandle instance,
                              void* (*clone)(void* data));
+
+    /* --- 任务检查 (Task Inspection) --- */
+    bool (*is_task)(JC2_VMContext ctx, JC2_ValueHandle v);
+    /* 返回 JC2_TaskState；非任务返回 -1。 */
+    int (*task_state)(JC2_VMContext ctx, JC2_ValueHandle v);
+    /* 返回 spawn label；指针由引擎管理，DLL 不可 free。 */
+    const char* (*task_label)(JC2_VMContext ctx, JC2_ValueHandle v, size_t* out_len);
+    /* 任务的最终结果；非任务或没有结果时返回 none。 */
+    JC2_ValueHandle (*task_result)(JC2_VMContext ctx, JC2_ValueHandle v);
+    /* 失败任务的错误；非任务或未失败时返回 none。 */
+    JC2_ValueHandle (*task_error)(JC2_VMContext ctx, JC2_ValueHandle v);
 
 } JC2_HostAPI;
 

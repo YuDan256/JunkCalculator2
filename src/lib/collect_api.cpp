@@ -252,6 +252,13 @@ namespace jcsym {
         // 冻结（桩）
         api.freeze_object = [](JC2_VMContext, JC2_ValueHandle) {};
 
+        // 任务检查（桩）
+        api.is_task = [](JC2_VMContext, JC2_ValueHandle) -> bool { return false; };
+        api.task_state = [](JC2_VMContext, JC2_ValueHandle) -> int { return -1; };
+        api.task_label = [](JC2_VMContext, JC2_ValueHandle, size_t*) -> const char* { return nullptr; };
+        api.task_result = [](JC2_VMContext, JC2_ValueHandle) -> JC2_ValueHandle { return 0; };
+        api.task_error = [](JC2_VMContext, JC2_ValueHandle) -> JC2_ValueHandle { return 0; };
+
         return api;
     }
 

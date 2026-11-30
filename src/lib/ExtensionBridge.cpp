@@ -69,6 +69,7 @@ static JC2_ValueHandle host_get_type(JC2_VMContext, JC2_ValueHandle v) {
         else if (val.isFunctionClosure()) vbt = BuiltinType::FUNC;
         else if (val.isObjType(ObjType::NAMESPACE)) vbt = BuiltinType::NAMESPACE;
         else if (val.isObjType(ObjType::SLICE)) vbt = BuiltinType::SLICE;
+        else if (val.isTask()) vbt = BuiltinType::TASK;
         newTypes.push_back(vbt);
     }
     return protect(Value(internType(std::move(newTypes))));
@@ -657,6 +658,47 @@ static void host_set_native_clone(JC2_VMContext, JC2_ValueHandle instance, void*
     v.asInstance()->c_nativeClone = clone;
 }
 
+static bool host_is_task(JC2_VMContext, JC2_ValueHandle v) {
+    return from_handle(v).isTask();
+}
+
+static TaskState* task_state_of(JC2_ValueHandle v) {
+    Value val = from_handle(v);
+    if (!val.isTask()) return nullptr;
+    return static_cast<TaskState*>(static_cast<ObjTask*>(val.asObj())->state);
+}
+
+static int host_task_state(JC2_VMContext, JC2_ValueHandle v) {
+    TaskState* state = task_state_of(v);
+    if (!state) return -1;
+    if (state->failed) return JC2_TASK_FAILED;
+    if (state->cancelled) return JC2_TASK_CANCELLED;
+    if (state->done) return JC2_TASK_DONE;
+    if (state->running) return JC2_TASK_RUNNING;
+    if (!state->started) return JC2_TASK_PENDING;
+    return JC2_TASK_SUSPENDED;
+}
+
+static const char* host_task_label(JC2_VMContext, JC2_ValueHandle v, size_t* out_len) {
+    if (out_len) *out_len = 0;
+    TaskState* state = task_state_of(v);
+    if (!state) return nullptr;
+    if (out_len) *out_len = state->label.size();
+    return state->label.c_str();
+}
+
+static JC2_ValueHandle host_task_result(JC2_VMContext, JC2_ValueHandle v) {
+    TaskState* state = task_state_of(v);
+    if (!state) return Value::none().as_bits;
+    return protect(state->result);
+}
+
+static JC2_ValueHandle host_task_error(JC2_VMContext, JC2_ValueHandle v) {
+    TaskState* state = task_state_of(v);
+    if (!state || !state->failed) return Value::none().as_bits;
+    return protect(state->error);
+}
+
 static JC2_ValueHandle host_make_set(JC2_VMContext) {
     ObjSet* set = GcHeap::get().allocate<ObjSet>();
     return protect(Value(set));
@@ -1074,7 +1116,12 @@ static const JC2_HostAPI host_api = {
     host_register_service,
     host_get_service,
     host_is_frozen,
-    host_set_native_clone
+    host_set_native_clone,
+    host_is_task,
+    host_task_state,
+    host_task_label,
+    host_task_result,
+    host_task_error
 };
 
 const JC2_HostAPI* get_host_api() {

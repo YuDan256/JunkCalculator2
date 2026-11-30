@@ -75,6 +75,15 @@ public:
     bool is_namespace() const { return Env::api->is_namespace(Env::ctx, handle); }
     bool is_slice() const { return Env::api->is_slice(Env::ctx, handle); }
     bool is_type() const { return Env::api->is_type(Env::ctx, handle); }
+    bool is_task() const { return Env::api->is_task(Env::ctx, handle); }
+    int task_state() const { return Env::api->task_state(Env::ctx, handle); }
+    std::string task_label() const {
+        size_t len = 0;
+        const char* s = Env::api->task_label(Env::ctx, handle, &len);
+        return s ? std::string(s, len) : std::string();
+    }
+    Value task_result() const { return Value(Env::api->task_result(Env::ctx, handle)); }
+    Value task_error() const { return Value(Env::api->task_error(Env::ctx, handle)); }
 
     Value get_type() const { return Value(Env::api->get_type(Env::ctx, handle)); }
     

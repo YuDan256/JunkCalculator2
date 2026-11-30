@@ -1377,6 +1377,27 @@ test_construction_hooks_reject_yield() = {
 }
 test_construction_hooks_reject_yield()
 
+class GetattrHitProbe {
+    __getattr__(name) = { yield "g"; return 1 }
+}
+
+class GetattrMissProbe {
+    __getattr__(name) = { yield "g"; throw RuntimeError("no such attribute") }
+}
+
+test_in_getattr_resumes_inside_task() = {
+    job = spawn { return "x" in GetattrHitProbe() }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == true, "in resumes a suspending __getattr__ hit")
+
+    job2 = spawn { return "x" in GetattrMissProbe() }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == false, "in resumes a suspending __getattr__ miss")
+}
+test_in_getattr_resumes_inside_task()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

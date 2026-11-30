@@ -8002,6 +8002,8 @@ Value VM::run(int targetFrameDepth) {
             suppressGetattrOp = resumeIp;
             frame->ip = resumeIp;
             ip = resumeIp;
+        } else if (wanted == ProtocolContinuation::HasAttrNoThrow) {
+            getReg(resumeRegister) = Value(false);
         } else {
             getReg(resumeRegister) = Value::uninit();
         }
@@ -10708,6 +10710,19 @@ Value VM::run(int targetFrameDepth) {
                                 if (!found) {
                                     auto [getattrMethod, getattrOwner] = findDunder(haystack, DUNDER_GETATTR);
                                     if (getattrMethod) {
+                                        if (getattrMethod->isBytecode()) {
+                                            int depth = -1;
+                                            frame->ip = ip;
+                                            if (scheduleProtocolDunder(haystack, getattrMethod, getattrOwner, {needle}, a,
+                                                                       ProtocolContinuation::HasAttrNoThrow, depth, -1, a)) {
+                                                frame = &frames[depth];
+                                                chunk = frame->chunk;
+                                                code = chunk->code.data();
+                                                frameRegs = &registers[frame->registerBase];
+                                                ip = frame->ip;
+                                                break;
+                                            }
+                                        }
                                         try {
                                             callDunder(haystack, getattrMethod, getattrOwner, {needle});
                                             found = true;
@@ -12461,6 +12476,9 @@ Value VM::run(int targetFrameDepth) {
                 } else if (frame->continuation == ProtocolContinuation::NegatedTruthiness) {
                     frameResult = Value(!evaluateTruthiness(frameResult));
                     frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::HasAttrNoThrow) {
+                    frameResult = Value(true);
+                    frame->continuation = ProtocolContinuation::None;
                 } else if (frame->continuation == ProtocolContinuation::BoolRetry) {
                     frameResult = Value(evaluateTruthiness(frameResult));
                     retryIp = frame->continuationResumeIp;
@@ -12567,6 +12585,7 @@ Value VM::run(int targetFrameDepth) {
             if (isStopIteration(ex.val) && popProtocolFrame(ProtocolContinuation::Next)) continue;
             if (popProtocolFrame(ProtocolContinuation::GetItemNoThrow)) continue;
             if (popProtocolFrame(ProtocolContinuation::GetAttr)) continue;
+            if (popProtocolFrame(ProtocolContinuation::HasAttrNoThrow)) continue;
             frame->ip = ip;
             Value errVal = wrapException(nullptr, "Exception", ex.val);
             if (suppressDeferException(errVal)) {
@@ -12597,6 +12616,7 @@ Value VM::run(int targetFrameDepth) {
             if (isStopIteration(ex) && popProtocolFrame(ProtocolContinuation::Next)) continue;
             if (popProtocolFrame(ProtocolContinuation::GetItemNoThrow)) continue;
             if (popProtocolFrame(ProtocolContinuation::GetAttr)) continue;
+            if (popProtocolFrame(ProtocolContinuation::HasAttrNoThrow)) continue;
             frame->ip = ip;
             Value errVal = wrapException(ex.errorClass, ex.typeName, Value(ex.message));
             if (suppressDeferException(errVal)) {

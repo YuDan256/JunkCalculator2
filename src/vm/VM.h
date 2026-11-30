@@ -26,6 +26,7 @@ enum class ProtocolContinuation : uint8_t {
     Next,
     GetItemNoThrow,
     GetAttr,
+    HasAttrNoThrow,
     OrderFallback,
     MappingRetry,
     CompareSign,

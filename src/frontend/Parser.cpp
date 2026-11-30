@@ -2200,6 +2200,8 @@ namespace jc {
                     
                     Value resultVal;
                     try {
+                        // ★ 边界：宏在编译期展开，此时不存在任务/可挂起的执行上下文，
+                        //   因此这里同步调用脚本宏；宏体内不允许依赖 yield。
                         resultVal = VM::activeVM->callVMFunction(macroFn->compiledFnIndex, callArgs, macroFn);
                     } catch (const ValueException& ex) {
                         std::string errStr = ex.val.isString() ? ex.val.asString() : ex.val.toRepr();

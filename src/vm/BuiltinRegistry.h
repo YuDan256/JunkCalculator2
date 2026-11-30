@@ -299,6 +299,9 @@ namespace helpers {
         return safeResolvePath(path);
     }
 
+    // ★ 边界：本辅助同步执行实例的 __iter__/__next__，无法挂起。
+    //   语言入口若接受任意可迭代值（如 toArray），必须走可恢复操作（见 VM::makeToArrayOperation）；
+    //   其余调用点的接收者都是原生 list/set/string/matrix，不会进入实例分支。
     template<typename Func>
     inline bool iterateIterable(const Value& iterable, Func callback) {
         if (iterable.isInstance() && hasDunder(iterable, "__iter__")) {

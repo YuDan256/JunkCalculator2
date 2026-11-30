@@ -6186,6 +6186,8 @@ struct VM::ListContainsOp {
                         awaiting = true;
                         return suspend(receiver, "__eq__", other);
                     }
+                    // 边界：原生 dunder 由扩展实现，返回值按标量真值处理；语言无法定义原生
+                    // dunder，因此这里不会同步执行脚本 __bool__。
                     if (vm->evaluateTruthiness(vm->callDunder(receiver, method, owner, {other}))) return done(Value(true));
                     continue;
                 }
@@ -14943,6 +14945,9 @@ bool VM::hasCmpProtocol(const Value& v) {
     return v.isInstance() && (findDunder(v, DUNDER_CMP).first || findDunder(v, DUNDER_RCMP).first);
 }
 
+// ★ 边界：本函数同步执行实例的 __cmp__/__rcmp__/__lt__。调用方必须先调度脚本 dunder
+//   （OrderOp/CompareOp 已如此；JIT callout 对实例直接请求去优化）。这里只应接到原生
+//   dunder 或非实例值，原生 dunder 的返回值按标量处理。
 int VM::compareValues(const Value& a, const Value& b) {
     if (a.isInstance()) {
         auto [m, owner] = findDunder(a, DUNDER_CMP);

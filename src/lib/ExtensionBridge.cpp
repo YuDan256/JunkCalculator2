@@ -940,6 +940,9 @@ static JC2_ValueHandle host_resolve_path(JC2_VMContext, const char* path) {
     return protect(Value(jc::helpers::safeResolvePath(path)));
 }
 
+// ★ 边界：扩展宿主接口没有“挂起/恢复”协议（JC2_NativeFunc 一次调用返回即结束），
+//   因此从扩展回调脚本是同步的：脚本在回调里让出无法恢复。需要可挂起的调用必须扩展
+//   HostAPI 增加调用协议，而不是在此处打补丁。
 static JC2_ValueHandle host_call_function(JC2_VMContext, JC2_ValueHandle func, int argc, JC2_ValueHandle* argv) {
     Value f = from_handle(func);
     if (!f.isFunctionClosure()) return Value::none().as_bits;

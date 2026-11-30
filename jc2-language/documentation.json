@@ -1,8 +1,5 @@
 {
   "global_functions": {
-    "i": {
-      "signature": "math.i()"
-    },
     "complex": {
       "signature": "complex(real, [imag])"
     },
@@ -515,6 +512,12 @@
     "return": {
       "signature": "return [expr]"
     },
+    "spawn": {
+      "signature": "spawn [label] call  |  spawn [label] { body }"
+    },
+    "yield": {
+      "signature": "yield [expression]"
+    },
     "match": {
       "signature": "match (expr) { pattern => body, ... }"
     },
@@ -929,6 +932,71 @@
       "signature": "x.find(val)"
     }
   },
+  "task_methods": {
+    "done": {
+      "signature": "v.done()",
+      "desc": "Returns true when the task has finished, failed, or been cancelled.",
+      "examples": [
+        "job = spawn { return 1 }; job.join(); job.done()"
+      ]
+    },
+    "failed": {
+      "signature": "v.failed()",
+      "desc": "Returns true when the task finished with an uncaught error.",
+      "examples": [
+        "job = spawn { throw \"boom\" }; try { job.join() } catch (e) {}; job.failed()"
+      ]
+    },
+    "error": {
+      "signature": "v.error()",
+      "desc": "Returns the uncaught error of a failed task, or none when the task did not fail.",
+      "examples": [
+        "job = spawn { throw \"boom\" }; try { job.join() } catch (e) {}; job.error()"
+      ]
+    },
+    "result": {
+      "signature": "v.result()",
+      "desc": "Returns the final result of a completed task, or none when there is no result.",
+      "examples": [
+        "job = spawn { return 7 }; job.join(); job.result()"
+      ]
+    },
+    "resume": {
+      "signature": "v.resume([value])",
+      "desc": "Continues a suspended or pending task. value becomes the result of its last yield; returns the next yielded or final value.",
+      "examples": [
+        "job = spawn { yield 1 }; job.resume()"
+      ]
+    },
+    "join": {
+      "signature": "v.join()",
+      "desc": "Drives the task to completion and returns its final result; rethrows an uncaught task error.",
+      "examples": [
+        "job = spawn { return 2 }; job.join()"
+      ]
+    },
+    "isAlive": {
+      "signature": "v.isAlive()",
+      "desc": "Returns true while the task is pending, running, or suspended.",
+      "examples": [
+        "job = spawn { yield 1 }; job.isAlive()"
+      ]
+    },
+    "cancel": {
+      "signature": "v.cancel()",
+      "desc": "Requests cancellation. A suspended task becomes cancelled; a finished, failed, or cancelled task is unchanged.",
+      "examples": [
+        "job = spawn { yield 1 }; job.cancel(); job.isAlive()"
+      ]
+    },
+    "name": {
+      "signature": "v.name()",
+      "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
+      "examples": [
+        "job = spawn 'worker' { return 1 }; job.name()"
+      ]
+    }
+  },
   "list_methods": {
     "join": {
       "signature": "v.join(delim)"
@@ -1213,14 +1281,8 @@
     "values": {
       "signature": "d.values()"
     },
-    "has": {
-      "signature": "d.has(key)"
-    },
     "add": {
       "signature": "d.add(key, value)"
-    },
-    "clear": {
-      "signature": "d.clear()"
     },
     "get": {
       "signature": "d.get(key, default = none)"
@@ -1245,6 +1307,12 @@
     },
     "len": {
       "signature": "d.len()"
+    },
+    "has": {
+      "signature": "d.has(key)"
+    },
+    "clear": {
+      "signature": "d.clear()"
     },
     "fields": {
       "signature": "d.fields()"
@@ -1641,6 +1709,9 @@
     },
     "pi": {
       "signature": "math.pi()"
+    },
+    "i": {
+      "signature": "math.i()"
     }
   },
   "cas_methods": {
@@ -1751,6 +1822,221 @@
     "magic": {
       "signature": "random.magic(n)"
     }
+  },
+  "instance_methods": {
+    "fields": {
+      "signature": "p.fields()",
+      "desc": "Returns the public property names of the instance, sorted.",
+      "examples": [
+        "p.fields()"
+      ]
+    },
+    "has": {
+      "signature": "p.has(key)",
+      "desc": "Returns true if the instance has a public property named key.",
+      "examples": [
+        "p.has(\"x\")"
+      ]
+    },
+    "fieldInfo": {
+      "signature": "p.fieldInfo(key)",
+      "desc": "Returns metadata for a public property, or none when it is unknown.",
+      "examples": [
+        "p.fieldInfo(\"x\")"
+      ]
+    },
+    "classDef": {
+      "signature": "p.classDef()",
+      "desc": "Returns the class definition of the instance.",
+      "examples": [
+        "p.classDef()"
+      ]
+    },
+    "superclass": {
+      "signature": "p.superclass()",
+      "desc": "Returns the parent class of the instance's class, or none.",
+      "examples": [
+        "p.superclass()"
+      ]
+    },
+    "name": {
+      "signature": "p.name()",
+      "desc": "Returns the name of the instance's class.",
+      "examples": [
+        "p.name()"
+      ]
+    },
+    "add": {
+      "signature": "p.add(key, value)",
+      "desc": "Adds or updates a public field.",
+      "examples": [
+        "p.add(\"x\", 1)"
+      ]
+    },
+    "remove": {
+      "signature": "p.remove(key)",
+      "desc": "Removes a public field; a missing field is an error.",
+      "examples": [
+        "p.remove(\"x\")"
+      ]
+    },
+    "discard": {
+      "signature": "p.discard(key)",
+      "desc": "Removes a public field when present, silently otherwise.",
+      "examples": [
+        "p.discard(\"x\")"
+      ]
+    },
+    "clear": {
+      "signature": "p.clear()",
+      "desc": "Removes all public own fields from the instance.",
+      "examples": [
+        "p.clear()"
+      ]
+    },
+    "len": {
+      "signature": "p.len()",
+      "desc": "Returns the instance's length, using __len__ when defined.",
+      "examples": [
+        "p.len()"
+      ]
+    }
+  },
+  "class_methods": {
+    "fields": {
+      "signature": "C.fields()",
+      "desc": "Returns the class's public instance property names, sorted.",
+      "examples": [
+        "C.fields()"
+      ]
+    },
+    "statics": {
+      "signature": "C.statics()",
+      "desc": "Returns the class's public static member names, sorted.",
+      "examples": [
+        "C.statics()"
+      ]
+    },
+    "parent": {
+      "signature": "C.parent()",
+      "desc": "Returns the parent class, or none.",
+      "examples": [
+        "C.parent()"
+      ]
+    },
+    "has": {
+      "signature": "C.has(key)",
+      "desc": "Returns true if the class has a public static member named key.",
+      "examples": [
+        "C.has(\"MAX\")"
+      ]
+    },
+    "fieldInfo": {
+      "signature": "C.fieldInfo(key)",
+      "desc": "Returns metadata for a public member, or none when it is unknown.",
+      "examples": [
+        "C.fieldInfo(\"x\")"
+      ]
+    },
+    "name": {
+      "signature": "C.name()",
+      "desc": "Returns the class name; an anonymous class returns an empty string.",
+      "examples": [
+        "C.name()"
+      ]
+    },
+    "add": {
+      "signature": "C.add(key, value)",
+      "desc": "Adds or updates a public static member.",
+      "examples": [
+        "C.add(\"MAX\", 10)"
+      ]
+    },
+    "remove": {
+      "signature": "C.remove(key)",
+      "desc": "Removes a public static member; a missing member is an error.",
+      "examples": [
+        "C.remove(\"MAX\")"
+      ]
+    },
+    "discard": {
+      "signature": "C.discard(key)",
+      "desc": "Removes a public static member when present, silently otherwise.",
+      "examples": [
+        "C.discard(\"MAX\")"
+      ]
+    },
+    "len": {
+      "signature": "C.len()",
+      "desc": "Returns the number of public static members.",
+      "examples": [
+        "C.len()"
+      ]
+    }
+  },
+  "namespace_methods": {
+    "fields": {
+      "signature": "ns.fields()",
+      "desc": "Returns the namespace's member names, sorted.",
+      "examples": [
+        "ns.fields()"
+      ]
+    },
+    "has": {
+      "signature": "ns.has(key)",
+      "desc": "Returns true if the namespace has a member named key.",
+      "examples": [
+        "ns.has(\"x\")"
+      ]
+    },
+    "fieldInfo": {
+      "signature": "ns.fieldInfo(key)",
+      "desc": "Returns metadata for a namespace member, or none when it is unknown.",
+      "examples": [
+        "ns.fieldInfo(\"x\")"
+      ]
+    },
+    "name": {
+      "signature": "ns.name()",
+      "desc": "Returns the namespace name.",
+      "examples": [
+        "ns.name()"
+      ]
+    },
+    "add": {
+      "signature": "ns.add(key, value)",
+      "desc": "Adds or updates a namespace member.",
+      "examples": [
+        "ns.add(\"x\", 1)"
+      ]
+    },
+    "remove": {
+      "signature": "ns.remove(key)",
+      "desc": "Removes a member; a missing member is an error.",
+      "examples": [
+        "ns.remove(\"x\")"
+      ]
+    },
+    "discard": {
+      "signature": "ns.discard(key)",
+      "desc": "Removes a member when present, silently otherwise.",
+      "examples": [
+        "ns.discard(\"x\")"
+      ]
+    },
+    "clear": {
+      "signature": "ns.clear()",
+      "desc": "Removes all members from the namespace.",
+      "examples": [
+        "ns.clear()"
+      ]
+    },
+    "len": {
+      "signature": "ns.len()",
+      "desc": "Returns the number of namespace members.",
+      "examples": [
+        "ns.len()"
+      ]
+    }
   }
 }
-

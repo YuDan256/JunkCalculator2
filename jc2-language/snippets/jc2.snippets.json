@@ -161,5 +161,39 @@
             "}"
         ],
         "description": "Try-Catch with multiple branches (catch chain)"
+    },
+    "Spawn Task": {
+        "prefix": "spawn",
+        "body": [
+            "${1:job} = spawn ${2:'worker'} {",
+            "\t$0",
+            "}"
+        ],
+        "description": "Spawn a task with a label"
+    },
+    "Yield": {
+        "prefix": "yield",
+        "body": [
+            "yield ${1:value}"
+        ],
+        "description": "Suspend the current task and yield a value"
+    },
+    "Defer": {
+        "prefix": "defer",
+        "body": [
+            "defer {",
+            "\t$0",
+            "}"
+        ],
+        "description": "Run a block when the current scope exits"
+    },
+    "Task Iteration": {
+        "prefix": "forintask",
+        "body": [
+            "for (local ${1:step} in ${2:job}) {",
+            "\t$0",
+            "}"
+        ],
+        "description": "Iterate a task's yielded values"
     }
 }

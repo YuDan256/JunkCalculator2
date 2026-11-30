@@ -38,7 +38,7 @@ set(JC2_HEADERS
     "src/math/Complex.h" "src/math/Matrix.h" "src/math/BigInt.h" "src/math/Fraction.h" "src/math/Base.h" "src/math/Tolerance.h"
     "src/lib/image/Image.h" "src/lib/decimal/Decimal.h"
     "src/vm/HelpRouter.h" "src/vm/Bytecode.h" "src/vm/BytecodeSerializer.h" "src/vm/BuiltinRegistry.h" "src/vm/PredefinedClasses.h" "src/vm/EngineInterrupt.h" "src/vm/VM.h"
-    "src/vm/internal/DunderNames.h" "src/vm/internal/JitRuntime.h" "src/vm/internal/VmInternal.h" "src/vm/internal/ClassTrait.h" "src/vm/internal/PathUtils.h" "src/vm/internal/PackageHelpers.h" "src/vm/internal/VmIndexSet.h" "src/vm/internal/JitCalloutMacros.h" "src/vm/classes/PredefinedClassesInternal.h" "src/vm/ops/KeyLookup.h"
+    "src/vm/internal/DunderNames.h" "src/vm/internal/JitRuntime.h" "src/vm/internal/VmInternal.h" "src/vm/internal/ClassTrait.h" "src/vm/internal/PathUtils.h" "src/vm/internal/PackageHelpers.h" "src/vm/internal/VmIndexSet.h" "src/vm/internal/JitCalloutMacros.h" "src/vm/internal/BuiltinPrelude.h" "src/vm/classes/PredefinedClassesInternal.h" "src/vm/ops/KeyLookup.h"
     "src/cas/Symbolic.h" "src/cas/Integration.h" "src/cas/Factorization.h" "src/cas/Groebner.h" "src/cas/SymMatrix.h" "src/cas/SymIRCodegen.h"
     "src/compiler/Resolver.h" "src/compiler/IR.h" "src/compiler/IRBuilder.h" "src/compiler/IROptimizer.h" "src/compiler/RegisterAllocator.h" "src/compiler/Emitter.h"
     "src/lib/ExtensionBridge.h"
@@ -65,7 +65,7 @@ set(JC2_SOURCES
     "src/vm/serde/BytecodeSerializer.cpp"
     "src/vm/ops/KeyLookup.cpp" "src/vm/ops/Protocol.cpp" "src/vm/ops/IterCollect.cpp" "src/vm/ops/Apply.cpp" "src/vm/ops/Containers.cpp" "src/vm/ops/Sequences.cpp" "src/vm/ops/Orders.cpp" "src/vm/ops/Callbacks.cpp"
     "src/vm/runtime/Lifecycle.cpp" "src/vm/runtime/Registry.cpp" "src/vm/runtime/Upvalue.cpp" "src/vm/runtime/Types.cpp" "src/vm/runtime/Call.cpp" "src/vm/runtime/Invoke.cpp" "src/vm/runtime/Task.cpp" "src/vm/runtime/Exceptions.cpp" "src/vm/runtime/Import.cpp" "src/vm/runtime/Dunder.cpp" "src/vm/runtime/JitHooks.cpp" "src/vm/runtime/Run.cpp" "src/vm/runtime/JitRuntime.cpp" "src/vm/runtime/JitArith.cpp" "src/vm/runtime/JitClass.cpp"
-    "src/vm/BuiltinRegistry.cpp" "src/vm/classes/PredefinedClasses.cpp" "src/vm/classes/Range.cpp" "src/vm/classes/Ast.cpp" "src/vm/classes/Exception.cpp" "src/vm/classes/BaseNum.cpp" "src/main.cpp"
+    "src/vm/builtins/Registry.cpp" "src/vm/builtins/Math.cpp" "src/vm/builtins/Matrix.cpp" "src/vm/builtins/Numbers.cpp" "src/vm/builtins/System.cpp" "src/vm/builtins/Strings.cpp" "src/vm/builtins/Arrays.cpp" "src/vm/builtins/Dict.cpp" "src/vm/builtins/Meta.cpp" "src/vm/builtins/HigherOrder.cpp" "src/vm/builtins/Calculus.cpp" "src/vm/builtins/Errors.cpp" "src/vm/builtins/Shell.cpp" "src/vm/builtins/TypeChecks.cpp" "src/vm/builtins/Sets.cpp" "src/vm/classes/PredefinedClasses.cpp" "src/vm/classes/Range.cpp" "src/vm/classes/Ast.cpp" "src/vm/classes/Exception.cpp" "src/vm/classes/BaseNum.cpp" "src/main.cpp"
     "src/cas/Symbolic.cpp" "src/cas/Integration.cpp" "src/cas/Factorization.cpp" "src/cas/Groebner.cpp" "src/cas/SymMatrix.cpp" "src/cas/SymIRCodegen.cpp"
     "src/resource.rc"
 )

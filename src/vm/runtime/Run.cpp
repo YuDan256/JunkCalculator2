@@ -1,0 +1,5538 @@
+#define _CRT_SECURE_NO_WARNINGS
+#include "vm/VM.h"
+#include "vm/internal/DunderNames.h"
+#include "vm/internal/VmInternal.h"
+#include "vm/internal/ClassTrait.h"
+#include "vm/internal/PathUtils.h"
+#include "vm/internal/PackageHelpers.h"
+#include "vm/internal/VmIndexSet.h"
+#include "vm/ops/KeyLookup.h"
+#include "jit/runtime/Deoptimization.h"
+#include "lib/ExtensionBridge.h"
+#include "frontend/Highlight.h"
+#include "jit/frontend/BytecodeCFG.h"
+#include "memory/GcHeap.h"
+#include "memory/MatrixBuild.h"
+
+extern bool g_showIR;
+extern bool g_showHIR;
+extern bool g_showMachineCode;
+extern bool g_autoDebug;
+extern bool g_profile;
+extern bool g_enableJit;
+
+#include <iostream>
+
+namespace jc {
+
+Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sourceFile) {
+    struct CompiledMarkUpdater {
+        VM* vm;
+        ~CompiledMarkUpdater() { vm->compiledMark = vm->compiledFunctions.size(); }
+    } compiledMarkUpdater{this};
+
+    const int depth = scriptExecuteDepth++;
+    struct ScriptDepthGuard {
+        int& depth;
+        ~ScriptDepthGuard() { --depth; }
+    } depthGuard{scriptExecuteDepth};
+
+    int scriptFnIdx;
+    if (depth < static_cast<int>(scriptFnSlots.size())) {
+        scriptFnIdx = scriptFnSlots[static_cast<size_t>(depth)];
+    } else {
+        auto fn = std::make_shared<CompiledFunction>();
+        fn->name = "<script>";
+        scriptFnIdx = static_cast<int>(compiledFunctions.size());
+        compiledFunctions.push_back(fn);
+        scriptFnSlots.push_back(scriptFnIdx);
+    }
+
+    // A reused script slot must never execute machine code compiled for a
+    // previous chunk. Clear only this slot; other functions stay warm.
+    jitEntryPoints.erase(scriptFnIdx);
+    jitCompiledCode.erase(scriptFnIdx);
+    osrEntryPoints.erase(scriptFnIdx);
+    osrCompiledCode.erase(scriptFnIdx);
+
+    auto mainFn = compiledFunctions[static_cast<size_t>(scriptFnIdx)];
+    mainFn->name = "<script>";
+    mainFn->chunk = mainChunk;
+    mainFn->localCount = localCount;
+    mainFn->arity = 0;
+    mainFn->maxArity = 0;
+    mainFn->callCount = 0;
+    mainFn->sourceFile = sourceFile;
+
+    // ★ 本次脚本的调用树里只要出现 YIELD，整段脚本都不进入 JIT：
+    //   机器码无法表示挂起，JIT 帧之下的让出没有可恢复的机器状态。
+    scriptCanSuspend = false;
+    {
+        size_t begin = compiledMark < compiledFunctions.size() ? compiledMark : 0;
+        for (size_t idx = begin; idx < compiledFunctions.size() && !scriptCanSuspend; ++idx) {
+            for (Instruction inst : compiledFunctions[idx]->chunk.code) {
+                if (GET_OPCODE(inst) == OpCode::YIELD) { scriptCanSuspend = true; break; }
+            }
+        }
+    }
+
+    CallFrame mainFrame;
+    mainFrame.function = mainFn.get();
+    mainFrame.chunk = &mainFn->chunk;
+    mainFrame.ip = 0;
+
+    int newBase = 0;
+    if (frameCount > 0) {
+        CallFrame* prev = &frames[frameCount - 1];
+        newBase = prev->registerBase + prev->function->localCount + prev->function->refCount;
+    }
+    int newTotalCount = mainFn->localCount + mainFn->refCount;
+    PendingFrameGuard pfg(this, newBase, newTotalCount);
+
+    mainFrame.registerBase = newBase;
+    mainFrame.returnRegister = 0;
+    mainFrame.deferBase = static_cast<int>(deferStack.size());
+
+    // Give <script> the same bytecode-closure shape as ordinary functions so
+    // OSR/Tier 2 conditions and GET_CURRENT_CLOSURE are consistent.
+    auto* scriptClosure = GcHeap::get().allocate<ObjClosure>(
+        std::vector<std::string>{}, std::vector<bool>{}, "<script>", nullptr);
+    scriptClosure->compiledFnIndex = scriptFnIdx;
+    scriptClosure->owner_class = nullptr;
+    GcObjGuard scriptGuard(scriptClosure);
+    mainFrame.closure = scriptClosure;
+
+    if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
+
+    int targetDepth = frameCount;
+    profileFrameStart(&mainFrame);
+    frames[frameCount++] = mainFrame;
+
+    auto* mainTask = GcHeap::get().allocate<ObjTask>();
+    auto* mainTaskState = new TaskState();
+    mainTaskState->started = true;
+    mainTaskState->label = "<script>";
+    mainTask->state = mainTaskState;
+    GcObjGuard mainTaskGuard(mainTask);
+    runningTask = mainTask;
+    this->mainTaskRef = mainTask;
+    taskRootDepth = targetDepth;
+    taskYielded = false;
+    taskYieldValue = Value::none();
+
+    try {
+        Value res = run(targetDepth);
+        if (taskYielded) {
+            taskYielded = false;
+            while (!mainTaskState->done && !mainTaskState->failed && !mainTaskState->cancelled) {
+                resumeTask(mainTask, false, Value::none());
+            }
+        }
+        if (mainTaskState->done) res = mainTaskState->result;
+        this->mainTaskRef = nullptr;
+        runningTask = nullptr;
+        frames[frameCount].selfContext = Value::none();
+        frames[frameCount].classContext = Value::none();
+        frames[frameCount].jitReturnSlot = Value::none();
+        frames[frameCount].closure = nullptr;
+        frames[frameCount].refParamsBase = -1;
+        return res;
+    } catch (ValueException& ex) {
+        while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= targetDepth) {
+            exceptionHandlers.pop_back();
+        }
+        Value errVal = wrapException(nullptr, "Exception", ex.val);
+        try { runDefersDownTo(frames[targetDepth].deferBase, &errVal); } catch (...) {}
+        while (frameCount > targetDepth) {
+            CallFrame* f = &frames[frameCount - 1];
+            profileFrameEnd(f);
+            int clearBase = f->registerBase;
+            int clearCount = f->function->localCount + f->function->refCount;
+            for (int i = 0; i < clearCount; ++i) {
+                registers[clearBase + i] = Value::none();
+            }
+            f->selfContext = Value::none();
+            f->classContext = Value::none();
+            f->jitReturnSlot = Value::none();
+            f->closure = nullptr;
+            f->refParamsBase = -1;
+            frameCount--;
+        }
+        pendingCallRefs.clear();
+        this->mainTaskRef = nullptr;
+        throw ValueException(errVal);
+    } catch (...) {
+        while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= targetDepth) {
+            exceptionHandlers.pop_back();
+        }
+        try { runDefersDownTo(frames[targetDepth].deferBase); } catch (...) {}
+        while (frameCount > targetDepth) {
+            CallFrame* f = &frames[frameCount - 1];
+            int clearBase = f->registerBase;
+            int clearCount = f->function->localCount + f->function->refCount;
+            for (int i = 0; i < clearCount; ++i) {
+                registers[clearBase + i] = Value::none();
+            }
+            f->selfContext = Value::none();
+            f->classContext = Value::none();
+            f->jitReturnSlot = Value::none();
+            f->closure = nullptr;
+            f->refParamsBase = -1;
+            frameCount--;
+        }
+        pendingCallRefs.clear();
+        this->mainTaskRef = nullptr;
+        throw;
+    }
+}
+
+Value VM::run(int targetFrameDepth) {
+    struct DepthRestorer {
+        VM* vm;
+        int prev;
+        DepthRestorer(VM* v, int p) : vm(v), prev(p) {}
+        ~DepthRestorer() { vm->currentTargetFrameDepth = prev; }
+    } restorer(this, currentTargetFrameDepth);
+    currentTargetFrameDepth = targetFrameDepth;
+
+    CallFrame* frame = &frames[frameCount - 1];
+    const Chunk* chunk = frame->chunk;
+    const Instruction* code = chunk->code.data();
+    Value* frameRegs = &registers[frame->registerBase];
+    int ip = frame->ip;
+
+    // 尾调用完成后从当前帧返回。正常尾调用与“尾调用被转成操作”共用这一条路径：
+    // 返回 nullopt 表示已切回调用方帧，返回值表示 run 应当带着该值返回。
+    auto finishTailReturn = [&](Value res) -> std::optional<Value> {
+        while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+            exceptionHandlers.pop_back();
+        }
+        closeUpvalues(frame->registerBase);
+        int tailTargetReg = frame->returnRegister;
+        bool tailIsInit = (frame->function && frame->function->name == "init");
+        Value tailSelfCtx = frame->selfContext;
+        int tailClearBase = frame->registerBase;
+        int tailClearCount = frame->function->localCount + frame->function->refCount;
+        for (int i = 0; i < tailClearCount; ++i) registers[tailClearBase + i] = Value::none();
+        frame->jitReturnSlot = Value::none();
+        frame->selfContext = Value::none();
+        frame->classContext = Value::none();
+        frameCount--;
+        deliverToOperationOwner(res);
+        if (frameCount <= targetFrameDepth) return res;
+        frame = &frames[frameCount - 1];
+        chunk = frame->chunk;
+        code = chunk->code.data();
+        frameRegs = &registers[frame->registerBase];
+        ip = frame->ip;
+        if (tailTargetReg >= 0) {
+            if (tailIsInit) frameRegs[tailTargetReg] = tailSelfCtx.isNone() ? res : tailSelfCtx;
+            else frameRegs[tailTargetReg] = res;
+        }
+        return std::nullopt;
+    };
+    
+    // 提取 EXTRAARG 扩展操作数 (24-bit)
+    #define FETCH_EXTRA() (code[ip++] >> 8)
+
+    // 懒构建循环头标志：基于 CFG（dominator 回边）识别真正的循环头，
+    // 避免把循环体内部的向后跳转（如 zombie 里 ty 循环退出后跳回 GET_SELF）误判为回边。
+    #define ENSURE_OSR_LOOP_HEADERS() \
+        do { \
+            if (!chunk->osrLoopHeadersComputed) { \
+                jit::BytecodeCFG _cfg; \
+                _cfg.build(*chunk); \
+                const_cast<Chunk*>(chunk)->osrLoopHeaderFlags.assign(chunk->code.size(), 0); \
+                for (const auto& _blk : _cfg.blocks) { \
+                    if (_blk.isLoopHeader && _blk.startIp >= 0 && _blk.startIp < static_cast<int>(chunk->code.size())) { \
+                        const_cast<Chunk*>(chunk)->osrLoopHeaderFlags[_blk.startIp] = 1; \
+                    } \
+                } \
+                const_cast<Chunk*>(chunk)->osrLoopHeadersComputed = true; \
+            } \
+        } while (0)
+
+    // 获取物理寄存器或溢出槽 (Unified Address Space)
+    #define getReg(idx) frameRegs[idx]
+
+    // K-Bit 机制：解析寄存器或常量池索引 (按值返回，强制放入寄存器，消除内存间接访问)
+    #define GET_RK(rk) (ISK(rk) ? ((rk) == ESCAPE_KBIT_CONST ? chunk->constants.data()[FETCH_EXTRA()] : chunk->constants.data()[INDEXK(rk)]) : ((rk) == ESCAPE_KBIT_REG ? frameRegs[FETCH_EXTRA()] : frameRegs[rk]))
+
+    #define ATTEMPT_OSR(loopHeaderIp) \
+        do { \
+            if (scriptCanSuspend || runningTask != mainTaskRef) break; \
+            void* osrEntry = osrEntryPoints[fnIdx][loopHeaderIp]; \
+            if (osrEntry) { \
+                if (g_profile) std::cout << "[JIT] Executing OSR machine code from IP: " << loopHeaderIp << "\n"; \
+                typedef uint64_t (*JitFunc)(Value*); \
+                JitFunc func = reinterpret_cast<JitFunc>(osrEntry); \
+                jit::g_jc2_jit_deoptimized = false; \
+                uint64_t retBits = func(frameRegs); \
+                if (jit::g_jc2_jit_deoptimized) { \
+                    if (g_profile) std::cout << "[JIT] OSR Deoptimized! Falling back to interpreter at IP: " << frame->ip << "\n"; \
+                    jit::g_jc2_jit_deoptimized = false; \
+                    ip = frame->ip; \
+                    osrTriggered = true; \
+                    if (frame->ip >= 0 && frame->ip < (int)chunk->typeFeedback.size()) { \
+                        const_cast<Chunk*>(chunk)->typeFeedback[frame->ip] |= 0x80; \
+                    } \
+                    osrEntryPoints[fnIdx][loopHeaderIp] = nullptr; \
+                    osrCompiledCode[fnIdx].erase(loopHeaderIp); \
+                    const_cast<Chunk*>(chunk)->osrCounters[op_ip] = 0; \
+                    if (jit::g_jit_pending_exception) { \
+                        jit::g_jit_pending_exception = 0; \
+                        Value exVal = jit_exception_value; \
+                        jit_exception_value = Value::none(); \
+                        throw ValueException(exVal); \
+                    } \
+                } else { \
+                    if (g_profile) std::cout << "[JIT] OSR Execution completed successfully.\n"; \
+                    Value res = Value::fromRawBits(retBits); \
+                    runDefersDownTo(frame->deferBase); \
+                    while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) { \
+                        exceptionHandlers.pop_back(); \
+                    } \
+                    closeUpvalues(frame->registerBase); \
+                    int targetReg = frame->returnRegister; \
+                    bool isInit = (frame->function && frame->function->name == "init"); \
+                    Value selfCtx = frame->selfContext; \
+                    profileFrameEnd(frame); \
+                    int clearBase = frame->registerBase; \
+                    int clearCount = frame->function->localCount + frame->function->refCount; \
+                    for (int i = 0; i < clearCount; ++i) { \
+                        registers[clearBase + i] = Value::none(); \
+                    } \
+                    frame->jitReturnSlot = Value::none(); \
+                    frame->selfContext = Value::none(); \
+                    frame->classContext = Value::none(); \
+                    frameCount--; \
+                    if (frameCount <= targetFrameDepth) return res; \
+                    frame = &frames[frameCount - 1]; \
+                    chunk = frame->chunk; \
+                    code = chunk->code.data(); \
+                    frameRegs = &registers[frame->registerBase]; \
+                    ip = frame->ip; \
+                    if (targetReg >= 0) { \
+                        if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx; \
+                        else getReg(targetReg) = res; \
+                    } \
+                    osrTriggered = true; \
+                } \
+            } \
+        } while(0)
+
+    int prevLine = -1;
+    int lastBrokenLine = -1;
+    int pendingKwArgc = 0;
+    int interruptPollCountdown = 0;
+
+    auto scheduleDunderFrame = [&](const Value& self, ObjClosure* method, ObjClass* owner,
+                                   std::vector<Value> args, int dst,
+                                   ProtocolContinuation continuation) {
+        int depth = -1;
+        frame->ip = ip;
+        if (!scheduleProtocolDunder(self, method, owner, std::move(args), dst,
+                                    continuation, depth)) {
+            return false;
+        }
+        frame = &frames[depth];
+        chunk = frame->chunk;
+        code = chunk->code.data();
+        frameRegs = &registers[frame->registerBase];
+        ip = frame->ip;
+        return true;
+    };
+
+    auto scheduleOrderFallback = [&](const Value& self, ObjClosure* method, ObjClass* owner,
+                                     const Value& arg, int dst, int resumeIp) {
+        int depth = -1;
+        frame->ip = ip;
+        if (!scheduleProtocolDunder(self, method, owner, {arg}, dst,
+                                    ProtocolContinuation::OrderFallback, depth,
+                                    resumeIp, -1)) {
+            return false;
+        }
+        frame = &frames[depth];
+        chunk = frame->chunk;
+        code = chunk->code.data();
+        frameRegs = &registers[frame->registerBase];
+        ip = frame->ip;
+        return true;
+    };
+
+    auto scheduleComparePredicate = [&](const Value& vb, const Value& vc, int dst, int op) {
+        auto schedule = [&](const Value& self, ObjClosure* method, ObjClass* owner,
+                            const Value& arg, int sign) {
+            int depth = -1;
+            frame->ip = ip;
+            if (!scheduleProtocolDunder(self, method, owner, {arg}, dst,
+                                        ProtocolContinuation::ComparePredicate, depth,
+                                        -1, -1, sign, 0, nullptr, op)) {
+                return false;
+            }
+            frame = &frames[depth];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+            return true;
+        };
+        if (vb.isInstance()) {
+            auto [m, owner] = findDunder(vb, DUNDER_CMP);
+            if (m && m->isBytecode() && schedule(vb, m, owner, vc, 1)) return true;
+        }
+        if (vc.isInstance()) {
+            auto [m, owner] = findDunder(vc, DUNDER_RCMP);
+            if (m && m->isBytecode() && schedule(vc, m, owner, vb, 1)) return true;
+            auto [m2, o2] = findDunder(vc, DUNDER_CMP);
+            if (m2 && m2->isBytecode() && schedule(vc, m2, o2, vb, -1)) return true;
+        }
+        return false;
+    };
+
+    // Scheduled __next__ raised StopIteration: pop its frame and resume the
+    // caller with an exhausted iterator marker.
+    // Unwind to the nearest scheduled protocol frame and consume its exception.
+    // The exception may originate in a nested helper called by the dunder;
+    // only the dunder frame itself owns the protocol continuation.
+    auto popProtocolFrame = [&](ProtocolContinuation wanted) -> bool {
+        int target = -1;
+        for (int i = frameCount - 1; i >= targetFrameDepth; --i) {
+            if (frames[i].continuation == wanted) { target = i; break; }
+        }
+        if (target < 0) return false;
+        int resumeIp = frames[target].continuationResumeIp;
+        int resumeRegister = frames[target].continuationResumeRegister;
+        for (int i = frameCount - 1; i >= target; --i) {
+            CallFrame* f = &frames[i];
+            runDefersDownTo(f->deferBase);
+            while (!exceptionHandlers.empty() &&
+                   exceptionHandlers.back().frameIndex >= i) {
+                exceptionHandlers.pop_back();
+            }
+            closeUpvalues(f->registerBase);
+            profileFrameEnd(f);
+            int clearBase = f->registerBase;
+            int clearCount = f->function->localCount + f->function->refCount;
+            for (int k = 0; k < clearCount; ++k) {
+                registers[clearBase + k] = Value::none();
+            }
+            f->selfContext = Value::none();
+            f->classContext = Value::none();
+            f->jitReturnSlot = Value::none();
+            f->closure = nullptr;
+            f->refParamsBase = -1;
+            frameCount--;
+        }
+        if (frameCount <= targetFrameDepth) return false;
+        frame = &frames[frameCount - 1];
+        chunk = frame->chunk;
+        code = chunk->code.data();
+        frameRegs = &registers[frame->registerBase];
+        ip = frame->ip;
+        if (wanted == ProtocolContinuation::GetAttr) {
+            suppressGetattrOp = resumeIp;
+            frame->ip = resumeIp;
+            ip = resumeIp;
+        } else if (wanted == ProtocolContinuation::HasAttrNoThrow) {
+            getReg(resumeRegister) = Value(false);
+        } else {
+            getReg(resumeRegister) = Value::uninit();
+        }
+        return true;
+    };
+
+    while (true) {
+        try {
+            while (true) {
+                if (frame->operation) {
+                    auto operation = frame->operation;
+                    Value input = frame->operationResult ? *frame->operationResult : Value::none();
+                    frame->operationResult.reset();
+                    Step step = operation->resume(input);
+                    if (step.kind == StepKind::Done) {
+                        if (operation->sink == OperationSink::FrameReturn) {
+                            frame->operation.reset();
+                            auto tailResult = finishTailReturn(step.value);
+                            if (tailResult) return *tailResult;
+                            continue;
+                        }
+                        if (operation->sinkRegister >= 0) {
+                            getReg(operation->sinkRegister) = step.value;
+                        }
+                        frame->operation.reset();
+                        ip = operation->resumeIp;
+                        frame->ip = ip;
+                        continue;
+                    }
+                    if (step.callee) {
+                        Invocation invocation;
+                        invocation.fnIdx = step.callee->compiledFnIndex;
+                        invocation.closure = step.callee;
+                        invocation.self = step.callSelf;
+                        invocation.args = std::move(step.args);
+                        invocation.sink = ReturnSink{ReturnSink::Kind::Register, -1};
+                        int depth = pushInvocationFrame(invocation);
+                        frame = &frames[depth];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
+                        continue;
+                    }
+                    auto [method, owner] = findDunder(step.receiver, step.method);
+                    if (!method || !method->isBytecode()) {
+                        JC2_THROW(RuntimeError, "Dunder '" + step.method + "' is not callable.");
+                    }
+                    Invocation invocation;
+                    invocation.fnIdx = method->compiledFnIndex;
+                    invocation.closure = method;
+                    invocation.self = step.receiver;
+                    invocation.ownerClass = Value(owner);
+                    invocation.args = std::move(step.args);
+                    int depth = pushInvocationFrame(invocation);
+                    frame = &frames[depth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
+                int currentLine = (ip < static_cast<int>(chunk->lines.size())) ? chunk->lines[ip] : 0;
+                if (currentLine != prevLine) {
+                    prevLine = currentLine;
+                    lastBrokenLine = -1;
+                }
+
+                bool breakHit = g_autoDebug;
+                
+                if (!breakHit && currentLine > 0 && currentLine != lastBrokenLine) {
+                    if (breakpoints.count(currentLine)) {
+                        breakHit = true;
+                        std::cout << jc::col(jc::Ansi::BRIGHT_YELLOW) << "=== Breakpoint Hit at Line " << currentLine << " ===" << jc::col(jc::Ansi::RESET) << "\n";
+                    }
+                }
+                
+                if (!breakHit && !watchpoints.empty()) {
+                    int maxRegs = frame->function ? (frame->function->localCount + frame->function->refCount) : 0;
+                    int locals = frame->function ? frame->function->localCount : 0;
+                    for (const auto& wp : watchpoints) {
+                        if (wp.reg >= 0 && wp.reg < maxRegs) {
+                            Value v = (wp.reg < locals) ? registers[frame->registerBase + wp.reg] : registers[frame->refParamsBase + (wp.reg - locals)];
+                            bool cond = false;
+                            if (v.isFloat() || v.isInt32()) {
+                                double d = v.isFloat() ? v.asFloatRaw() : v.asInt32();
+                                if (wp.op == "==") cond = (d == wp.val);
+                                else if (wp.op == "!=") cond = (d != wp.val);
+                                else if (wp.op == ">") cond = (d > wp.val);
+                                else if (wp.op == "<") cond = (d < wp.val);
+                                else if (wp.op == ">=") cond = (d >= wp.val);
+                                else if (wp.op == "<=") cond = (d <= wp.val);
+                            }
+                            if (cond) {
+                                breakHit = true;
+                                std::cout << jc::col(jc::Ansi::BRIGHT_YELLOW) << "=== Watchpoint Hit: R(" << wp.reg << ") " << wp.op << " " << wp.val << " ===" << jc::col(jc::Ansi::RESET) << "\n";
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (breakHit) {
+                    lastBrokenLine = currentLine;
+                    g_autoDebug = true;
+                    std::cout << "\n";
+                    chunk->disassembleInstruction(ip);
+                    while (true) {
+                        std::cout << jc::col(jc::Ansi::BRIGHT_CYAN) << "(debug) " << jc::col(jc::Ansi::RESET);
+                        std::string line;
+                        if (!std::getline(std::cin, line)) std::exit(1);
+                        
+                        if (line.empty() || line == "s" || line == "step") {
+                            break;
+                        } else if (line == "c" || line == "continue") {
+                            g_autoDebug = false;
+                            break;
+                        } else if (line == "detach") {
+                            g_autoDebug = false;
+                            breakpoints.clear();
+                            watchpoints.clear();
+                            break;
+                        } else if (line == "q" || line == "quit") {
+                            g_autoDebug = false;
+                            breakpoints.clear();
+                            watchpoints.clear();
+                            throw EngineInterruptError();
+                        } else if (line == "h" || line == "help") {
+                            std::cout << "Debugger Commands:\n"
+                                      << "  h, help                 Show this help message\n"
+                                      << "  s, step                 Step to the next instruction\n"
+                                      << "  c, continue             Continue execution until next breakpoint\n"
+                                      << "  detach                  Disable debugger and continue execution\n"
+                                      << "  b <line>, break <line>  Set a breakpoint at <line>\n"
+                                      << "  break if R(<r>) <op> <v> Set a conditional breakpoint (e.g., break if R(0) > 5)\n"
+                                      << "  clear breaks            Clear all breakpoints and watchpoints\n"
+                                      << "  p <expr>                Evaluate and print expression (or R(x))\n"
+                                      << "  r, regs                 Show all registers in current frame\n"
+                                      << "  g, globals              Show all global variables\n"
+                                      << "  bt, backtrace           Show call stack\n"
+                                      << "  q, quit                 Terminate debugger and return to REPL\n";
+                        } else if (line.substr(0, 8) == "break if") {
+                            int reg; char opStr[3]; double val;
+                            if (sscanf(line.c_str(), "break if R(%d) %2s %lf", &reg, opStr, &val) == 3) {
+                                watchpoints.push_back({reg, opStr, val});
+                                std::cout << "Condition breakpoint added: R(" << reg << ") " << opStr << " " << val << "\n";
+                            } else {
+                                std::cout << "Invalid format. Use: break if R(x) > 5\n";
+                            }
+                        } else if (line.substr(0, 6) == "break " || line.substr(0, 2) == "b ") {
+                            try {
+                                int ln = std::stoi(line.substr(line.find(' ') + 1));
+                                breakpoints.insert(ln);
+                                std::cout << "Breakpoint added at line " << ln << "\n";
+                            } catch (...) {
+                                std::cout << "Invalid line number.\n";
+                            }
+                        } else if (line == "clear breaks") {
+                            breakpoints.clear();
+                            watchpoints.clear();
+                            std::cout << "All breakpoints and watchpoints cleared.\n";
+                        } else if (line.substr(0, 2) == "p ") {
+                            std::string expr = line.substr(2);
+                            size_t pos = 0;
+                            while ((pos = expr.find("R(", pos)) != std::string::npos) {
+                                expr.replace(pos, 2, "__dbg_reg(");
+                                pos += 10;
+                            }
+                            if (helpers::evalCallback) {
+                                currentDebuggerFrame = frame;
+                                bool prevDebug = g_autoDebug;
+                                g_autoDebug = false;
+                                try {
+                                    Value res = helpers::evalCallback(expr);
+                                    std::cout << res << "\n";
+                                } catch (const std::exception& e) {
+                                    std::cout << "Error: " << e.what() << "\n";
+                                }
+                                g_autoDebug = prevDebug;
+                                currentDebuggerFrame = nullptr;
+                            } else {
+                                std::cout << "Eval not available.\n";
+                            }
+                        } else if (line == "r" || line == "regs") {
+                            int params = frame->function ? frame->function->maxArity : 0;
+                            int locals = frame->function ? frame->function->localCount : 0;
+                            int refs = frame->function ? frame->function->refCount : 0;
+                            
+                            std::cout << "Registers (Total: " << (locals + refs) << "):\n";
+                            for (int i = 0; i < locals; ++i) {
+                                std::string group = "Local";
+                                if (i < params) group = "Param";
+                                else if (i >= 128) group = "Spill";
+                                
+                                Value v = registers[frame->registerBase + i];
+                                std::cout << "  [" << std::setw(5) << group << "] R(" << i << ") = " 
+                                          << std::left << std::setw(15) << getTypeName(v) << " " << v << "\n";
+                            }
+                            for (int i = 0; i < refs; ++i) {
+                                Value v = registers[frame->refParamsBase + i];
+                                std::cout << "  [ Ref  ] R(" << (locals + i) << ") = " 
+                                          << std::left << std::setw(15) << getTypeName(v) << " " << v << "\n";
+                            }
+                        } else if (line == "g" || line == "globals") {
+                            for (const auto& [k, v] : globalNames) {
+                                if (k.length() >= 2 && k[0] == '_' && k[1] == '_') continue;
+                                std::cout << "  " << k << " = " << globals[v] << "\n";
+                            }
+                        } else if (line == "bt" || line == "backtrace") {
+                            std::cout << buildStackTrace();
+                        } else {
+                            std::cout << "Unknown command. Type 'h' or 'help' for a list of commands.\n";
+                        }
+                    }
+                }
+                if (g_profile) frame->instructionCount++;
+                int op_ip = ip; // ★ 记录当前指令的真实偏移量，用于 Profiling
+                Instruction instruction = code[ip++];
+                OpCode op = static_cast<OpCode>(instruction & 0xFF);
+                
+                int a = (instruction >> 8) & 0xFF;
+                int b = (instruction >> 16) & 0xFF;
+                int c = instruction >> 24;
+                int bx = instruction >> 16;
+                int sbx = bx - 0x7FFF;
+                int sax = static_cast<int>(instruction >> 8) - 0x7FFFFF;
+                int ax = instruction >> 8;
+
+                switch (op) {
+            case OpCode::MOVE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                getReg(a) = getReg(b);
+                break;
+            }
+            case OpCode::LOADK: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                getReg(a) = chunk->constants.data()[bx];
+                break;
+            }
+            case OpCode::LOAD_NONE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value::none();
+                break;
+            }
+            case OpCode::LOAD_BOOL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value(b != 0);
+                break;
+            }
+            case OpCode::GET_GLOBAL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[bx]);
+                if (ic.cachedGlobalSlot >= 0) {
+                    getReg(a) = globals.data()[ic.cachedGlobalSlot];
+                } else if (ic.cachedGlobalSlot == -2) {
+                    if (frame->classContext.isNone()) JC2_THROW(RuntimeError, "'class' accessed outside of context.");
+                    getReg(a) = frame->classContext;
+                } else {
+                    const std::string& name = chunk->constants.data()[ic.nameIdx].asString();
+                    if (name == "<class>") {
+                        ic.cachedGlobalSlot = -2;
+                        if (frame->classContext.isNone()) JC2_THROW(RuntimeError, "'class' accessed outside of context.");
+                        getReg(a) = frame->classContext;
+                        break;
+                    }
+                    auto it = globalNames.find(name);
+                    if (it != globalNames.end()) {
+                        ic.cachedGlobalSlot = it->second;
+                        getReg(a) = globals.data()[it->second];
+                    } else {
+                        Value builtinVal = getBuiltinValue(name);
+                        if (builtinVal.isNone()) builtinVal = getBuiltinClosure(name);
+                        if (!builtinVal.isNone()) {
+                            int newSlot = static_cast<int>(globals.size());
+                            globalNames[name] = newSlot;
+                            globals.push_back(builtinVal);
+                            globalsDataPtr = globals.data();
+                            clearAllGlobalICs();
+                            ic.cachedGlobalSlot = newSlot;
+                            getReg(a) = builtinVal;
+                        } else {
+                            if (name == "<namespace>") JC2_THROW(RuntimeError, "'namespace' accessed outside of context.");
+                            JC2_THROW(RuntimeError, "Undefined global variable '" + name + "'.");
+                        }
+                    }
+                }
+                break;
+            }
+            case OpCode::SET_GLOBAL:
+            case OpCode::SET_GLOBAL_REF:
+            case OpCode::DEFINE_CONST_GLOBAL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[bx]);
+                Value val = getReg(a);
+
+                if (ic.cachedGlobalSlot >= 0 && op == OpCode::SET_GLOBAL) {
+                    globals.data()[ic.cachedGlobalSlot] = val;
+                    break;
+                }
+
+                const std::string& name = chunk->constants.data()[ic.nameIdx].asString();
+                if (name == "<class>") JC2_THROW(SyntaxError, "cannot override context keyword 'class'.");
+                if (name == "<namespace>") JC2_THROW(SyntaxError, "cannot override context keyword 'namespace'.");
+                
+                if (constGlobals.count(name) && op != OpCode::DEFINE_CONST_GLOBAL) {
+                    JC2_THROW(RuntimeError, "Cannot modify const variable '" + name + "'.");
+                }
+                if (op == OpCode::DEFINE_CONST_GLOBAL && constGlobals.count(name)) {
+                    JC2_THROW(RuntimeError, "Cannot redefine const variable '" + name + "'.");
+                }
+                if (op == OpCode::SET_GLOBAL_REF) {
+                    if (globalNames.find(name) == globalNames.end() && nativeBuiltins.find(name) == nativeBuiltins.end() && builtinValues.find(name) == builtinValues.end()) {
+                        JC2_THROW(RuntimeError, "Undefined variable '" + name + "'.");
+                    }
+                }
+
+                if (ic.cachedGlobalSlot != -1) {
+                    globals.data()[ic.cachedGlobalSlot] = val;
+                } else {
+                    auto it = globalNames.find(name);
+                    if (it != globalNames.end()) {
+                        ic.cachedGlobalSlot = it->second;
+                        globals.data()[it->second] = val;
+                    } else {
+                        int newSlot = static_cast<int>(globals.size());
+                        globalNames[name] = newSlot;
+                        globals.push_back(val);
+                        globalsDataPtr = globals.data();
+                        clearAllGlobalICs();
+                        ic.cachedGlobalSlot = newSlot;
+                    }
+                }
+                
+                if (op == OpCode::DEFINE_CONST_GLOBAL) {
+                    constGlobals.insert(name);
+                }
+                break;
+            }
+            case OpCode::DELETE_GLOBAL: {
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                const std::string& name = chunk->constants.data()[bx].asString();
+                if (name == "<class>") JC2_THROW(SyntaxError, "cannot delete context keyword 'class'.");
+                if (name == "<namespace>") JC2_THROW(SyntaxError, "cannot delete context keyword 'namespace'.");
+                if (constGlobals.count(name)) {
+                    JC2_THROW(RuntimeError, "Cannot delete const variable '" + name + "'.");
+                }
+                auto it = globalNames.find(name);
+                if (it != globalNames.end()) {
+                    globals[it->second] = Value::none();
+                    globalNames.erase(it);
+                    clearAllGlobalICs();
+                } else {
+                    JC2_THROW(RuntimeError, "Undefined global variable '" + name + "'.");
+                }
+                break;
+            }
+            case OpCode::IS_UNINIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                getReg(a) = Value(getReg(b).isUninit());
+                break;
+            }
+            case OpCode::CHECK_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                if (getReg(b).isUninit()) {
+                    std::string name;
+                    if (c > 0 && static_cast<size_t>(c - 1) < chunk->constants.size()) {
+                        const Value& nameVal = chunk->constants[c - 1];
+                        if (nameVal.isString()) name = nameVal.asString();
+                    }
+                    if (name.empty())
+                        JC2_THROW(RuntimeError, "Variable is used before its assignment.");
+                    JC2_THROW(RuntimeError, "Variable '" + name + "' is used before its assignment.");
+                }
+                getReg(a) = getReg(b);
+                break;
+            }
+            case OpCode::CLOSURE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                        
+                int fnIdx = static_cast<int>(std::round(chunk->constants.data()[bx].asFloat()));
+                if (fnIdx < 0 || fnIdx >= static_cast<int>(compiledFunctions.size()))
+                    JC2_THROW(RuntimeError, "Invalid function index.");
+
+                auto& fn = compiledFunctions[fnIdx];
+                auto closure = GcHeap::get().allocate<ObjClosure>(
+                    std::vector<std::string>{}, std::vector<bool>{}, fn->name, nullptr
+                );
+                GcObjGuard closureGuard(closure);
+                closure->compiledFnIndex = fnIdx;
+
+                if (!fn->upvalues.empty()) {
+                    closure->upvalueCount = static_cast<int>(fn->upvalues.size());
+                    closure->upvalues = new ObjUpVal*[closure->upvalueCount];
+                    for (int i = 0; i < closure->upvalueCount; ++i) closure->upvalues[i] = nullptr; // ★ 初始化为空指针，防止 GC 追踪野指针
+                    for (int i = 0; i < closure->upvalueCount; ++i) {
+                        auto& uv = fn->upvalues[i];
+                        if (uv.isRef) {
+                            if (uv.isLocal) {
+                                if (uv.isRefParam) {
+                                    closure->upvalues[i] = static_cast<ObjUpVal*>(
+                                        registers[frame->refParamsBase + uv.index].asObj());
+                                } else {
+                                    closure->upvalues[i] = captureUpvalue(frame->registerBase + uv.index);
+                                }
+                            } else {
+                                if (frame->closure && uv.index < frame->closure->upvalueCount)
+                                    closure->upvalues[i] = frame->closure->upvalues[uv.index];
+                                else {
+                                    auto dummy = GcHeap::get().allocate<ObjUpVal>();
+                                    dummy->closed = Value::none();
+                                    dummy->location = &dummy->closed;
+                                    closure->upvalues[i] = dummy;
+                                }
+                            }
+                        } else {
+                            auto dummy = GcHeap::get().allocate<ObjUpVal>();
+                            if (uv.isExplicitState) {
+                                dummy->closed = Value::uninit();
+                            } else if (uv.isLocal) {
+                                if (uv.isRefParam) {
+                                    dummy->closed = readUpvalue(static_cast<ObjUpVal*>(registers[frame->refParamsBase + uv.index].asObj()));
+                                } else {
+                                    dummy->closed = getReg(uv.index);
+                                }
+                            } else {
+                                if (frame->closure && uv.index < frame->closure->upvalueCount) {
+                                    dummy->closed = readUpvalue(frame->closure->upvalues[uv.index]);
+                                } else if (uv.isGlobal) {
+                                    dummy->closed = getGlobalChecked(uv.name);
+                                } else {
+                                    dummy->closed = Value::none();
+                                }
+                            }
+                            dummy->location = &dummy->closed;
+                            closure->upvalues[i] = dummy;
+                        }
+                    }
+                }
+                        
+                int capturedFnIdx = fnIdx;
+                VM* vm = this;
+                Value currentSelf = frame->selfContext;
+                Value currentClass = frame->classContext;
+                closure->nativeFn = std::make_any<NativeCallable>(
+                    [vm, capturedFnIdx, closure, currentSelf, currentClass](const std::vector<Value>& args) -> Value {
+                        Value s = !helpers::nativeSelfStack.empty() ? helpers::nativeSelfStack.back() : currentSelf;
+                        Value c = !helpers::nativeClassStack.empty() ? helpers::nativeClassStack.back() : currentClass;
+                        
+                        auto& fnDef = vm->compiledFunctions[capturedFnIdx];
+                        
+                        std::vector<Value> actualArgs = args;
+                        int totalArgc = static_cast<int>(actualArgs.size());
+
+                        if (!fnDef->restName.empty()) {
+                            int fixedMax = fnDef->maxArity;
+                            if (totalArgc < fnDef->arity) {
+                                JC2_THROW(RuntimeError, "'" + fnDef->name + "' requires at least " + std::to_string(fnDef->arity) + " arguments.");
+                            }
+                            ObjList* restList = GcHeap::get().allocate<ObjList>();
+                            if (totalArgc > fixedMax) {
+                                int restCount = totalArgc - fixedMax;
+                                restList->vec.resize(restCount);
+                                for (int j = 0; j < restCount; j++) {
+                                    restList->vec[j] = actualArgs[fixedMax + j];
+                                }
+                                actualArgs.resize(fixedMax);
+                            }
+                            while (actualArgs.size() < static_cast<size_t>(fixedMax)) actualArgs.push_back(Value::uninit());
+                            actualArgs.push_back(Value(restList));
+                        } else {
+                            if (totalArgc < fnDef->arity || totalArgc > fnDef->maxArity) {
+                                JC2_THROW(RuntimeError, "'" + fnDef->name + "' expects " + std::to_string(fnDef->arity) + " to " + std::to_string(fnDef->maxArity) + " arguments, got " + std::to_string(totalArgc) + ".");
+                            }
+                            while (actualArgs.size() < static_cast<size_t>(fnDef->maxArity)) actualArgs.push_back(Value::uninit());
+                        }
+
+                        CallFrame newFrame;
+                        newFrame.function = fnDef.get();
+                        newFrame.chunk = &fnDef->chunk;
+                        newFrame.ip = 0;
+                        int newBase = vm->frames[vm->frameCount - 1].registerBase + vm->frames[vm->frameCount - 1].function->localCount + vm->frames[vm->frameCount - 1].function->refCount;
+                        int newTotalCount = fnDef->localCount + fnDef->refCount;
+                        PendingFrameGuard pfg(vm, newBase, newTotalCount);
+
+                        newFrame.registerBase = newBase;
+                        newFrame.returnRegister = 0;
+                        newFrame.closure = closure;
+                        newFrame.selfContext = s;
+                        newFrame.classContext = c;
+                        
+                        for (size_t i = 0; i < actualArgs.size(); ++i) {
+                            vm->registers[newFrame.registerBase + i] = actualArgs[i];
+                        }
+                        for (int i = static_cast<int>(actualArgs.size()); i < fnDef->localCount; ++i) {
+                            vm->registers[newFrame.registerBase + i] = Value::none();
+                        }
+                        
+                        vm->populateRefParams(newFrame, fnDef.get());
+                        vm->profileFrameStart(&newFrame);
+                        vm->frames[vm->frameCount++] = newFrame;
+                        
+                        int targetDepth = vm->frameCount - 1;
+                        try {
+                            return vm->run(targetDepth);
+                        } catch (...) {
+                            while (vm->frameCount > targetDepth) {
+                                CallFrame* f = &vm->frames[vm->frameCount - 1];
+                                vm->profileFrameEnd(f);
+                                int clearBase = f->registerBase;
+                                int clearCount = f->function->localCount + f->function->refCount;
+                                for (int i = 0; i < clearCount; ++i) {
+                                    vm->registers[clearBase + i] = Value::none();
+                                }
+                                f->selfContext = Value::none();
+                                f->classContext = Value::none();
+                                f->jitReturnSlot = Value::none();
+                                f->closure = nullptr;
+                                f->refParamsBase = -1;
+                                vm->frameCount--;
+                            }
+                            throw;
+                        }
+                    }
+                );
+
+                closure->paramNames = fn->paramNames;
+                closure->isRef = fn->paramIsRef;
+                closure->isConst = fn->paramIsConst;
+                int defaultLimit = fn->maxArity;
+                for (int j = fn->arity; j < defaultLimit; ++j) {
+                    closure->defaultValues.push_back(Value::uninit());
+                }
+                closure->restName = fn->restName;
+                closure->kwargNames = fn->kwargNames;
+                closure->kwargIsRef = fn->kwargIsRef;
+                closure->kwargIsConst = fn->kwargIsConst;
+                closure->kwargHasDefault = fn->kwargHasDefault;
+                closure->kwargsName = fn->kwargsName;
+                closure->owner_class = frame->closure ? frame->closure->owner_class : nullptr;
+                
+                if (!fn->paramTypeRegs.empty()) {
+                    closure->paramTypesCount = static_cast<int>(fn->paramTypeRegs.size());
+                    closure->paramTypes = new Value[closure->paramTypesCount];
+                    for (int i = 0; i < closure->paramTypesCount; ++i) {
+                        int reg = fn->paramTypeRegs[i];
+                        closure->paramTypes[i] = (reg != -1) ? getReg(reg) : Value::none();
+                    }
+                }
+                if (fn->returnTypeReg != -1) {
+                    closure->returnType = getReg(fn->returnTypeReg);
+                }
+                
+                getReg(a) = Value(closure);
+                break;
+            }
+            case OpCode::GET_UPVAL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (!frame->closure || b >= frame->closure->upvalueCount)
+                    errInvalidUpvalueIndex();
+                Value value = readUpvalue(frame->closure->upvalues[b]);
+                if (c != 0 && value.isUninit())
+                    JC2_THROW(RuntimeError, "Variable is used before its assignment.");
+                getReg(a) = value;
+                break;
+            }
+            case OpCode::SET_UPVAL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (!frame->closure || b >= frame->closure->upvalueCount)
+                    errInvalidUpvalueIndex();
+                writeUpvalue(frame->closure->upvalues[b], getReg(a));
+                break;
+            }
+            case OpCode::GET_REF_PARAM: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                if (frame->refParamsBase == -1) errInvalidRefParamIndex();
+                getReg(a) = readUpvalue(static_cast<ObjUpVal*>(registers[frame->refParamsBase + bx].asObj()));
+                break;
+            }
+            case OpCode::SET_REF_PARAM: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                if (frame->refParamsBase == -1) errInvalidRefParamIndex();
+                writeUpvalue(static_cast<ObjUpVal*>(registers[frame->refParamsBase + bx].asObj()), getReg(a));
+                break;
+            }
+            case OpCode::PASS_REFS: {
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                const auto& sig = chunk->callSignatures.data()[bx];
+                pendingCallRefs.clear();
+                for (const auto& ref : sig.refs) {
+                    uint8_t argIndex = ref.argIndex;
+                    uint8_t sourceType = ref.sourceType;
+                    uint32_t sourceRef = ref.sourceRef;
+
+                    ObjUpVal* upval = nullptr;
+                    switch (sourceType) {
+                        case 1: {
+                            std::string name = chunk->constants.data()[sourceRef].asString();
+                            upval = GcHeap::get().allocate<ObjUpVal>();
+                            auto it = globalNames.find(name);
+                            if (it == globalNames.end()) {
+                                Value builtinVal = getBuiltinValue(name);
+                                if (builtinVal.isNone()) builtinVal = getBuiltinClosure(name);
+                                globalNames[name] = static_cast<uint32_t>(globals.size());
+                                globals.push_back(builtinVal.isNone() ? Value::none() : builtinVal);
+                                globalsDataPtr = globals.data();
+                                clearAllGlobalICs();
+                            }
+                            upval->isGlobalRef = true;
+                            upval->globalSlot = globalNames[name];
+                            break;
+                        }
+                        case 2: {
+                            upval = captureUpvalue(frame->registerBase + sourceRef);
+                            break;
+                        }
+                        case 3: {
+                            if (frame->closure && sourceRef < static_cast<uint32_t>(frame->closure->upvalueCount)) {
+                                upval = frame->closure->upvalues[sourceRef];
+                            }
+                            break;
+                        }
+                        case 4: {
+                            if (frame->refParamsBase != -1) {
+                                upval = static_cast<ObjUpVal*>(registers[frame->refParamsBase + sourceRef].asObj());
+                            }
+                            break;
+                        }
+                    }
+                    if (upval) pendingCallRefs.push_back({ argIndex, upval, ref.isConst });
+                }
+                break;
+            }
+            case OpCode::ADD: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int64_t res = static_cast<int64_t>(vb.asInt32()) + vc.asInt32();
+                    if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                } else if (vb.isFloat() && vc.isFloat()) { 
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() + vc.asFloatRaw()); break; 
+                } else if (vb.isString() && vc.isString()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04; // Monomorphic String
+                    getReg(a) = Value(vb.asString() + vc.asString()); break;
+                }
+                if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
+                } else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                }
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_ADD); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RADD); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb + vc;
+                break;
+            }
+            case OpCode::SUB: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int64_t res = static_cast<int64_t>(vb.asInt32()) - vc.asInt32();
+                    if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                } else if (vb.isFloat() && vc.isFloat()) { 
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() - vc.asFloatRaw()); break; 
+                }
+                if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
+                } else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                }
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_SUB); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RSUB); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb - vc;
+                break;
+            }
+            case OpCode::MUL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int64_t res = static_cast<int64_t>(vb.asInt32()) * vc.asInt32();
+                    if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                } else if (vb.isFloat() && vc.isFloat()) { 
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() * vc.asFloatRaw()); break; 
+                }
+                if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
+                } else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                }
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_MUL); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RMUL); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb * vc;
+                break;
+            }
+            case OpCode::DIV: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int32_t num = vb.asInt32();
+                    int32_t den = vc.asInt32();
+                    if (den == 0) errDivByZero();
+                    if (num % den == 0) {
+                        if (num == -2147483648 && den == -1) {
+                            const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                            getReg(a) = Value(BigInt(2147483648LL));
+                        } else {
+                            getReg(a) = Value::fromInt32(num / den);
+                        }
+                    } else {
+                        const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Fraction Output
+                        getReg(a) = Value(Fraction(BigInt(num), BigInt(den)));
+                    }
+                    break;
+                } else if (vb.isFloat() && vc.isFloat()) { 
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    if (vc.asFloatRaw() == 0.0) errDivByZero();
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() / vc.asFloatRaw()); break; 
+                }
+                if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
+                } else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                }
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_DIV); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RDIV); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb / vc;
+                break;
+            }
+            case OpCode::IDIV: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int32_t num = vb.asInt32();
+                    int32_t den = vc.asInt32();
+                    if (den == 0) errDivByZero();
+                    if (num == -2147483648 && den == -1) { 
+                        const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                        getReg(a) = Value(BigInt(2147483648LL)); 
+                        break; 
+                    }
+                    getReg(a) = Value::fromInt32(num / den); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    if (vc.asFloatRaw() == 0.0) errDivByZero();
+                    getReg(a) = Value::fromFloat(std::trunc(vb.asFloatRaw() / vc.asFloatRaw())); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_IDIV); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RIDIV); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = idivide(vb, vc);
+                break;
+            }
+            case OpCode::MOD: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; // Monomorphic Int32
+                    int32_t num = vb.asInt32();
+                    int32_t den = vc.asInt32();
+                    if (den == 0) errModByZero();
+                    if (num == -2147483648 && den == -1) { getReg(a) = Value::fromInt32(0); break; }
+                    getReg(a) = Value::fromInt32(num % den); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
+                    if (vc.asFloatRaw() == 0.0) errModByZero();
+                    getReg(a) = Value::fromFloat(std::fmod(vb.asFloatRaw(), vc.asFloatRaw())); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; // Megamorphic / Other
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_MOD); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RMOD); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb % vc;
+                break;
+            }
+            case OpCode::POW: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_POW); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RPOW); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb ^ vc;
+                break;
+            }
+            case OpCode::LDIV: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_LDIV); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RLDIV); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = ldivide(vb, vc);
+                break;
+            }
+            case OpCode::BAND: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value::fromInt32(vb.asInt32() & vc.asInt32()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_BITAND); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RBITAND); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb & vc;
+                break;
+            }
+            case OpCode::BOR: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value::fromInt32(vb.asInt32() | vc.asInt32()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_BITOR); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RBITOR); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb | vc;
+                break;
+            }
+            case OpCode::BXOR: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value::fromInt32(vb.asInt32() ^ vc.asInt32()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_BITXOR); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RBITXOR); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = bitXor(vb, vc);
+                break;
+            }
+            case OpCode::SHL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    int32_t v = vb.asInt32();
+                    int32_t shift = vc.asInt32();
+                    if (shift >= 0 && shift < 31) {
+                        int64_t res = static_cast<int64_t>(v) << shift;
+                        if (res >= INT32_MIN && res <= INT32_MAX) {
+                            getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break;
+                        }
+                    }
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_LSHIFT); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RLSHIFT); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb << vc;
+                break;
+            }
+            case OpCode::SHR: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    int32_t v = vb.asInt32();
+                    int32_t shift = vc.asInt32();
+                    if (shift >= 0) {
+                        if (shift < 31) { getReg(a) = Value::fromInt32(v >> shift); break; }
+                        else { getReg(a) = Value::fromInt32(v < 0 ? -1 : 0); break; }
+                    }
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_RSHIFT); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {vc}); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_RRSHIFT); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vc, meth, owner, {vb}); break; } }
+                getReg(a) = vb >> vc;
+                break;
+            }
+            case OpCode::UNM: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value vb = getReg(b);
+                if (vb.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    int32_t v = vb.asInt32();
+                    if (v == -2147483648) {
+                        const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
+                        getReg(a) = Value(BigInt(2147483648LL));
+                    } else {
+                        getReg(a) = Value::fromInt32(-v);
+                    }
+                    break;
+                } else if (vb.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    getReg(a) = Value(-vb.asFloatRaw()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_NEG); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {}); break; } }
+                getReg(a) = -vb;
+                break;
+            }
+            case OpCode::NOT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value& val = getReg(b);
+                bool cond;
+                if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
+                else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
+                else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
+                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    if (val.isInstance()) {
+                        auto [meth, owner] = findDunder(val, DUNDER_BOOL);
+                        if (meth && scheduleDunderFrame(val, meth, owner, {}, a, ProtocolContinuation::NegatedTruthiness)) break;
+                        cond = evaluateTruthiness(val);
+                    } else cond = val.truthy(); }
+                getReg(a) = Value(!cond);
+                break;
+            }
+            case OpCode::BNOT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value vb = getReg(b);
+                if (vb.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value::fromInt32(~vb.asInt32()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_BITNOT); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {}, a, ProtocolContinuation::None)) break; getReg(a) = callDunder(vb, meth, owner, {}); break; } }
+                getReg(a) = ~vb;
+                break;
+            }
+            case OpCode::TO_BOOL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value& val = getReg(b);
+                bool cond;
+                if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
+                else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
+                else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
+                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    if (val.isInstance()) {
+                        auto [meth, owner] = findDunder(val, DUNDER_BOOL);
+                        if (meth && scheduleDunderFrame(val, meth, owner, {}, a, ProtocolContinuation::Truthiness)) break;
+                        cond = evaluateTruthiness(val);
+                    } else cond = val.truthy(); }
+                getReg(a) = Value(cond);
+                break;
+            }
+            case OpCode::EQ: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                else if (vb.isFloat() && vc.isFloat()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                else if (vb.isString() && vc.isString()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04;
+                else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                
+                if (vb.as_bits == vc.as_bits) {
+                    getReg(a) = Value(!vb.isFloat() || !std::isnan(vb.asFloatRaw()));
+                    break;
+                }
+                if (vb.isFloat() && vc.isFloat()) { getReg(a) = Value(vb.asFloatRaw() == vc.asFloatRaw()); break; }
+                if (vb.isInt32() && vc.isInt32()) { getReg(a) = Value(false); break; }
+                auto scheduleEq = [&](const Value& self, ObjClosure* meth, ObjClass* owner,
+                                     const Value& other, ProtocolContinuation continuation) {
+                    int depth = -1;
+                    frame->ip = ip;
+                    if (!scheduleProtocolDunder(self, meth, owner, {other}, a, continuation, depth)) return false;
+                    frame = &frames[depth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    return true;
+                };
+                if (vb.isInstance()) {
+                    auto [meth, owner] = findDunder(vb, DUNDER_EQ);
+                    if (meth) {
+                        if (scheduleEq(vb, meth, owner, vc, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc})));
+                        break;
+                    }
+                }
+                if (vc.isInstance()) {
+                    auto [meth, owner] = findDunder(vc, DUNDER_EQ);
+                    if (meth) {
+                        if (scheduleEq(vc, meth, owner, vb, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb})));
+                        break;
+                    }
+                }
+                if (scheduleComparePredicate(vb, vc, a, 0)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) == 0);
+                    break;
+                }
+                getReg(a) = Value(Value::equals(vb, vc));
+                break;
+            }
+            case OpCode::NEQ: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                else if (vb.isFloat() && vc.isFloat()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                else if (vb.isString() && vc.isString()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04;
+                else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+
+                if (vb.as_bits == vc.as_bits) {
+                    getReg(a) = Value(vb.isFloat() && std::isnan(vb.asFloatRaw()));
+                    break;
+                }
+                if (vb.isFloat() && vc.isFloat()) { getReg(a) = Value(vb.asFloatRaw() != vc.asFloatRaw()); break; }
+                if (vb.isInt32() && vc.isInt32()) { getReg(a) = Value(true); break; }
+                auto scheduleNeq = [&](const Value& self, ObjClosure* meth, ObjClass* owner,
+                                      const Value& other, ProtocolContinuation continuation) {
+                    int depth = -1;
+                    frame->ip = ip;
+                    if (!scheduleProtocolDunder(self, meth, owner, {other}, a, continuation, depth)) return false;
+                    frame = &frames[depth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    return true;
+                };
+                if (vb.isInstance()) {
+                    auto [meth, owner] = findDunder(vb, DUNDER_NEQ);
+                    if (meth) {
+                        if (scheduleNeq(vb, meth, owner, vc, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc})));
+                        break;
+                    }
+                    auto [eqMeth, eqOwner] = findDunder(vb, DUNDER_EQ);
+                    if (eqMeth) {
+                        if (scheduleNeq(vb, eqMeth, eqOwner, vc, ProtocolContinuation::NegatedTruthiness)) break;
+                        getReg(a) = Value(!evaluateTruthiness(callDunder(vb, eqMeth, eqOwner, {vc})));
+                        break;
+                    }
+                }
+                if (vc.isInstance()) {
+                    auto [meth, owner] = findDunder(vc, DUNDER_NEQ);
+                    if (meth) {
+                        if (scheduleNeq(vc, meth, owner, vb, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb})));
+                        break;
+                    }
+                    auto [eqMeth, eqOwner] = findDunder(vc, DUNDER_EQ);
+                    if (eqMeth) {
+                        if (scheduleNeq(vc, eqMeth, eqOwner, vb, ProtocolContinuation::NegatedTruthiness)) break;
+                        getReg(a) = Value(!evaluateTruthiness(callDunder(vc, eqMeth, eqOwner, {vb})));
+                        break;
+                    }
+                }
+                if (scheduleComparePredicate(vb, vc, a, 1)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) != 0);
+                    break;
+                }
+                getReg(a) = Value(!Value::equals(vb, vc));
+                break;
+            }
+            case OpCode::LT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value(vb.asInt32() < vc.asInt32()); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    getReg(a) = Value(vb.asFloatRaw() < vc.asFloatRaw()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { auto [meth, owner] = findDunder(vb, DUNDER_LT); if (meth) { if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break; getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); break; } }
+                if (vc.isInstance()) { auto [meth, owner] = findDunder(vc, DUNDER_GT); if (meth) { if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break; getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); break; } }
+                if (scheduleComparePredicate(vb, vc, a, 2)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) < 0);
+                    break;
+                }
+                getReg(a) = Value(vb < vc);
+                break;
+            }
+            case OpCode::LE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value(vb.asInt32() <= vc.asInt32()); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    getReg(a) = Value(vb.asFloatRaw() <= vc.asFloatRaw()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { 
+                    auto [meth, owner] = findDunder(vb, DUNDER_LE);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
+                        break; 
+                    }
+                    if (suppressOrderLtOp == op_ip) {
+                        suppressOrderLtOp = -1;
+                    } else {
+                        auto [methLt, ownerLt] = findDunder(vb, DUNDER_LT);
+                        if (methLt) {
+                            if (scheduleOrderFallback(vb, methLt, ownerLt, vc, a, op_ip)) break;
+                            if (evaluateTruthiness(callDunder(vb, methLt, ownerLt, {vc}))) {
+                                getReg(a) = Value(true);
+                                break;
+                            }
+                        }
+                    }
+                    auto [methEq, ownerEq] = findDunder(vb, DUNDER_EQ);
+                    if (methEq) {
+                        if (scheduleDunderFrame(vb, methEq, ownerEq, {vc}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, methEq, ownerEq, {vc})));
+                        break;
+                    }
+                }
+                if (vc.isInstance()) { 
+                    auto [meth, owner] = findDunder(vc, DUNDER_GE);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
+                        break; 
+                    }
+                    if (suppressOrderLtOp == op_ip) {
+                        suppressOrderLtOp = -1;
+                    } else {
+                        auto [methGt, ownerGt] = findDunder(vc, DUNDER_GT);
+                        if (methGt) {
+                            if (scheduleOrderFallback(vc, methGt, ownerGt, vb, a, op_ip)) break;
+                            if (evaluateTruthiness(callDunder(vc, methGt, ownerGt, {vb}))) {
+                                getReg(a) = Value(true);
+                                break;
+                            }
+                        }
+                    }
+                    auto [methEq, ownerEq] = findDunder(vc, DUNDER_EQ);
+                    if (methEq) {
+                        if (scheduleDunderFrame(vc, methEq, ownerEq, {vb}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, methEq, ownerEq, {vb})));
+                        break;
+                    }
+                }
+                if (scheduleComparePredicate(vb, vc, a, 3)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) <= 0);
+                    break;
+                }
+                getReg(a) = Value(vb <= vc);
+                break;
+            }
+            case OpCode::GT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value(vb.asInt32() > vc.asInt32()); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    getReg(a) = Value(vb.asFloatRaw() > vc.asFloatRaw()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { 
+                    auto [meth, owner] = findDunder(vb, DUNDER_GT);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
+                        break; 
+                    }
+                    auto [methLt, ownerLt] = findDunder(vb, DUNDER_LT);
+                    if (methLt) {
+                        if (evaluateTruthiness(callDunder(vb, methLt, ownerLt, {vc}))) {
+                            getReg(a) = Value(false);
+                            break;
+                        }
+                        auto [methEq, ownerEq] = findDunder(vb, DUNDER_EQ);
+                        if (methEq) {
+                            getReg(a) = Value(!evaluateTruthiness(callDunder(vb, methEq, ownerEq, {vc})));
+                            break;
+                        }
+                    }
+                }
+                if (vc.isInstance()) { 
+                    auto [meth, owner] = findDunder(vc, DUNDER_LT);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
+                        break; 
+                    }
+                    auto [methGt, ownerGt] = findDunder(vc, DUNDER_GT);
+                    if (methGt) {
+                        if (evaluateTruthiness(callDunder(vc, methGt, ownerGt, {vb}))) {
+                            getReg(a) = Value(false);
+                            break;
+                        }
+                        auto [methEq, ownerEq] = findDunder(vc, DUNDER_EQ);
+                        if (methEq) {
+                            getReg(a) = Value(!evaluateTruthiness(callDunder(vc, methEq, ownerEq, {vb})));
+                            break;
+                        }
+                    }
+                }
+                if (scheduleComparePredicate(vb, vc, a, 4)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) > 0);
+                    break;
+                }
+                getReg(a) = Value(vb > vc);
+                break;
+            }
+            case OpCode::GE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    getReg(a) = Value(vb.asInt32() >= vc.asInt32()); break;
+                } else if (vb.isFloat() && vc.isFloat()) {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    getReg(a) = Value(vb.asFloatRaw() >= vc.asFloatRaw()); break;
+                }
+                const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) { 
+                    auto [meth, owner] = findDunder(vb, DUNDER_GE);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
+                        break; 
+                    }
+                    auto [methLt, ownerLt] = findDunder(vb, DUNDER_LT);
+                    if (methLt) {
+                        if (scheduleDunderFrame(vb, methLt, ownerLt, {vc}, a, ProtocolContinuation::NegatedTruthiness)) break;
+                        getReg(a) = Value(!evaluateTruthiness(callDunder(vb, methLt, ownerLt, {vc})));
+                        break;
+                    }
+                }
+                if (vc.isInstance()) { 
+                    auto [meth, owner] = findDunder(vc, DUNDER_LE);
+                    if (meth) { 
+                        if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
+                        break; 
+                    }
+                    auto [methGt, ownerGt] = findDunder(vc, DUNDER_GT);
+                    if (methGt) {
+                        if (scheduleDunderFrame(vc, methGt, ownerGt, {vb}, a, ProtocolContinuation::NegatedTruthiness)) break;
+                        getReg(a) = Value(!evaluateTruthiness(callDunder(vc, methGt, ownerGt, {vb})));
+                        break;
+                    }
+                }
+                if (scheduleComparePredicate(vb, vc, a, 5)) break;
+                if (hasCmpProtocol(vb) || hasCmpProtocol(vc)) {
+                    getReg(a) = Value(compareValues(vb, vc) >= 0);
+                    break;
+                }
+                getReg(a) = Value(vb >= vc);
+                break;
+            }
+            case OpCode::CMP: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                if (vb.isInstance()) {
+                    auto [m, owner] = findDunder(vb, DUNDER_CMP);
+                    if (m && m->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(vb, m, owner, {vc}, a,
+                                                   ProtocolContinuation::CompareSign,
+                                                   depth, -1, -1, 1)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                }
+                if (vc.isInstance()) {
+                    auto [m, owner] = findDunder(vc, DUNDER_RCMP);
+                    if (m && m->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(vc, m, owner, {vb}, a,
+                                                   ProtocolContinuation::CompareSign,
+                                                   depth, -1, -1, 1)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                    auto [m2, o2] = findDunder(vc, DUNDER_CMP);
+                    if (m2 && m2->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(vc, m2, o2, {vb}, a,
+                                                   ProtocolContinuation::CompareSign,
+                                                   depth, -1, -1, -1)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                }
+                getReg(a) = Value(compareValues(vb, vc));
+                break;
+            }
+            case OpCode::IS: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value vb = GET_RK(b); Value vc = GET_RK(c);
+                if (vb.isInt32() && vc.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                else if (vb.isFloat() && vc.isFloat()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                else if (vb.isString() && vc.isString()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04;
+                else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                getReg(a) = Value(vb.as_bits == vc.as_bits);
+                break;
+            }
+            case OpCode::JMP: {
+                if (sax < 0) {
+                    if (--interruptPollCountdown <= 0) {
+                        interruptPollCountdown = 1024;
+                        jc::checkInterrupt();
+                    }
+                    int loopHeaderIp = ip + sax;
+                    if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
+                        ENSURE_OSR_LOOP_HEADERS();
+                        if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
+                            if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
+                                jc::checkInterrupt();
+                                if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
+                                    int fnIdx = frame->closure->compiledFnIndex;
+                                    if (osrEntryPoints[fnIdx].find(loopHeaderIp) == osrEntryPoints[fnIdx].end()) {
+                                        compileForOSR(fnIdx, loopHeaderIp);
+                                    }
+                                    bool osrTriggered = false;
+                                    ATTEMPT_OSR(loopHeaderIp);
+                                    if (osrTriggered) break;
+                                }
+                            }
+                        }
+                    }
+                }
+                ip += sax;
+                break;
+            }
+            case OpCode::JMP_TRUE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value& val = getReg(a);
+                bool cond;
+                if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
+                else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
+                else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
+                else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    auto [boolMethod, boolOwner] = findDunder(val, DUNDER_BOOL);
+                    if (boolMethod && boolMethod->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(val, boolMethod, boolOwner, {}, a,
+                                                   ProtocolContinuation::BoolRetry, depth,
+                                                   op_ip, a)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                    cond = val.isInstance() ? evaluateTruthiness(val) : val.truthy();
+                }
+                if (cond) {
+                    if (sbx < 0) {
+                        if (--interruptPollCountdown <= 0) {
+                            interruptPollCountdown = 1024;
+                            jc::checkInterrupt();
+                        }
+                        int loopHeaderIp = ip + sbx;
+                        if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
+                            ENSURE_OSR_LOOP_HEADERS();
+                            if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
+                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
+                                    jc::checkInterrupt();
+                                    if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
+                                        int fnIdx = frame->closure->compiledFnIndex;
+                                        if (osrEntryPoints[fnIdx].find(loopHeaderIp) == osrEntryPoints[fnIdx].end()) {
+                                            compileForOSR(fnIdx, loopHeaderIp);
+                                        }
+                                        bool osrTriggered = false;
+                                        ATTEMPT_OSR(loopHeaderIp);
+                                        if (osrTriggered) break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ip += sbx;
+                }
+                break;
+            }
+            case OpCode::JMP_FALSE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value& val = getReg(a);
+                bool cond;
+                if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
+                else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
+                else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
+                else {
+                    const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    auto [boolMethod, boolOwner] = findDunder(val, DUNDER_BOOL);
+                    if (boolMethod && boolMethod->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(val, boolMethod, boolOwner, {}, a,
+                                                   ProtocolContinuation::BoolRetry, depth,
+                                                   op_ip, a)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                    cond = val.isInstance() ? evaluateTruthiness(val) : val.truthy();
+                }
+                if (!cond) {
+                    if (sbx < 0) {
+                        if (--interruptPollCountdown <= 0) {
+                            interruptPollCountdown = 1024;
+                            jc::checkInterrupt();
+                        }
+                        int loopHeaderIp = ip + sbx;
+                        if (loopHeaderIp >= 0 && loopHeaderIp < static_cast<int>(chunk->code.size())) {
+                            ENSURE_OSR_LOOP_HEADERS();
+                            if (chunk->osrLoopHeaderFlags[loopHeaderIp]) {
+                                if (++const_cast<Chunk*>(chunk)->osrCounters[op_ip] >= 1000 && !scriptCanSuspend) {
+                                    jc::checkInterrupt();
+                                    if (g_enableJit && frame->closure && frame->closure->isBytecode()) {
+                                        int fnIdx = frame->closure->compiledFnIndex;
+                                        if (osrEntryPoints[fnIdx].find(loopHeaderIp) == osrEntryPoints[fnIdx].end()) {
+                                            compileForOSR(fnIdx, loopHeaderIp);
+                                        }
+                                        bool osrTriggered = false;
+                                        ATTEMPT_OSR(loopHeaderIp);
+                                        if (osrTriggered) break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ip += sbx;
+                }
+                break;
+            }
+            case OpCode::BUILD_LIST: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                for (int i = 0; i < c; ++i) {
+                    Value v = getReg(b + i);
+                    if (!v.isSpread()) continue;
+                    auto* sp = static_cast<ObjSpread*>(v.asObj());
+                    if (sp->isKeyword || !sp->value.isInstance()) continue;
+                    auto [unpackMethod, unpackOwner] = findDunder(sp->value, "__unpack__");
+                    if (!unpackMethod || !unpackMethod->isBytecode()) continue;
+                    int depth = -1;
+                    frame->ip = ip;
+                    if (scheduleProtocolDunder(sp->value, unpackMethod, unpackOwner, {}, -1,
+                                               ProtocolContinuation::UnpackSpread,
+                                               depth, op_ip, -1, 1, 0, sp)) {
+                        frame = &frames[depth];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
+                        goto build_list_suspended;
+                    }
+                }
+                {
+                    ObjList* list = GcHeap::get().allocate<ObjList>();
+                    getReg(a) = Value(list); // ★ 立即 Root 防止 GC 误杀
+                    for (int i = 0; i < c; ++i) {
+                        Value v = getReg(b + i);
+                        if (v.isSpread()) {
+                            auto* sp = static_cast<ObjSpread*>(v.asObj());
+                            if (sp->isKeyword) JC2_THROW(TypeError, "keyword spread not allowed in list literal.");
+                            helpers::spreadPositional(sp->value, list->vec);
+                        } else {
+                            list->vec.push_back(v);
+                        }
+                    }
+                }
+                break;
+            build_list_suspended:
+                break;
+            }
+            case OpCode::BUILD_DICT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                ObjDict* dict = GcHeap::get().allocate<ObjDict>();
+                getReg(a) = Value(dict); // ★ 立即 Root 防止 GC 误杀
+                std::vector<Value> insKeys;
+                std::vector<Value> insVals;
+                for (int i = 0; i < c; ++i) {
+                    Value k = getReg(b + i * 2);
+                    Value v = getReg(b + i * 2 + 1);
+                    if (k.isSpread()) {
+                        // ★ rest entry：v 是 dict 或带 __mapping__ 的实例
+                        auto* sp = static_cast<ObjSpread*>(k.asObj());
+                        if (!sp->isKeyword) JC2_THROW(TypeError, "positional spread not allowed in dict literal.");
+                        Value kwDictVal = v;
+                        std::unique_ptr<GcValueGuard> upGuard;
+                        if (!kwDictVal.isObjType(ObjType::DICT)) {
+                            if (!kwDictVal.isInstance()) JC2_THROW(TypeError, "dict spread expects a dict or an instance with __mapping__().");
+                            auto [upMethod, upOwner] = findDunder(kwDictVal, "__mapping__");
+                            if (!upMethod) JC2_THROW(TypeError, "dict spread expects a dict or an instance with __mapping__().");
+                            if (suppressMappingOp == op_ip) {
+                                suppressMappingOp = -1;
+                            } else {
+                                if (upMethod->isBytecode()) {
+                                    int depth = -1;
+                                    int dst = b + i * 2 + 1;
+                                    frame->ip = ip;
+                                    if (scheduleProtocolDunder(kwDictVal, upMethod, upOwner, {}, dst,
+                                                               ProtocolContinuation::MappingRetry,
+                                                               depth, op_ip, dst)) {
+                                        frame = &frames[depth];
+                                        chunk = frame->chunk;
+                                        code = chunk->code.data();
+                                        frameRegs = &registers[frame->registerBase];
+                                        ip = frame->ip;
+                                        break;
+                                    }
+                                }
+                                kwDictVal = callDunder(kwDictVal, upMethod, upOwner, {});
+                                if (!kwDictVal.isObjType(ObjType::DICT)) JC2_THROW(TypeError, "__mapping__() must return a dict for dict spread.");
+                                upGuard = std::make_unique<GcValueGuard>(kwDictVal);
+                            }
+                        }
+                        for (const auto& [kk, vv] : static_cast<ObjDict*>(kwDictVal.asObj())->entries()) {
+                            insKeys.push_back(kk); insVals.push_back(vv);
+                        }
+                    } else {
+                        insKeys.push_back(k); insVals.push_back(v);
+                    }
+                }
+                {
+                    auto insertOp = makeContainerInsertOperation(false, Value(dict), insKeys, insVals);
+                    if (insertOp) {
+                        insertOp->resumeIp = ip;
+                        insertOp->sinkRegister = -1;
+                        frame->operation = std::move(insertOp);
+                        break;
+                    }
+                    for (size_t ii = 0; ii < insKeys.size(); ++ii) dict->set(insKeys[ii], insVals[ii]);
+                }
+                break;
+            }
+            case OpCode::BUILD_SET: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                for (int i = 0; i < c; ++i) {
+                    Value v = getReg(b + i);
+                    if (!v.isSpread()) continue;
+                    auto* sp = static_cast<ObjSpread*>(v.asObj());
+                    if (sp->isKeyword || !sp->value.isInstance()) continue;
+                    auto [unpackMethod, unpackOwner] = findDunder(sp->value, "__unpack__");
+                    if (!unpackMethod || !unpackMethod->isBytecode()) continue;
+                    int depth = -1;
+                    frame->ip = ip;
+                    if (scheduleProtocolDunder(sp->value, unpackMethod, unpackOwner, {}, -1,
+                                               ProtocolContinuation::UnpackSpread,
+                                               depth, op_ip, -1, 1, 0, sp)) {
+                        frame = &frames[depth];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
+                        goto build_set_suspended;
+                    }
+                }
+                {
+                    ObjSet* set = GcHeap::get().allocate<ObjSet>();
+                    getReg(a) = Value(set); // ★ 立即 Root 防止 GC 误杀
+                    std::vector<Value> keys;
+                    for (int i = 0; i < c; ++i) {
+                        Value v = getReg(b + i);
+                        if (v.isSpread()) {
+                            auto* sp = static_cast<ObjSpread*>(v.asObj());
+                            if (sp->isKeyword) JC2_THROW(TypeError, "keyword spread not allowed in set literal.");
+                            std::vector<Value> tmp;
+                            helpers::spreadPositional(sp->value, tmp);
+                            for (auto& e : tmp) keys.push_back(e);
+                        } else {
+                            keys.push_back(v);
+                        }
+                    }
+                    auto insertOp = makeContainerInsertOperation(true, Value(set), keys, {});
+                    if (insertOp) {
+                        insertOp->resumeIp = ip;
+                        insertOp->sinkRegister = -1;
+                        frame->operation = std::move(insertOp);
+                        break;
+                    }
+                    for (auto& e : keys) set->add(e);
+                }
+                break;
+            build_set_suspended:
+                break;
+            }
+            case OpCode::BUILD_MATRIX: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const auto& shape = chunk->matrixShapes.data()[c];
+                uint16_t rows = shape.rows;
+                const std::vector<uint16_t>& rowCols = shape.rowCols;
+
+                int total = 0;
+                for (uint16_t cols : rowCols) total += cols;
+
+                std::vector<Value> cells;
+                cells.reserve(static_cast<size_t>(total));
+                for (int ii = 0; ii < total; ++ii) cells.push_back(getReg(b + ii));
+                getReg(a) = buildMatrixValue(cells, rows, rowCols);
+                break;
+            }
+            case OpCode::LIST_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value(GcHeap::get().allocate<ObjList>());
+                break;
+            }
+            case OpCode::LIST_APPEND: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value& listVal = getReg(a);
+                if (listVal.isObjType(ObjType::LIST)) {
+                    Value v = getReg(b);
+                    if (v.isSpread()) {
+                        auto* sp = static_cast<ObjSpread*>(v.asObj());
+                        if (sp->isKeyword) JC2_THROW(TypeError, "keyword spread not allowed in list literal.");
+                        if (sp->value.isInstance()) {
+                            auto [unpackMethod, unpackOwner] = findDunder(sp->value, "__unpack__");
+                            if (unpackMethod && unpackMethod->isBytecode()) {
+                                int depth = -1;
+                                frame->ip = ip;
+                                if (scheduleProtocolDunder(sp->value, unpackMethod, unpackOwner, {},
+                                                           -1, ProtocolContinuation::UnpackSpread,
+                                                           depth, op_ip, -1, 1, 0, sp)) {
+                                    frame = &frames[depth];
+                                    chunk = frame->chunk;
+                                    code = chunk->code.data();
+                                    frameRegs = &registers[frame->registerBase];
+                                    ip = frame->ip;
+                                    break;
+                                }
+                            }
+                        }
+                        helpers::spreadPositional(sp->value, static_cast<ObjList*>(listVal.asObj())->mut());
+                    } else {
+                        static_cast<ObjList*>(listVal.asObj())->mut().push_back(v);
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "LIST_APPEND target is not a list.");
+                }
+                break;
+            }
+            case OpCode::SET_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value(GcHeap::get().allocate<ObjSet>());
+                break;
+            }
+            case OpCode::SET_APPEND: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value& setVal = getReg(a);
+                if (setVal.isObjType(ObjType::SET)) {
+                    Value v = getReg(b);
+                    if (v.isSpread()) {
+                        auto* sp = static_cast<ObjSpread*>(v.asObj());
+                        if (sp->isKeyword) JC2_THROW(TypeError, "keyword spread not allowed in set literal.");
+                        if (sp->value.isInstance()) {
+                            auto [unpackMethod, unpackOwner] = findDunder(sp->value, "__unpack__");
+                            if (unpackMethod && unpackMethod->isBytecode()) {
+                                int depth = -1;
+                                frame->ip = ip;
+                                if (scheduleProtocolDunder(sp->value, unpackMethod, unpackOwner, {},
+                                                           -1, ProtocolContinuation::UnpackSpread,
+                                                           depth, op_ip, -1, 1, 0, sp)) {
+                                    frame = &frames[depth];
+                                    chunk = frame->chunk;
+                                    code = chunk->code.data();
+                                    frameRegs = &registers[frame->registerBase];
+                                    ip = frame->ip;
+                                    break;
+                                }
+                            }
+                        }
+                        std::vector<Value> spreadValues;
+                        helpers::spreadPositional(sp->value, spreadValues);
+                        for (const auto& item : spreadValues) static_cast<ObjSet*>(setVal.asObj())->add(item);
+                    } else {
+                        auto* targetSet = static_cast<ObjSet*>(setVal.asObj());
+                        if (lookupNeedsContinuation(LookupContainer::Set, setVal, v)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, LookupContainer::Set, setVal, v, Value::none(),
+                                                LookupMode::Insert, false, -1, ip);
+                            break;
+                        }
+                        targetSet->add(v);
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "SET_APPEND target is not a set.");
+                }
+                break;
+            }
+            case OpCode::DICT_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value(GcHeap::get().allocate<ObjDict>());
+                break;
+            }
+            case OpCode::DICT_APPEND: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                Value& dictVal = getReg(a);
+                if (dictVal.isObjType(ObjType::DICT)) {
+                    static_cast<ObjDict*>(dictVal.asObj())->set(getReg(b), getReg(c));
+                } else {
+                    JC2_THROW(RuntimeError, "DICT_APPEND target is not a dict.");
+                }
+                break;
+            }
+            case OpCode::STRINGIFY: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value v = getReg(b);
+                if (v.isString()) {
+                    getReg(a) = v;
+                } else {
+                    auto [d, owner] = findDunder(v, DUNDER_STR);
+                    if (d) {
+                        if (scheduleDunderFrame(v, d, owner, {}, a, ProtocolContinuation::None)) break;
+                        getReg(a) = callDunder(v, d, owner, {});
+                    } else {
+                        std::ostringstream oss;
+                        if (v.isUninit()) oss << "Uninitialized";
+                        else oss << v;
+                        getReg(a) = Value(oss.str());
+                    }
+                }
+                break;
+            }
+            case OpCode::CONCAT_STRINGS: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                bool allStrings = true;
+                size_t totalLen = 0;
+                for (int i = 0; i < c; ++i) {
+                    Value& v = getReg(b + i);
+                    if (v.isString()) {
+                        totalLen += v.asString().size();
+                    } else {
+                        allStrings = false;
+                        break;
+                    }
+                }
+                
+                std::string result;
+                if (allStrings) {
+                    result.reserve(totalLen);
+                    for (int i = 0; i < c; ++i) {
+                        result += getReg(b + i).asString();
+                    }
+                } else {
+                    for (int i = 0; i < c; ++i) {
+                        Value& v = getReg(b + i);
+                        if (v.isString()) {
+                            result += v.asString();
+                        } else {
+                            std::ostringstream oss;
+                            if (v.isUninit()) oss << "Uninitialized";
+                            else oss << v;
+                            result += oss.str();
+                        }
+                    }
+                }
+                getReg(a) = Value(result);
+                break;
+            }
+            case OpCode::SET_KW_ARGC: {
+                pendingKwArgc = ax;
+                break;
+            }
+            case OpCode::FORMAT_STRING: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const std::string& spec = chunk->constants.data()[c].asString();
+                Value val = getReg(b);
+                getReg(a) = Value(applyFormatSpec(val, spec));
+                break;
+            }
+            case OpCode::INDEX_GET: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                bool noThrow = (c & 0x80) != 0;
+                int dims = c & 0x7F;
+                
+                Value obj = getReg(b);
+                std::vector<Value> args;
+                args.reserve(dims);
+                for (int i = 0; i < dims; ++i) {
+                    args.push_back(getReg(b + 1 + i));
+                }
+
+                Value result;
+
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    auto [getitemMethod, owner] = findDunder(obj, DUNDER_GETITEM);
+                    if (getitemMethod) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        ProtocolContinuation continuation = noThrow
+                            ? ProtocolContinuation::GetItemNoThrow
+                            : ProtocolContinuation::None;
+                        if (scheduleProtocolDunder(obj, getitemMethod, owner, args, a,
+                                                   continuation, depth, -1, a)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                        try {
+                            result = callDunder(obj, getitemMethod, owner, args);
+                        } catch (...) {
+                            if (noThrow) result = Value::uninit();
+                            else throw;
+                        }
+                        getReg(a) = result;
+                        break;
+                    }
+                    if (dims == 1 && args[0].isString()) {
+                        std::string keyStr = args[0].asString();
+                        if (isReservedInternalName(keyStr)) {
+                            if (noThrow) result = Value::uninit();
+                            else errAccessPrivateDynamic();
+                            getReg(a) = result;
+                            break;
+                        }
+                        ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                        bool foundPrivate = false;
+                        if (ctxOwner) {
+                            Value* pv = nullptr; PropFlags pdesc;
+                            if (inst->ownStoragePrivate(ctxOwner, keyStr, pv, pdesc)) {
+                                result = *pv;
+                                foundPrivate = true;
+                            }
+                        }
+                        if (!foundPrivate) {
+                            const PropFlags pdesc = inst->propFlags(keyStr);
+                            if (inst->ownHas(keyStr) && !inst->propFlags(keyStr).is_local) {result = *inst->ownGet(keyStr);}
+ else {
+                                if (noThrow) result = Value::uninit();
+                                else JC2_THROW(RuntimeError, "Property '" + keyStr + "' not found.");
+                            }
+                        }
+                        getReg(a) = result;
+                        break;
+                    } else {
+                        if (noThrow) { getReg(a) = Value::uninit(); break; }
+                        JC2_THROW(TypeError, "Instance does not support this indexing. Implement __getitem__.");
+                    }
+                }
+
+                if (dims == 1) {
+                    Value idx = args[0];
+                    if (obj.isObjType(ObjType::LIST)) {
+                        auto list = static_cast<ObjList*>(obj.asObj());
+                        auto range = idx.parseIndex(static_cast<int>(list->vec.size()), noThrow);
+                        if (!range.isSlice && range.scalarIdx == -1) result = Value::uninit();
+                        else if (!range.isSlice) result = list->vec[range.scalarIdx];
+                        else {
+                            ObjList* resList = GcHeap::get().allocate<ObjList>();
+                            resList->vec.reserve(range.sliceInfo.count);
+                            for (int i = 0; i < range.sliceInfo.count; ++i) {
+                                resList->vec.push_back(list->vec[range.sliceInfo.start + i * range.sliceInfo.step]);
+                            }
+                            result = Value(resList);
+                        }
+                    } else if (obj.isString()) {
+                        ObjString* objStr = obj.asObjString();
+                        auto range = idx.parseIndex(static_cast<int>(objStr->charLength), noThrow);
+                        if (!range.isSlice && range.scalarIdx == -1) result = Value::uninit();
+                        else if (!range.isSlice) {
+                            if (objStr->isAscii) {
+                                char c_str[2] = { objStr->str[range.scalarIdx], '\0' };
+                                result = Value(c_str);
+                            } else {
+                                result = Value(utf8::substring(objStr->str, range.scalarIdx, 1, objStr->isAscii));
+                            }
+                        } else {
+                            std::string resStr;
+                            if (objStr->isAscii) {
+                                resStr.reserve(range.sliceInfo.count);
+                                for (int i = 0; i < range.sliceInfo.count; ++i) {
+                                    resStr += objStr->str[range.sliceInfo.start + i * range.sliceInfo.step];
+                                }
+                            } else {
+                                for (int i = 0; i < range.sliceInfo.count; ++i) {
+                                    resStr += utf8::substring(objStr->str, range.sliceInfo.start + i * range.sliceInfo.step, 1, false);
+                                }
+                            }
+                            result = Value(resStr);
+                        }
+                    } else if (obj.isObjType(ObjType::REAL_MATRIX) || obj.isObjType(ObjType::COMPLEX_MATRIX) || obj.isObjType(ObjType::SYM_MATRIX)) {
+                        auto processMatGet = [&](const auto& m) -> Value {
+                            using MatType = std::decay_t<decltype(m)>;
+                            int n = m.getCols();
+                            auto range = idx.parseIndex(n, noThrow);
+                            if (!range.isSlice && range.scalarIdx == -1) return Value::uninit();
+                            
+                            if (!range.isSlice) {
+                                // 列优先：A[i] 返回第 i 列（M×1）
+                                using ElemType = std::decay_t<decltype(m(0,0))>;
+                                std::vector<ElemType> col(m.getRows());
+                                for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, range.scalarIdx);
+                                return Value(MatType(m.getRows(), 1, col));
+                            } else {
+                                // 切片：列切片（M×count）
+                                return Value(m.view(0, 1, m.getRows(), range.sliceInfo.start, range.sliceInfo.step, range.sliceInfo.count));
+                            }
+                        };
+                        try {
+                            if (obj.isObjType(ObjType::REAL_MATRIX)) result = processMatGet(static_cast<ObjRealMatrix*>(obj.asObj())->mat);
+                            else if (obj.isObjType(ObjType::COMPLEX_MATRIX)) result = processMatGet(static_cast<ObjComplexMatrix*>(obj.asObj())->mat);
+                            else result = processMatGet(static_cast<ObjSymMatrix*>(obj.asObj())->mat);
+                        } catch (...) {
+                            throw;
+                        }
+                    } else if (obj.isObjType(ObjType::DICT)) {
+                        if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
+                        auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (lookupNeedsContinuation(LookupContainer::Dict, obj, idx)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, LookupContainer::Dict, obj, idx, Value::none(),
+                                                LookupMode::Find, noThrow, a, ip);
+                            break;
+                        }
+                        auto it = dict->keyMap.find(idx);
+                        if (it == dict->keyMap.end()) {
+                            if (noThrow) result = Value::uninit();
+                            else JC2_THROW(RuntimeError, "Key '" + idx.toRepr() + "' not found.");
+                        } else {
+                            result = dict->values[it->second];
+                        }
+                    } else if (obj.isObjType(ObjType::NAMESPACE)) {
+                        auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                        if (!idx.isString()) {
+                            if (noThrow) result = Value::uninit();
+                            else JC2_THROW(RuntimeError, "Namespace keys must be strings.");
+                        } else {
+                            std::string key = idx.asString();
+                            auto it = ns->fields.find(key);
+                            if (it == ns->fields.end()) {
+                                if (noThrow) result = Value::uninit();
+                                else JC2_THROW(RuntimeError, "Key '" + key + "' not found in namespace.");
+                            } else {
+                                result = *(it->second.upval->location);
+                            }
+                        }
+                    } else if (obj.isClass()) {
+                        auto cls = static_cast<ObjClass*>(obj.asObj());
+                        if (!idx.isString()) {
+                            if (noThrow) result = Value::uninit();
+                            else JC2_THROW(RuntimeError, "Class static field keys must be strings.");
+                        } else {
+                            std::string key = idx.asString();
+                            if (isReservedInternalName(key)) {
+                                if (noThrow) result = Value::uninit();
+                                else errAccessPrivateDynamic();
+                            } else {
+                                bool foundStatic = false;
+                                ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                                if (ctxOwner) {
+                                    const PropertyDescriptor* pd = ctxOwner->ownPrivate(key);
+                                    if (pd) {
+                                        if (pd->val.isFunctionClosure()) {
+                                            auto rawMethod = pd->val.asFunction();
+                                            result = Value(rawMethod);
+                                        } else {
+                                            result = pd->val;
+                                        }
+                                        foundStatic = true;
+                                    }
+                                }
+                                if (!foundStatic) {
+                                    auto c_cls = cls;
+                                    while (c_cls) {
+                                        auto it = c_cls->properties.find(key);
+                                        if (it != c_cls->properties.end() && !it->second.is_local) {
+                                            if (it->second.val.isFunctionClosure()) {
+                                                auto rawMethod = it->second.val.asFunction();
+                                                result = Value(rawMethod);
+                                            } else {
+                                                result = it->second.val;
+                                            }
+                                            foundStatic = true;
+                                            break;
+                                        }
+                                        c_cls = c_cls->parent;
+                                    }
+                                }
+                                if (!foundStatic) {
+                                    if (noThrow) result = Value::uninit();
+                                    else JC2_THROW(RuntimeError, "Static field '" + key + "' not found in class.");
+                                }
+                            }
+                        }
+                    } else if (obj.isSlice()) {
+                        if (!idx.isString()) {
+                            if (noThrow) result = Value::uninit();
+                            else JC2_THROW(RuntimeError, "Slice properties must be accessed with string keys.");
+                        } else {
+                            Value prop = obj.asSlice()->getProperty(idx.asString());
+                            if (prop.isUninit()) {
+                                if (noThrow) result = Value::uninit();
+                                else JC2_THROW(RuntimeError, "Property '" + idx.asString() + "' not found on slice.");
+                            } else {
+                                result = prop;
+                            }
+                        }
+                    } else {
+                        if (noThrow) result = Value::uninit();
+                        else JC2_THROW(RuntimeError, "Unsupported 1D index get.");
+                    }
+                } else if (dims == 2) {
+                    Value rowIdx = args[0];
+                    Value colIdx = args[1];
+                    if (obj.isObjType(ObjType::REAL_MATRIX) || obj.isObjType(ObjType::COMPLEX_MATRIX) || obj.isObjType(ObjType::SYM_MATRIX)) {
+                        auto processMatGet2D = [&](const auto& m) -> Value {
+                            auto rRange = rowIdx.parseIndex(m.getRows(), noThrow);
+                            auto cRange = colIdx.parseIndex(m.getCols(), noThrow);
+                            
+                            if ((!rRange.isSlice && rRange.scalarIdx == -1) || (!cRange.isSlice && cRange.scalarIdx == -1)) return Value::uninit();
+                            
+                            if (!rRange.isSlice && !cRange.isSlice) {
+                                return Value(m(rRange.scalarIdx, cRange.scalarIdx));
+                            } else if (!rRange.isSlice && cRange.isSlice) {
+                                return Value(m.view(rRange.scalarIdx, 1, 1, cRange.sliceInfo.start, cRange.sliceInfo.step, cRange.sliceInfo.count));
+                            } else if (rRange.isSlice && !cRange.isSlice) {
+                                return Value(m.view(rRange.sliceInfo.start, rRange.sliceInfo.step, rRange.sliceInfo.count, cRange.scalarIdx, 1, 1));
+                            } else {
+                                return Value(m.view(rRange.sliceInfo.start, rRange.sliceInfo.step, rRange.sliceInfo.count, cRange.sliceInfo.start, cRange.sliceInfo.step, cRange.sliceInfo.count));
+                            }
+                        };
+                        try {
+                            if (obj.isObjType(ObjType::REAL_MATRIX)) result = processMatGet2D(static_cast<ObjRealMatrix*>(obj.asObj())->mat);
+                            else if (obj.isObjType(ObjType::COMPLEX_MATRIX)) result = processMatGet2D(static_cast<ObjComplexMatrix*>(obj.asObj())->mat);
+                            else result = processMatGet2D(static_cast<ObjSymMatrix*>(obj.asObj())->mat);
+                        } catch (...) {
+                            throw;
+                        }
+                    } else {
+                        if (noThrow) result = Value::uninit();
+                        else JC2_THROW(RuntimeError, "Unsupported 2D index get.");
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Unsupported index dimensionality.");
+                }
+                getReg(a) = result;
+                break;
+            }
+            case OpCode::INDEX_SET: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                int dims = c;
+                Value obj = getReg(a);
+                Value val = getReg(a + c + 1);
+                
+                std::vector<Value> args;
+                args.reserve(dims);
+                for (int i = 0; i < dims; ++i) {
+                    args.push_back(getReg(a + 1 + i));
+                }
+
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    inst->checkModify();
+                    auto [setitemMethod, owner] = findDunder(obj, DUNDER_SETITEM);
+                    if (setitemMethod) {
+                        args.push_back(val);
+                        if (scheduleDunderFrame(obj, setitemMethod, owner, args, -1,
+                                                ProtocolContinuation::None)) break;
+                        callDunder(obj, setitemMethod, owner, args);
+                        break;
+                    }
+                    if (dims == 1 && args[0].isString()) {
+                        std::string keyStr = args[0].asString();
+                        if (isReservedInternalName(keyStr)) {
+                            errAccessPrivateDynamic();
+                        }
+                        ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                        bool foundPrivate = false;
+                        if (ctxOwner) {
+                            Value* pv = nullptr; PropFlags pdesc;
+                            if (inst->ownStoragePrivate(ctxOwner, keyStr, pv, pdesc)) {
+                                if (pdesc.is_const) JC2_THROW(RuntimeError, "Cannot modify const private property '" + keyStr + "'.");
+                                invalidateJITOnContainerReplace(*pv, val);
+                                *pv = val;
+                                foundPrivate = true;
+                            }
+                        }
+                        if (!foundPrivate) {
+                            Value oldVal = Value::none();
+                            const PropFlags pdesc = inst->propFlags(keyStr);
+                            if (inst->ownHas(keyStr)) {oldVal = *inst->ownGet(keyStr);}
+
+                            invalidateJITOnContainerReplace(oldVal, val);
+                            inst->setProperty(keyStr, val);
+                        }
+                        break;
+                    } else {
+                        JC2_THROW(TypeError, "Instance does not support this indexing. Implement __setitem__.");
+                    }
+                }
+
+                if (dims == 1) {
+                    Value idx = args[0];
+                    if (obj.isObjType(ObjType::LIST)) {
+                        auto list = static_cast<ObjList*>(obj.asObj());
+                        auto range = idx.parseIndex(static_cast<int>(list->vec.size()), false);
+                        if (!range.isSlice) {
+                            invalidateJITOnContainerReplace(list->vec[range.scalarIdx], val);
+                            list->mut()[range.scalarIdx] = val;
+                        } else {
+                            if (val.isObjType(ObjType::LIST)) {
+                                const auto& srcL = static_cast<ObjList*>(val.asObj())->vec;
+                                if (static_cast<int>(srcL.size()) != range.sliceInfo.count) JC2_THROW(RuntimeError, "Slice assignment size mismatch.");
+                                for (int k = 0; k < range.sliceInfo.count; ++k) list->mut()[range.sliceInfo.start + k * range.sliceInfo.step] = srcL[k];
+                            } else {
+                                for (int i = 0; i < range.sliceInfo.count; ++i) list->mut()[range.sliceInfo.start + i * range.sliceInfo.step] = val;
+                            }
+                        }
+                    } else if (obj.isObjType(ObjType::REAL_MATRIX) || obj.isObjType(ObjType::COMPLEX_MATRIX) || obj.isObjType(ObjType::SYM_MATRIX)) {
+                        errMatImmutableSetItem();
+                    } else if (obj.isObjType(ObjType::DICT)) {
+                        if (idx.isSlice()) JC2_THROW(TypeError, "Dict does not support slice indexing.");
+                        auto dict = static_cast<ObjDict*>(obj.asObj());
+                        if (lookupNeedsContinuation(LookupContainer::Dict, obj, idx)) {
+                            frame->ip = ip;
+                            startKeyLookupFrame(frame, LookupContainer::Dict, obj, idx, val,
+                                                LookupMode::Insert, false, -1, ip);
+                            break;
+                        }
+                        Value oldVal = Value::none();
+                        auto dit = dict->keyMap.find(idx);
+                        if (dit != dict->keyMap.end()) oldVal = dict->values[dit->second];
+                        invalidateJITOnContainerReplace(oldVal, val);
+                        dict->set(idx, val);
+                    } else if (obj.isObjType(ObjType::NAMESPACE)) {
+                        auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                        if (!idx.isString()) JC2_THROW(RuntimeError, "Namespace keys must be strings.");
+                        std::string key = idx.asString();
+                        Value oldVal = Value::none();
+                        auto nsIt = ns->fields.find(key);
+                        if (nsIt != ns->fields.end()) oldVal = *(nsIt->second.upval->location);
+                        invalidateJITOnContainerReplace(oldVal, val);
+                        ns->setField(key, val);
+                    } else if (obj.isClass()) {
+                        auto cls = static_cast<ObjClass*>(obj.asObj());
+                        if (!idx.isString()) JC2_THROW(RuntimeError, "Class static field keys must be strings.");
+                        std::string key = idx.asString();
+                        if (isReservedInternalName(key)) {
+                            errAccessPrivateDynamic();
+                        }
+                        
+                        bool found = false;
+                        ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                        if (ctxOwner) {
+                            PropertyDescriptor* pd = ctxOwner->ownPrivateMut(key);
+                            if (pd) {
+                                if (pd->is_const) JC2_THROW(RuntimeError, "Cannot modify const private static property '" + key + "'.");
+                                invalidateJITOnContainerReplace(pd->val, val);
+                                pd->val = val;
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            auto c_cls = cls;
+                            while (c_cls) {
+                                auto it = c_cls->properties.find(key);
+                                if (it != c_cls->properties.end() && it->second.is_field_decl) {
+                                    // 字段声明不是类成员：类上的赋值照旧新建一个 static（§2.6）
+                                    c_cls = c_cls->parent;
+                                    continue;
+                                }
+                                if (it != c_cls->properties.end()) {
+                                    // ★ 类定义完成后模板冻结（§2.8）：类上的赋值碰不到实例方法模板
+                                    // 统一写规则（§2.6）：实例方法模板住另一张表，这里只会看到 static
+                                    if (!it->second.is_static) JC2_THROW(RuntimeError, "Internal: class write resolved into the member table.");
+                                    if (it->second.is_local) {
+                                        if (c_cls == cls) JC2_THROW(RuntimeError, "Cannot modify private static property '" + key + "'.");
+                                        break;
+                                    }
+                                    if (it->second.is_const) JC2_THROW(RuntimeError, "Cannot modify const static property '" + key + "'.");
+                                    invalidateJITOnContainerReplace(it->second.val, val);
+                                    it->second.val = val;
+                                    found = true;
+                                    break;
+                                }
+                                c_cls = c_cls->parent;
+                            }
+                        }
+                        if (!found) {
+                            invalidateJITOnContainerReplace(Value::none(), val);
+                            if (cls) cls->properties[key] = { val, false, false, false, true };
+                        }
+                    } else {
+                        JC2_THROW(RuntimeError, "Unsupported 1D index set.");
+                    }
+                } else if (dims == 2) {
+                    Value rowIdx = args[0];
+                    Value colIdx = args[1];
+                    if (obj.isObjType(ObjType::REAL_MATRIX) || obj.isObjType(ObjType::COMPLEX_MATRIX) || obj.isObjType(ObjType::SYM_MATRIX)) {
+                        errMatImmutableSetElement();
+                    } else {
+                        JC2_THROW(RuntimeError, "Unsupported 2D index set.");
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Unsupported index dimensionality.");
+                }
+                break;
+            }
+            case OpCode::ITER_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                uint8_t destructFlag = static_cast<uint8_t>(c);
+                Value iterable = getReg(b);
+
+                if (iterable.isInstance()) {
+                    auto [method, owner] = findDunder(iterable, DUNDER_ITER);
+                    if (method) {
+                        if (method->isBytecode()) {
+                            int depth = -1;
+                            frame->ip = ip;
+                            if (scheduleProtocolDunder(iterable, method, owner, {}, -1,
+                                                       ProtocolContinuation::IterInit, depth,
+                                                       -1, a)) {
+                                frame = &frames[depth];
+                                chunk = frame->chunk;
+                                code = chunk->code.data();
+                                frameRegs = &registers[frame->registerBase];
+                                ip = frame->ip;
+                                break;
+                            }
+                        }
+                        Value iterObj = callDunder(iterable, method, owner, {});
+                        getReg(a) = makeIteratorState(iterObj);
+                        break;
+                    }
+                }
+                
+                if (iterable.isTask()) {
+                    getReg(a) = taskIteratorInit(static_cast<ObjTask*>(iterable.asObj()));
+                    break;
+                }
+
+                if (iterable.isObjType(ObjType::LIST)) {
+                    // Snapshot at loop entry: appending inside the loop must
+                    // not extend the iteration.
+                    ObjList* snapshot = GcHeap::get().allocate<ObjList>();
+                    GcObjGuard snapshotGuard(snapshot);
+                    snapshot->vec = static_cast<ObjList*>(iterable.asObj())->vec;
+                    snapshot->is_frozen = true;
+                    ObjList* state = GcHeap::get().allocate<ObjList>();
+                    state->vec.push_back(Value(snapshot));
+                    state->vec.push_back(Value::fromInt32(0));
+                    getReg(a) = Value(state);
+                    break;
+                }
+
+                if (iterable.isString() ||
+                    iterable.isObjType(ObjType::REAL_MATRIX) || iterable.isObjType(ObjType::COMPLEX_MATRIX) ||
+                    iterable.isObjType(ObjType::SYM_MATRIX)) {
+                    ObjList* state = GcHeap::get().allocate<ObjList>();
+                    state->vec.push_back(iterable);
+                    state->vec.push_back(Value::fromInt32(0));
+                    getReg(a) = Value(state);
+                    break;
+                }
+                
+                ObjList* elements = GcHeap::get().allocate<ObjList>();
+                getReg(a) = Value(elements); // ★ 立即 Root 防止 GC 误杀
+                
+                if (iterable.isObjType(ObjType::DICT)) {
+                    const auto* d = static_cast<ObjDict*>(iterable.asObj());
+                    if (destructFlag) {
+                        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i); const Value& val = d->values[_i];
+                            ObjList* pair = GcHeap::get().allocate<ObjList>();
+                            pair->vec.push_back(key);
+                            pair->vec.push_back(val);
+                            pair->is_frozen = true;
+                            elements->vec.push_back(Value(pair));
+                        }
+                    } else {
+                        for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i);
+                            elements->vec.push_back(key);
+                        }
+                    }
+                } else if (iterable.isObjType(ObjType::NAMESPACE)) {
+                    const auto* ns = static_cast<ObjNamespace*>(iterable.asObj());
+                    if (destructFlag) {
+                        for (const auto& [key, field] : ns->fields) {
+                            ObjList* pair = GcHeap::get().allocate<ObjList>();
+                            pair->vec.push_back(Value(key));
+                            pair->vec.push_back(*(field.upval->location));
+                            pair->is_frozen = true;
+                            elements->vec.push_back(Value(pair));
+                        }
+                    } else {
+                        for (const auto& [key, field] : ns->fields) {
+                            elements->vec.push_back(Value(key));
+                        }
+                    }
+                } else if (iterable.isClass()) {
+                    const auto* cls = static_cast<ObjClass*>(iterable.asObj());
+                    std::unordered_set<std::string> seen;
+                    while (cls) {
+                        if (destructFlag) {
+                            for (const auto& [key, prop] : cls->properties) {
+                                if (prop.is_local || seen.count(key)) continue;
+                                if (isReservedInternalName(key)) continue;
+                                seen.insert(key);
+                                ObjList* pair = GcHeap::get().allocate<ObjList>();
+                                pair->vec.push_back(Value(key));
+                                pair->vec.push_back(prop.val);
+                                pair->is_frozen = true;
+                                elements->vec.push_back(Value(pair));
+                            }
+                        } else {
+                            for (const auto& [key, prop] : cls->properties) {
+                                if (prop.is_local || seen.count(key)) continue;
+                                if (isReservedInternalName(key)) continue;
+                                seen.insert(key);
+                                elements->vec.push_back(Value(key));
+                            }
+                        }
+                        cls = cls->parent;
+                    }
+                } else if (iterable.isObjType(ObjType::SET)) {
+                    const auto* s = static_cast<ObjSet*>(iterable.asObj());
+                    for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
+                        elements->vec.push_back(val);
+                    }
+                } else if (iterable.isInstance()) {
+                    auto inst = iterable.asInstance();
+                    if (destructFlag) {
+                        inst->ownForEach([&](const std::string& key, const PropertyDescriptor& prop) {
+                        if (prop.is_local) return;
+                        if (isReservedInternalName(key)) return;
+                        ObjList* pair = GcHeap::get().allocate<ObjList>();
+                        pair->vec.push_back(Value(key));
+                        pair->vec.push_back(prop.val);
+                        pair->is_frozen = true;
+                        elements->vec.push_back(Value(pair));
+                    });
+                    } else {
+                        inst->ownForEach([&](const std::string& key, const PropertyDescriptor& prop) {
+                        if (prop.is_local) return;
+                        if (isReservedInternalName(key)) return;
+                        elements->vec.push_back(Value(key));
+                    });
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Cannot iterate over this type.");
+                }
+                
+                ObjList* state = GcHeap::get().allocate<ObjList>();
+                state->vec.push_back(Value(elements));
+                state->vec.push_back(Value::fromInt32(0));
+                getReg(a) = Value(state);
+                break;
+            }
+            case OpCode::ITER_NEXT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                
+                Value& stateVal = getReg(b);
+                
+                auto state = static_cast<ObjList*>(stateVal.asObj());
+                if (!state->vec.empty() && state->vec[0].isTask()) {
+                    getReg(a) = taskIteratorNext(static_cast<ObjTask*>(state->vec[0].asObj()));
+                    break;
+                }
+                if (state->vec.size() >= 2 && state->vec[1].isInt32()) {
+                    Value iterTarget = state->vec[0];
+                    int i = state->vec[1].asInt32();
+                
+                    if (iterTarget.isObjType(ObjType::LIST)) {
+                            const auto& elems = static_cast<ObjList*>(iterTarget.asObj())->vec;
+                            if (i >= static_cast<int>(elems.size())) {
+                                getReg(a) = Value::uninit();
+                            } else {
+                                getReg(a) = elems[i];
+                                state->vec[1] = Value::fromInt32(i + 1);
+                            }
+                            break;
+                        } else if (iterTarget.isString()) {
+                            ObjString* objStr = iterTarget.asObjString();
+                            if (i >= static_cast<int>(objStr->charLength)) {
+                                getReg(a) = Value::uninit();
+                            } else {
+                                if (objStr->isAscii) {
+                                    getReg(a) = Value(std::string(1, objStr->str[i]));
+                                    state->vec[1] = Value::fromInt32(i + 1);
+                                } else {
+                                    int byteOffset = state->vec.size() > 2 ? state->vec[2].asInt32() : 0;
+                                    int charLen = 1;
+                                    unsigned char ch = objStr->str[byteOffset];
+                                    if ((ch & 0xE0) == 0xC0) charLen = 2;
+                                    else if ((ch & 0xF0) == 0xE0) charLen = 3;
+                                    else if ((ch & 0xF8) == 0xF0) charLen = 4;
+                                
+                                    getReg(a) = Value(objStr->str.substr(byteOffset, charLen));
+                                    state->vec[1] = Value::fromInt32(i + 1);
+                                    if (state->vec.size() > 2) state->vec[2] = Value::fromInt32(byteOffset + charLen);
+                                    else state->vec.push_back(Value::fromInt32(byteOffset + charLen));
+                                }
+                            }
+                            break;
+                        } else if (iterTarget.isObjType(ObjType::REAL_MATRIX)) {
+                            const auto& m = static_cast<ObjRealMatrix*>(iterTarget.asObj())->mat;
+                            int len = m.getCols();
+                            if (i >= len) {
+                                getReg(a) = Value::uninit();
+                            } else {
+                                std::vector<double> col(m.getRows());
+                                for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+                                getReg(a) = Value(RealMatrix(m.getRows(), 1, col));
+                                state->vec[1] = Value::fromInt32(i + 1);
+                            }
+                            break;
+                        } else if (iterTarget.isObjType(ObjType::COMPLEX_MATRIX)) {
+                            const auto& m = static_cast<ObjComplexMatrix*>(iterTarget.asObj())->mat;
+                            int len = m.getCols();
+                            if (i >= len) {
+                                getReg(a) = Value::uninit();
+                            } else {
+                                std::vector<Complex> col(m.getRows());
+                                for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+                                getReg(a) = Value(ComplexMatrix(m.getRows(), 1, col));
+                                state->vec[1] = Value::fromInt32(i + 1);
+                            }
+                            break;
+                        } else if (iterTarget.isObjType(ObjType::SYM_MATRIX)) {
+                            const auto& m = static_cast<ObjSymMatrix*>(iterTarget.asObj())->mat;
+                            int len = m.getCols();
+                            if (i >= len) {
+                                getReg(a) = Value::uninit();
+                            } else {
+                                std::vector<SymExpr> col(m.getRows());
+                                for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+                                getReg(a) = Value(SymMatrix(m.getRows(), 1, col));
+                                state->vec[1] = Value::fromInt32(i + 1);
+                            }
+                            break;
+                        }
+                    }
+                
+                Value iterObj = state->vec[0];
+                if (iterObj.isInstance() && iterObj.asInstance()->c_nativeNext) {
+                    getReg(a) = iterObj.asInstance()->c_nativeNext(iterObj.asInstance());
+                } else {
+                    ObjClosure* method = state->vec[1].asFunction();
+                    ObjClass* owner = state->vec.size() > 2 ? static_cast<ObjClass*>(state->vec[2].asObj()) : nullptr;
+                    if (method->isBytecode()) {
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(iterObj, method, owner, {}, a,
+                                                   ProtocolContinuation::Next, depth,
+                                                   -1, a)) {
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            break;
+                        }
+                    }
+                    // ★ `__next__` 抛 StopIteration = 迭代到头（§2.1.1）。只裹这一次调用，
+                    //   循环体（拿到值之后的代码）不在 try 里，用户自己抛的 StopIteration 不会被吞。
+                    bool exhausted = false;
+                    Value nextVal;
+                    try {
+                        nextVal = callDunder(iterObj, method, owner, {});
+                    } catch (const ValueException& ex) {
+                        if (!isStopIteration(ex.val)) throw;
+                        exhausted = true;
+                    } catch (const Jc2Error& ex) {
+                        if (!isStopIteration(ex)) throw;
+                        exhausted = true;
+                    }
+                    if (exhausted) {
+                        getReg(a) = Value::uninit();
+                    } else {
+                        getReg(a) = nextVal;
+                    }
+                }
+                break;
+            }
+            case OpCode::IN: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                Value needle = getReg(b);
+                Value haystack = getReg(c);
+                if (haystack.isObjType(ObjType::DICT) || haystack.isObjType(ObjType::SET)) {
+                    LookupContainer lc = haystack.isObjType(ObjType::DICT) ? LookupContainer::Dict : LookupContainer::Set;
+                    if (lookupNeedsContinuation(lc, haystack, needle)) {
+                        auto lookup = std::make_shared<KeyLookup>(this, lc, haystack, needle, Value::none(), LookupMode::Has, false);
+                        auto lookupOp = std::make_shared<Continuation>();
+                        lookupOp->resume = [lookup](Value in) { return lookup->resume(std::move(in)); };
+                        lookupOp->mark = [lookup]() { lookup->mark(); };
+                        lookupOp->sinkRegister = a;
+                        lookupOp->resumeIp = ip;
+                        frame->operation = std::move(lookupOp);
+                        break;
+                    }
+                }
+                if (haystack.isObjType(ObjType::LIST)) {
+                    auto containsOp = makeListContainsOperation(haystack, needle);
+                    if (containsOp) {
+                        containsOp->sinkRegister = a;
+                        containsOp->resumeIp = ip;
+                        frame->operation = std::move(containsOp);
+                        break;
+                    }
+                }
+
+                bool found = false;
+                
+                if (needle.isString() && haystack.isString()) {
+                    found = haystack.asString().find(needle.asString()) != std::string::npos;
+                } else if (haystack.isObjType(ObjType::LIST)) {
+                    const auto& L = static_cast<ObjList*>(haystack.asObj())->vec;
+                    for (const auto& e : L) {
+                        try {
+                            bool eq = (needle.isString() && e.isString()) ? (needle.asString() == e.asString()) : Value::equals(needle, e);
+                            if (eq) {
+                                found = true;
+                                break;
+                            }
+                        } catch (...) {}
+                    }
+                } else if (haystack.isObjType(ObjType::DICT)) {
+                    auto d = static_cast<ObjDict*>(haystack.asObj());
+                    found = d->keyMap.find(needle) != d->keyMap.end();
+                } else if (haystack.isObjType(ObjType::NAMESPACE)) {
+                    auto ns = static_cast<ObjNamespace*>(haystack.asObj());
+                    if (needle.isString()) {
+                        found = ns->fields.find(needle.asString()) != ns->fields.end();
+                    }
+                } else if (haystack.isClass()) {
+                    auto cls = static_cast<ObjClass*>(haystack.asObj());
+                    if (needle.isString()) {
+                        std::string key = needle.asString();
+                        ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                        if (ctxOwner) {
+                            auto it = ctxOwner->properties.find(key);
+                            if (it != ctxOwner->properties.end() && it->second.is_local) {
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            while (cls) {
+                                const PropertyDescriptor* pit = cls->ownMember(key);
+                                if (pit && !pit->is_local) {
+                                    found = true;
+                                    break;
+                                }
+                                cls = cls->parent;
+                            }
+                        }
+                    } else if (needle.isInstance()) {
+                        // ★ 类/ trait 作为"类型"用时，实例归属判定与 isinstance 同一套语义
+                        //   （trait 组合、祖先链都要算），否则 `B() in A` 会和
+                        //   `isinstance(B(), A)` 给出互相矛盾的答案。
+                        //   注意本文件里解释器 OpCode::IN 与 VM::opIn（JIT callout）各有一份
+                        //   实现，两处必须同步。
+                        found = needle.asInstance()->classDef->conformsTo(cls);
+                    }
+                } else if (haystack.isObjType(ObjType::SET)) {
+                    auto s = static_cast<ObjSet*>(haystack.asObj());
+                    if (lookupNeedsContinuation(LookupContainer::Set, haystack, needle)) {
+                        frame->ip = ip;
+                        startKeyLookupFrame(frame, LookupContainer::Set, haystack, needle, Value::none(),
+                                            LookupMode::Find, false, a, ip);
+                        break;
+                    }
+                    found = s->keys.find(needle) != s->keys.end();
+                } else if (haystack.isObjType(ObjType::REAL_MATRIX)) {
+                    const auto& m = static_cast<ObjRealMatrix*>(haystack.asObj())->mat;
+                    if (needle.isNumber() || needle.isObjType(ObjType::BIGINT) || needle.isObjType(ObjType::FRACTION)) {
+                        double nv = needle.asFloat();
+                        for (int i = 0; i < m.getRows(); ++i) {
+                            for (int j = 0; j < m.getCols(); ++j) {
+                                if (m(i, j) == nv) { found = true; break; }
+                            }
+                            if (found) break;
+                        }
+                    }
+                } else if (haystack.isObjType(ObjType::COMPLEX_MATRIX)) {
+                    const auto& m = static_cast<ObjComplexMatrix*>(haystack.asObj())->mat;
+                    if (needle.isNumber() || needle.isObjType(ObjType::BIGINT) || needle.isObjType(ObjType::FRACTION) || needle.isObjType(ObjType::COMPLEX)) {
+                        Complex nv = needle.asComplex();
+                        for (int i = 0; i < m.getRows(); ++i) {
+                            for (int j = 0; j < m.getCols(); ++j) {
+                                if (m(i, j) == nv) { found = true; break; }
+                            }
+                            if (found) break;
+                        }
+                    }
+                } else if (haystack.isObjType(ObjType::SYM_MATRIX)) {
+                    const auto& m = static_cast<ObjSymMatrix*>(haystack.asObj())->mat;
+                    if (needle.isSymbolic() || needle.isNumber() || needle.isBigInt() || needle.isObjType(ObjType::FRACTION) || needle.isComplex()) {
+                        SymExpr nv = needle.asSymbolic();
+                        for (int i = 0; i < m.getRows(); ++i) {
+                            for (int j = 0; j < m.getCols(); ++j) {
+                                if (m(i, j) == nv) { found = true; break; }
+                            }
+                            if (found) break;
+                        }
+                    }
+                } else if (haystack.isType()) {
+                    auto td = static_cast<ObjTypeDef*>(haystack.asObj());
+                    found = checkValueType(needle, td);  // 包含：needle 是 td 类型的值
+                } else if (haystack.isInstance()) {
+                    auto [method, owner] = findDunder(haystack, DUNDER_CONTAINS);
+                    if (method) {
+                        if (scheduleDunderFrame(haystack, method, owner, {needle}, a,
+                                                ProtocolContinuation::Truthiness)) break;
+                        found = evaluateTruthiness(callDunder(haystack, method, owner, {needle}));
+                    } else {
+                        auto inst = haystack.asInstance();
+                        if (needle.isString()) {
+                            std::string key = needle.asString();
+                            ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                            if (ctxOwner) {
+                                if (inst->hasPrivate(ctxOwner, key)) found = true;
+                            }
+                            if (!found) {
+                                if (inst->ownHas(key) && !inst->propFlags(key).is_local) found = true;
+
+                            }
+                            if (!found) {
+                                auto cls = inst->classDef;
+                                while (cls) {
+                                    auto cit = cls->properties.find(key);
+                                    if (cit != cls->properties.end() && !cit->second.is_local && !cit->second.is_static && cit->second.val.isFunctionClosure()) {
+                                        found = true;
+                                        break;
+                                    }
+                                    cls = cls->parent;
+                                }
+                                if (!found) {
+                                    auto [getattrMethod, getattrOwner] = findDunder(haystack, DUNDER_GETATTR);
+                                    if (getattrMethod) {
+                                        if (getattrMethod->isBytecode()) {
+                                            int depth = -1;
+                                            frame->ip = ip;
+                                            if (scheduleProtocolDunder(haystack, getattrMethod, getattrOwner, {needle}, a,
+                                                                       ProtocolContinuation::HasAttrNoThrow, depth, -1, a)) {
+                                                frame = &frames[depth];
+                                                chunk = frame->chunk;
+                                                code = chunk->code.data();
+                                                frameRegs = &registers[frame->registerBase];
+                                                ip = frame->ip;
+                                                break;
+                                            }
+                                        }
+                                        try {
+                                            callDunder(haystack, getattrMethod, getattrOwner, {needle});
+                                            found = true;
+                                        } catch (...) {
+                                            // Fall through to false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "'in' requires a string, list, dict, set, matrix, or instance.");
+                }
+                
+                getReg(a) = Value(found);
+                break;
+            }
+            case OpCode::TRY_BEGIN: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                ExceptionHandler handler;
+                handler.frameIndex = frameCount - 1;
+                handler.ip = ip + sbx;
+                handler.registerBase = frame->registerBase;
+                handler.silent = (a & 0x80) != 0;
+                handler.errReg = a & 0x7F;
+                handler.deferBase = static_cast<int>(deferStack.size());
+                handler.includeStackDepth = includeNamespaceStack.size();
+                exceptionHandlers.push_back(handler);
+                break;
+            }
+            case OpCode::TRY_END: {
+                if (!exceptionHandlers.empty()) {
+                    exceptionHandlers.pop_back();
+                }
+                break;
+            }
+            case OpCode::THROW: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (silentUnwindActive()) throw SilentUnwind{};
+                Value errVal = getReg(a);
+                frame->ip = ip;
+                errVal = wrapException(nullptr, "Exception", errVal);
+                throw ValueException(errVal);
+            }
+            case OpCode::THROW_TYPED: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                if (silentUnwindActive()) throw SilentUnwind{};
+                Value errVal = getReg(a);
+                Value clsVal = chunk->constants.data()[bx];
+                ObjClass* errCls = clsVal.isClass() ? static_cast<ObjClass*>(clsVal.asObj()) : nullptr;
+                frame->ip = ip;
+                errVal = wrapException(errCls, nullptr, errVal);
+                throw ValueException(errVal);
+            }
+            case OpCode::CLASS: case OpCode::TRAIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
+                const std::string& name = chunk->constants.data()[bx].asString();
+                auto cls = GcHeap::get().allocate<ObjClass>();
+                cls->name = name;
+                cls->isTrait = (op == OpCode::TRAIT);
+                getReg(a) = Value(cls);
+                break;
+            }
+            case OpCode::METHOD:
+            case OpCode::METHOD_PRIVATE:
+            case OpCode::METHOD_CONST:
+            case OpCode::METHOD_PRIVATE_CONST:
+            case OpCode::METHOD_ABSTRACT:
+            case OpCode::METHOD_ABSTRACT_PRIVATE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const std::string& methodName = chunk->constants.data()[b].asString();
+                Value classVal = getReg(a);
+                Value closureVal = getReg(c);
+                
+                if (!classVal.isClass()) JC2_THROW(RuntimeError, "METHOD requires a class.");
+                auto cls = static_cast<ObjClass*>(classVal.asObj());
+                
+                if (closureVal.isFunctionClosure()) {
+                    ObjClosure* fn = closureVal.asFunction();
+                    bool isAbstract = (op == OpCode::METHOD_ABSTRACT || op == OpCode::METHOD_ABSTRACT_PRIVATE);
+                    // ★ 生命周期钩子不占类成员表的键位：init / finalize / 字段初始化器
+                    //   是类的生命周期，不是可继承、可反射的属性。修饰符（local/const）
+                    //   对它们没有意义，这里一律忽略，避免出现"写了 local init 就永远不执行"
+                    //   的静默陷阱。
+                    if (methodName == JC2_USER_INIT_NAME || methodName == "<finalize>" || methodName == JC2_FIELD_INIT_NAME) {
+                        fn->owner_class = cls;
+                        PropertyDescriptor pd{closureVal, false, false, isAbstract};
+                        if (methodName == JC2_USER_INIT_NAME) cls->initFn = pd;
+                        else if (methodName == "<finalize>") cls->finalizeFn = pd;
+                        else cls->fieldInitFn = pd;
+                        break;
+                    }
+                    // ★ 实例方法进 members（模板表），不进 properties（static 域）：
+                    //   `C.名字 = 值` 只写 static 域，写不到模板（§2.6 统一写规则）。
+                    auto& bag = cls->members;
+                    if (op == OpCode::METHOD_PRIVATE || op == OpCode::METHOD_PRIVATE_CONST || op == OpCode::METHOD_ABSTRACT_PRIVATE) {
+                        fn->is_local = true;
+                        fn->owner_class = cls;
+                        // ★ 私有方法进本类的私有表（纯名字）：既不进槽位编号表，也不进
+                        //   ownMembers —— 后者用于 trait 覆盖判定，私有属性按词法各归其主、
+                        //   本来就不参与覆盖。
+                        if (cls) {
+                            cls->privateMembers[methodName] = {closureVal, op == OpCode::METHOD_PRIVATE_CONST, true, isAbstract};
+                        }
+                    } else {
+                        if (cls) {
+                            // ★ 记录定义类：私有属性按词法解析时要用它判断"这段代码属于哪个类"。
+                            //   公开方法历史上不写 owner_class，于是父类方法与子类方法无法区分。
+                            fn->owner_class = cls;
+                            // ★ 子类覆盖从 trait 继承来的默认方法时，签名必须一致
+                            //   （私有方法按词法作用域各归其主，不走这里）
+                            checkTraitDefaultOverride(cls, methodName, fn);
+                            if (methodName.empty() || methodName[0] != '<') cls->internSlot(methodName);
+                            bag[methodName] = {closureVal, op == OpCode::METHOD_CONST, false, isAbstract};
+                            cls->ownMembers.insert(methodName);
+                        }
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Invalid closure type for method.");
+                }
+                break;
+            }
+            case OpCode::INHERIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                
+                Value subClass = getReg(a);
+                Value superClass = getReg(b);
+                
+                if (!subClass.isClass() || !superClass.isClass()) JC2_THROW(RuntimeError, "Inheritance requires two classes.");
+                auto sub = static_cast<ObjClass*>(subClass.asObj());
+                auto sup = static_cast<ObjClass*>(superClass.asObj());
+                if (sup->isTrait)
+                    JC2_THROW(TypeError, "'" + sup->name + "' is a trait; compose it with 'with', not 'extends'.");
+                
+                if (sub) {
+                    sub->parent = sup;
+                    sub->inheritSlotsFrom(sup);   // ★ 父类编号在前
+                }
+                break;
+            }
+            case OpCode::WITH_TRAIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                
+                Value classVal = getReg(a);
+                Value traitVal = getReg(b);
+                if (!classVal.isClass() || !traitVal.isClass()) JC2_THROW(RuntimeError, "WITH_TRAIT requires two classes.");
+                auto cls = static_cast<ObjClass*>(classVal.asObj());
+                auto tr = static_cast<ObjClass*>(traitVal.asObj());
+                if (!tr->isTrait) JC2_THROW(TypeError, "'" + tr->name + "' is not a trait.");
+                applyTrait(cls, tr, cls->ownMembers);
+                cls->inheritSlotsFrom(tr);        // ★ trait 编号随后（自身成员仍然最后）
+                break;
+            }
+            case OpCode::FREEZE_CLASS: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value classVal = getReg(a);
+                if (!classVal.isClass()) JC2_THROW(RuntimeError, "FREEZE_CLASS requires a class.");
+                auto cls = static_cast<ObjClass*>(classVal.asObj());
+                cls->is_frozen = true;
+                break;
+            }
+            case OpCode::GET_PRIVATE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(b);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    ObjClass* owner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                    if (!owner) errAccessPrivateOutsideClass();
+                    ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
+                    
+                    Value* pdv = nullptr; PropFlags pdf;
+                    ObjClass* foundIn = nullptr;
+                    if (VM::findPrivateMember(owner, inst, keyVal.asString(), pdv, pdf, lexical, &foundIn)) {
+                        if (pdv->isFunctionClosure()) {
+                            auto rawMethod = pdv->asFunction();
+                            getReg(a) = Value(rawMethod);
+                        } else {
+                            getReg(a) = *pdv;
+                        }
+                        break;
+                    }
+                    
+                    JC2_THROW(RuntimeError, "Private property '" + keyVal.asString() + "' is not accessible on this receiver.");
+                } else if (obj.isClass()) {
+                    ObjClass* owner = frame->classContext.isClass()
+                        ? static_cast<ObjClass*>(frame->classContext.asObj())
+                        : static_cast<ObjClass*>(obj.asObj());
+                    ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
+                    
+                    Value* pdv = nullptr; PropFlags pdf;
+                    ObjClass* foundIn = nullptr;
+                    if (VM::findPrivateMember(owner, static_cast<ObjInstance*>(nullptr), keyVal.asString(), pdv, pdf, lexical, &foundIn)) {
+                        if (pdv->isFunctionClosure()) {
+                            auto rawMethod = pdv->asFunction();
+                            getReg(a) = Value(rawMethod);
+                        } else {
+                            getReg(a) = *pdv;
+                        }
+                        break;
+                    }
+                    JC2_THROW(RuntimeError, "Private static property '" + keyVal.asString() + "' is not accessible on this receiver.");
+                }
+                JC2_THROW(RuntimeError, "Cannot get private property on this type.");
+            }
+            case OpCode::GET_PROP: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(b);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    const PropFlags pdesc = inst->propFlags(keyVal.asString());
+                    if (inst->ownHas(keyVal.asString()) && !inst->propFlags(keyVal.asString()).is_local) {getReg(a) = *inst->ownGet(keyVal.asString());
+                        break;}
+
+                } else if (obj.isObjType(ObjType::DICT)) {
+                    auto d = static_cast<ObjDict*>(obj.asObj());
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            getReg(a) = d->values[ic.cachedFieldIndex];
+                            break;
+                        }
+                    }
+                    auto it = d->keyMap.find(keyVal);
+                    if (it != d->keyMap.end()) {
+                        getReg(a) = d->values[it->second];
+                        ic.cachedBuiltinType = BuiltinType::DICT;
+                        ic.cachedFieldIndex = static_cast<int>(it->second);
+                        break;
+                    }
+                }
+
+                const std::string& field = keyVal.asString();
+                bool found = false;
+                Value result;
+                
+                BuiltinType objBt = BuiltinType::UNKNOWN;
+                if (obj.isObjType(ObjType::LIST)) objBt = BuiltinType::LIST;
+                else if (obj.isObjType(ObjType::DICT)) objBt = BuiltinType::DICT;
+                else if (obj.isObjType(ObjType::SET)) objBt = BuiltinType::SET;
+                else if (obj.isString()) objBt = BuiltinType::STRING;
+                else if (obj.isObjType(ObjType::REAL_MATRIX)) objBt = BuiltinType::REALMAT;
+                else if (obj.isObjType(ObjType::COMPLEX_MATRIX)) objBt = BuiltinType::COMPLEXMAT;
+                else if (obj.isObjType(ObjType::SYM_MATRIX)) objBt = BuiltinType::SYMMAT;
+
+                if (objBt != BuiltinType::UNKNOWN && ic.cachedBuiltinType == objBt && ic.cachedMethod) {
+                    auto rawMethod = ic.cachedMethod;
+                    result = Value(rawMethod);
+                    found = true;
+                } else if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    if (ic.cachedClassId == inst->classDef->classId && ic.cachedMethod) {
+                        auto rawMethod = ic.cachedMethod;
+                        result = Value(rawMethod);
+                        found = true;
+                    }
+                    if (!found) {
+                        auto cls = inst->classDef;
+                        while (cls) {
+                            const PropertyDescriptor* it = cls->ownMember(field);
+                            if (it && !it->is_local && !it->is_static && it->val.isFunctionClosure()) {
+                                auto rawMethod = it->val.asFunction();
+                                ic.cachedClassId = inst->classDef->classId;
+                                ic.cachedMethod = rawMethod;
+                                ic.cachedClass = cls;
+                                result = Value(rawMethod);
+                                found = true;
+                                break;
+                            }
+                            cls = cls->parent;
+                        }
+                        if (!found) {
+                            auto pit = instanceProto->properties.find(field);
+                            if (pit != instanceProto->properties.end() && !pit->second.is_local) {
+                                if (pit->second.val.isFunctionClosure()) {
+                                    auto rawMethod = pit->second.val.asFunction();
+                                    ic.cachedClassId = inst->classDef->classId;
+                                    ic.cachedMethod = rawMethod;
+                                    ic.cachedClass = instanceProto;
+                                    result = Value(rawMethod);
+                                } else {
+                                    result = pit->second.val;
+                                }
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            if (suppressGetattrOp == op_ip) {
+                                suppressGetattrOp = -1;
+                            } else {
+                                auto [getattrMethod, owner] = findDunder(obj, "__getattr__");
+                                if (getattrMethod) {
+                                    if (getattrMethod->isBytecode()) {
+                                        int depth = -1;
+                                        frame->ip = ip;
+                                        if (scheduleProtocolDunder(obj, getattrMethod, owner,
+                                                                   {Value(field)}, a,
+                                                                   ProtocolContinuation::GetAttr,
+                                                                   depth, op_ip, -1)) {
+                                            frame = &frames[depth];
+                                            chunk = frame->chunk;
+                                            code = chunk->code.data();
+                                            frameRegs = &registers[frame->registerBase];
+                                            ip = frame->ip;
+                                            break;
+                                        }
+                                    }
+                                    try {
+                                        result = callDunder(obj, getattrMethod, owner, {Value(field)});
+                                        found = true;
+                                    } catch (...) {
+                                        found = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (!found) {
+                    ObjClass* nativeProto = nullptr;
+                    if (objBt == BuiltinType::LIST) nativeProto = listProto;
+                    else if (objBt == BuiltinType::DICT) nativeProto = dictProto;
+                    else if (objBt == BuiltinType::SET) nativeProto = setProto;
+                    else if (objBt == BuiltinType::STRING) nativeProto = stringProto;
+                    else if (objBt == BuiltinType::REALMAT || objBt == BuiltinType::COMPLEXMAT || objBt == BuiltinType::SYMMAT) nativeProto = matrixProto;
+                                        if (!nativeProto && obj.isTask()) nativeProto = taskProto;
+        if (!nativeProto && obj.isTask()) nativeProto = taskProto;
+
+                    if (nativeProto) {
+                        auto it = nativeProto->properties.find(field);
+                        if (it != nativeProto->properties.end() && !it->second.is_local) {
+                            if (it->second.val.isFunctionClosure()) {
+                                auto rawMethod = it->second.val.asFunction();
+                                ic.cachedBuiltinType = objBt;
+                                ic.cachedMethod = rawMethod;
+                                ic.cachedClass = nativeProto;
+                                result = Value(rawMethod);
+                            } else {
+                                result = it->second.val;
+                            }
+                            found = true;
+                        }
+                    }
+                }
+                
+                bool strictNamespaceMissing = false;
+                if (!found && obj.isObjType(ObjType::NAMESPACE)) {
+                    auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                    auto it = ns->fields.find(field);
+                    if (it != ns->fields.end()) {
+                        result = *(it->second.upval->location);
+                        found = true;
+                    } else {
+                        auto pit = namespaceProto->properties.find(field);
+                        if (pit != namespaceProto->properties.end() && !pit->second.is_local) {
+                            result = pit->second.val;
+                            found = true;
+                        } else {
+                            strictNamespaceMissing = ns->is_package;
+                        }
+                    }
+                } else if (!found && obj.isSlice()) {
+                    Value prop = obj.asSlice()->getProperty(field);
+                    if (!prop.isUninit()) {
+                        result = prop;
+                        found = true;
+                    }
+                } else if (!found && obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    while (cls) {
+                        auto it = cls->properties.find(field);
+                        if (it != cls->properties.end() && !it->second.is_local && it->second.is_static) {
+                            if (it->second.val.isFunctionClosure()) {
+                                auto rawMethod = it->second.val.asFunction();
+                                result = Value(rawMethod);
+                            } else {
+                                result = it->second.val;
+                            }
+                            found = true;
+                            break;
+                        }
+                        cls = cls->parent;
+                    }
+                    if (!found && classProto) {
+                        auto pit = classProto->properties.find(field);
+                        if (pit != classProto->properties.end() && !pit->second.is_local) {
+                            result = pit->second.val;
+                            found = true;
+                        }
+                    }
+                }
+                
+                if (!found) {
+                    if (strictNamespaceMissing) {
+                        JC2_THROW(RuntimeError, "Property '" + field + "' not found.");
+                    }
+                    if (ic.cachedGlobalSlot == -4) {
+                        
+
+                        result = getBuiltinClosure(field);
+                        found = true;
+                    } else {
+                        if (ic.cachedGlobalSlot >= 0) {
+                            if (globals[ic.cachedGlobalSlot].isFunctionClosure()) {
+                            
+
+                                result = Value(globals[ic.cachedGlobalSlot].asFunction());
+                                found = true;
+                            }
+                        } else {
+                            auto gIt = globalNames.find(field);
+                            if (gIt != globalNames.end() && globals[gIt->second].isFunctionClosure()) {
+                                ic.cachedGlobalSlot = gIt->second;
+                            
+
+                                result = Value(globals[gIt->second].asFunction());
+                                found = true;
+                            }
+                        }
+
+                        if (!found) {
+                            auto nIt = nativeBuiltins.find(field);
+                            if (nIt != nativeBuiltins.end()) {
+                                
+
+                                NativeCallable nativeFn = nIt->second;
+                                
+                                auto ait = builtinArity.find(field);
+                                std::set<int> allowedArities;
+                                if (ait != builtinArity.end()) allowedArities = ait->second;
+
+                                ic.cachedGlobalSlot = -4;
+                                ic.cachedNativeFn = std::make_any<NativeCallable>(nativeFn);
+                                
+                                result = getBuiltinClosure(field);
+                                found = true;
+                            }
+                        }
+                    }
+                }
+
+                if (!found) {
+                    JC2_THROW(RuntimeError, "Property '" + field + "' not found.");
+                }
+                getReg(a) = result;
+                break;
+            }
+            case OpCode::TRY_GET_PROP: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(b);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    const PropFlags pdesc = inst->propFlags(keyVal.asString());
+                    if (inst->ownHas(keyVal.asString()) && !inst->propFlags(keyVal.asString()).is_local) {getReg(a) = *inst->ownGet(keyVal.asString());
+                        break;}
+
+                } else if (obj.isObjType(ObjType::DICT)) {
+                    auto d = static_cast<ObjDict*>(obj.asObj());
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            getReg(a) = d->values[ic.cachedFieldIndex];
+                            break;
+                        }
+                    }
+                    auto it = d->keyMap.find(keyVal);
+                    if (it != d->keyMap.end()) {
+                        getReg(a) = d->values[it->second];
+                        ic.cachedBuiltinType = BuiltinType::DICT;
+                        ic.cachedFieldIndex = static_cast<int>(it->second);
+                        break;
+                    }
+                }
+
+                const std::string& field = keyVal.asString();
+                bool found = false;
+                Value result;
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    if (ic.cachedClassId == inst->classDef->classId && ic.cachedMethod) {
+                        auto rawMethod = ic.cachedMethod;
+                        result = Value(rawMethod);
+                        found = true;
+                    }
+                    if (!found) {
+                        auto cls = inst->classDef;
+                        while (cls) {
+                            const PropertyDescriptor* it = cls->ownMember(field);
+                            if (it && !it->is_local && !it->is_static && it->val.isFunctionClosure()) {
+                                auto rawMethod = it->val.asFunction();
+                                ic.cachedClassId = inst->classDef->classId;
+                                ic.cachedMethod = rawMethod;
+                                ic.cachedClass = cls;
+                                result = Value(rawMethod);
+                                found = true;
+                                break;
+                            }
+                            cls = cls->parent;
+                        }
+                        if (!found) {
+                            auto pit = instanceProto->properties.find(field);
+                            if (pit != instanceProto->properties.end() && !pit->second.is_local) {
+                                if (pit->second.val.isFunctionClosure()) {
+                                    auto rawMethod = pit->second.val.asFunction();
+                                    ic.cachedClassId = inst->classDef->classId;
+                                    ic.cachedMethod = rawMethod;
+                                    ic.cachedClass = instanceProto;
+                                    result = Value(rawMethod);
+                                } else {
+                                    result = pit->second.val;
+                                }
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            if (suppressGetattrOp == op_ip) {
+                                suppressGetattrOp = -1;
+                            } else {
+                                auto [getattrMethod, owner] = findDunder(obj, "__getattr__");
+                                if (getattrMethod) {
+                                    if (getattrMethod->isBytecode()) {
+                                        int depth = -1;
+                                        frame->ip = ip;
+                                        if (scheduleProtocolDunder(obj, getattrMethod, owner,
+                                                                   {Value(field)}, a,
+                                                                   ProtocolContinuation::GetAttr,
+                                                                   depth, op_ip, -1)) {
+                                            frame = &frames[depth];
+                                            chunk = frame->chunk;
+                                            code = chunk->code.data();
+                                            frameRegs = &registers[frame->registerBase];
+                                            ip = frame->ip;
+                                            break;
+                                        }
+                                    }
+                                    try {
+                                        result = callDunder(obj, getattrMethod, owner, {Value(field)});
+                                        found = true;
+                                    } catch (...) {
+                                        found = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ObjClass* nativeProto = nullptr;
+                    if (obj.isObjType(ObjType::LIST)) nativeProto = listProto;
+                    else if (obj.isObjType(ObjType::DICT)) nativeProto = dictProto;
+                    else if (obj.isObjType(ObjType::SET)) nativeProto = setProto;
+                    else if (obj.isString()) nativeProto = stringProto;
+                    else if (obj.isObjType(ObjType::REAL_MATRIX) || obj.isObjType(ObjType::COMPLEX_MATRIX)) nativeProto = matrixProto;
+                                        else if (obj.isTask()) nativeProto = taskProto;
+
+                    if (nativeProto) {
+                        auto it = nativeProto->properties.find(field);
+                        if (it != nativeProto->properties.end() && !it->second.is_local) {
+                            if (it->second.val.isFunctionClosure()) {
+                                auto rawMethod = it->second.val.asFunction();
+                                result = Value(rawMethod);
+                            } else {
+                                result = it->second.val;
+                            }
+                            found = true;
+                        }
+                    }
+                }
+                
+                if (!found && obj.isObjType(ObjType::NAMESPACE)) {
+                    auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                    auto it = ns->fields.find(field);
+                    if (it != ns->fields.end()) {
+                        result = *(it->second.upval->location);
+                        found = true;
+                    }
+                } else if (!found && obj.isSlice()) {
+                    Value prop = obj.asSlice()->getProperty(field);
+                    if (!prop.isUninit()) {
+                        result = prop;
+                        found = true;
+                    }
+                } else if (!found && obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    auto it = cls->properties.find(field);
+                    if (it != cls->properties.end() && !it->second.is_local && !it->second.is_field_decl && it->second.is_static) {
+                        result = it->second.val;
+                        found = true;
+                    }
+                }
+                
+                if (!found) {
+                    if (ic.cachedGlobalSlot == -4) {
+                        result = getBuiltinClosure(field);
+                        found = true;
+                    } else {
+                        if (ic.cachedGlobalSlot >= 0) {
+                            if (globals[ic.cachedGlobalSlot].isFunctionClosure()) {
+                            
+                                result = Value(globals[ic.cachedGlobalSlot].asFunction());
+                                found = true;
+                            }
+                        } else {
+                            auto gIt = globalNames.find(field);
+                            if (gIt != globalNames.end() && globals[gIt->second].isFunctionClosure()) {
+                                ic.cachedGlobalSlot = gIt->second;
+                            
+                                result = Value(globals[gIt->second].asFunction());
+                                found = true;
+                            }
+                        }
+
+                        if (!found) {
+                            auto nIt = nativeBuiltins.find(field);
+                            if (nIt != nativeBuiltins.end()) {
+                                
+
+                                
+                                ic.cachedGlobalSlot = -4;
+                                ic.cachedNativeFn = std::make_any<NativeCallable>(nIt->second);
+                                
+                                result = getBuiltinClosure(field);
+                                found = true;
+                            }
+                        }
+                    }
+                }
+
+                if (found) {
+                    getReg(a) = Value(true);
+                    getReg(a + 1) = result;
+                } else {
+                    getReg(a) = Value(false);
+                    getReg(a + 1) = Value::none();
+                }
+                break;
+            }
+            case OpCode::SET_PRIVATE:
+            case OpCode::DEFINE_PRIVATE:
+            case OpCode::DEFINE_PRIVATE_CONST: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(a);
+                Value val = getReg(c);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    inst->checkModify();
+                    ObjClass* owner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                    if (!owner) errAccessPrivateOutsideClass();
+                    ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
+                    
+                    const std::string& pname = keyVal.asString();
+                    if (op == OpCode::SET_PRIVATE) {
+                        Value* pdv = nullptr; PropFlags pdf;
+                        ObjClass* foundIn = nullptr;
+                        if (!VM::findPrivateMember(owner, inst, pname, pdv, pdf, lexical, &foundIn, true)) {
+                            JC2_THROW(RuntimeError, "Private property '" + pname + "' is not accessible on this receiver.");
+                        }
+                        if (pdf.is_const) JC2_THROW(RuntimeError, "Cannot modify const private property '" + pname + "'.");
+                        // ★ 省略初值的私有字段：类表里那份只是「声明登记」（is_field_decl），
+                        //   实例上还没有对应存储。就地改写会写到类上、跨实例共享，故改为先在
+                        //   实例上建立该字段再写入（带初值的字段由 <fieldinit> 建好，走不到这里）。
+                        bool classFieldDecl = false;
+                        if (foundIn && !inst->hasPrivate(foundIn, pname)) {
+                            const PropertyDescriptor* ce = foundIn->ownPrivate(pname);
+                            classFieldDecl = (ce && ce->is_field_decl);
+                        }
+                        if (classFieldDecl) {
+                            inst->putPrivate(foundIn, pname, val, false);
+                        } else {
+                            // 其余情形（实例属性 / 私有 static / trait 表）保持就地改写
+                            *pdv = val;
+                        }
+                    } else {
+                        if (inst->hasPrivate(owner, pname)) JC2_THROW(RuntimeError, "Private property '" + pname + "' already defined.");
+                        inst->putPrivate(owner, pname, val, op == OpCode::DEFINE_PRIVATE_CONST);
+                    }
+                } else if (obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    if (cls->is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen trait '" + cls->name + "'.");
+                    std::string keyStr = keyVal.asString();
+                    if (op == OpCode::SET_PRIVATE) {
+                        ObjClass* owner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                        if (!owner) errAccessPrivateOutsideClass();
+                        ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
+                        Value* pdv = nullptr; PropFlags pdf;
+                        ObjClass* foundIn = nullptr;
+                        if (!VM::findPrivateMember(owner, static_cast<ObjInstance*>(nullptr), keyStr, pdv, pdf, lexical, &foundIn)) {
+                            JC2_THROW(RuntimeError, "Private static property '" + keyStr + "' is not accessible on this receiver.");
+                        }
+                        if (pdf.is_const) JC2_THROW(RuntimeError, "Cannot modify const private static property '" + keyStr + "'.");
+                        *pdv = val;
+                    } else {
+                        if (val.isUninit()) {
+                            // Instance private field declaration registration.
+                            cls->privateMembers[keyStr] = { Value::none(), op == OpCode::DEFINE_PRIVATE_CONST, true, false, false, true };
+                            break;
+                        }
+                        auto it = cls->properties.find(keyStr);
+                        if (it != cls->properties.end() && !it->second.is_field_decl && it->second.is_local) JC2_THROW(RuntimeError, "Private static property '" + keyStr + "' already defined.");
+                        cls->properties[keyStr] = { val, op == OpCode::DEFINE_PRIVATE_CONST, true, false, true, false };
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Cannot set private property on this type.");
+                }
+                break;
+            }
+            case OpCode::DEFINE_PROP:
+            case OpCode::DEFINE_PROP_CONST: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(a);
+                Value val = getReg(c);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    inst->checkModify();
+                    std::string keyStr = keyVal.asString();
+                    
+                    if (inst->ownHas(keyStr)) {if (inst->propFlags(keyStr).is_local) JC2_THROW(RuntimeError, "Cannot access private property '" + keyStr + "' externally.");
+                        // ★ 字段默认值初始化可能来自多个初始化器（本类 + 各 trait + 父类），
+                        // 按「派生优先」顺序执行时后写者即为最终值，因此这里**不是**重复定义错误。
+                        // 只有真·重复声明才报错，而那种情况由编译期的重定义检查拦截。
+                        *inst->ownGetMut(keyStr) = val;
+                        if (op == OpCode::DEFINE_PROP_CONST) inst->ownFlagSet(keyStr, true, false);
+                        break;}
+
+                    
+                    // ★ 类链上的 const 成员不许被实例影子覆盖（docs/OOP_MODEL_DESIGN.md §2.6）：
+                    //   const 只管它所在的那个域——类域那份在类上写会被拒，实例域这份在这里被拒。
+                    for (auto* cc = inst->classDef; cc; cc = cc->parent) {
+                        auto cit = cc->properties.find(keyStr);
+                        // 字段声明登记不算类成员：实例上的那份正是这个字段自己的值
+                        if (cit != cc->properties.end() && !cit->second.is_local && !cit->second.is_field_decl && cit->second.is_const)
+                            JC2_THROW(RuntimeError, "Cannot modify const property '" + keyStr + "'.");
+                    }
+                    inst->ownPut(keyStr, val, op == OpCode::DEFINE_PROP_CONST, false);
+                } else if (obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    if (cls->is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen trait '" + cls->name + "'.");
+                    std::string keyStr = keyVal.asString();
+                    if (val.isNone()) {
+                        // ★ 字段声明登记（值为 none）：只带标志，不带值；对类/实例都不可见，
+                        //   也不参与 const 检查，因此 K.cf = 21 仍会新建一个 static。
+                        if (cls) {
+                            cls->properties[keyStr] = { Value::none(), op == OpCode::DEFINE_PROP_CONST, false, false, false, true };
+                            cls->internSlot(keyStr);
+                        }
+                        break;
+                    }
+                    auto it = cls->properties.find(keyStr);
+                    if (it != cls->properties.end() && !it->second.is_field_decl) {
+                        JC2_THROW(RuntimeError, "Static property '" + keyStr + "' already defined.");
+                    }
+                    // ★ 静态属性覆盖从 trait 继承来的默认方法时同样校验签名。
+                    //   （实例方法走 OpCode::METHOD，那条路径上有同一份检查。）
+                    if (cls) checkTraitDefaultOverride(cls, keyStr, val.isFunctionClosure() ? val.asFunction() : nullptr);
+                    if (cls && val.isFunctionClosure() && !val.asFunction()->owner_class) val.asFunction()->owner_class = cls;
+                    if (cls) {
+                        cls->properties[keyStr] = { val, op == OpCode::DEFINE_PROP_CONST, false, false, true };
+                        cls->ownMembers.insert(keyStr);
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Cannot define property on this type.");
+                }
+                break;
+            }
+            case OpCode::SET_PROP: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
+                Value keyVal = chunk->constants.data()[ic.nameIdx];
+                Value obj = getReg(a);
+                Value val = getReg(c);
+                
+                if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    std::string keyStr = keyVal.asString();
+                    
+                    auto [setattrMethod, owner] = findDunder(obj, DUNDER_SETATTR);
+                    if (setattrMethod) {
+                        inst->checkModify();
+                        const PropFlags pdesc = inst->propFlags(keyStr);
+                        if (inst->ownHas(keyStr)) {if (pdesc.is_local) errModifyPrivateProp(keyStr);
+                            if (pdesc.is_const) errModifyConstProp(keyStr);}
+
+                        if (scheduleDunderFrame(obj, setattrMethod, owner, {keyVal, val}, -1,
+                                                ProtocolContinuation::None)) break;
+                        callDunder(obj, setattrMethod, owner, {keyVal, val});
+                    } else {
+                        // ★ 容器属性被替换时，失效所有 JIT 代码（INSTANCE 分支）
+                        Value oldVal = Value::none();
+                        const PropFlags pdesc = inst->propFlags(keyStr);
+                        if (inst->ownHas(keyStr)) {oldVal = *inst->ownGet(keyStr);}
+
+                        invalidateJITOnContainerReplace(oldVal, val);
+                        inst->setProperty(keyStr, val);
+                    }
+                } else if (obj.isObjType(ObjType::DICT)) {
+                    auto d = static_cast<ObjDict*>(obj.asObj());
+                    if (ic.cachedBuiltinType == BuiltinType::DICT && ic.cachedFieldIndex != -1 && ic.cachedFieldIndex < static_cast<int>(d->storageSize()) && d->isAlive(static_cast<size_t>(ic.cachedFieldIndex))) {
+                        if (d->keyAt(ic.cachedFieldIndex).as_bits == keyVal.as_bits) {
+                            invalidateJITOnContainerReplace(d->values[ic.cachedFieldIndex], val);
+                            d->values[ic.cachedFieldIndex] = val;
+                            goto set_prop_dict_done;
+                        }
+                    }
+                    {
+                        auto it = d->keyMap.find(keyVal);
+                        if (it != d->keyMap.end()) {
+                            invalidateJITOnContainerReplace(d->values[it->second], val);
+                            d->values[it->second] = val;
+                            ic.cachedBuiltinType = BuiltinType::DICT;
+                            ic.cachedFieldIndex = static_cast<int>(it->second);
+                        } else {
+                            invalidateJITOnContainerReplace(Value::none(), val);
+                            ic.cachedBuiltinType = BuiltinType::DICT;
+                            ic.cachedFieldIndex = static_cast<int>(d->storageSize());
+                            d->set(keyVal, val);
+                        }
+                    }
+                set_prop_dict_done:;
+                } else if (obj.isObjType(ObjType::NAMESPACE)) {
+                    auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                    Value oldVal = Value::none();
+                    auto nsIt = ns->fields.find(keyVal.asString());
+                    if (nsIt != ns->fields.end()) oldVal = *(nsIt->second.upval->location);
+                    invalidateJITOnContainerReplace(oldVal, val);
+                    ns->setField(keyVal.asString(), val);
+                } else if (obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    if (cls->is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen trait '" + cls->name + "'.");
+                    std::string keyStr = keyVal.asString();
+                    
+                    bool found = false;
+                    auto c_cls = cls;
+                    while (c_cls) {
+                        auto it = c_cls->properties.find(keyStr);
+                        if (it != c_cls->properties.end() && it->second.is_field_decl) {
+                            // 字段声明不是类成员：类上的赋值照旧新建一个 static（§2.6）
+                            c_cls = c_cls->parent;
+                            continue;
+                        }
+                        if (it != c_cls->properties.end()) {
+                            // ★ 类定义完成后模板冻结（§2.8）：类上的赋值碰不到实例方法模板
+                            if (!it->second.is_static) JC2_THROW(RuntimeError, "Cannot modify frozen method template '" + keyStr + "'.");
+                            if (it->second.is_local) {
+                                if (c_cls == cls) JC2_THROW(RuntimeError, "Cannot modify private static property '" + keyStr + "'.");
+                                break;
+                            }
+                            if (it->second.is_const) JC2_THROW(RuntimeError, "Cannot modify const static property '" + keyStr + "'.");
+                            invalidateJITOnContainerReplace(it->second.val, val);
+                            it->second.val = val;
+                            found = true;
+                            break;
+                        }
+                        c_cls = c_cls->parent;
+                    }
+                    if (!found) {
+                        invalidateJITOnContainerReplace(Value::none(), val);
+                        if (cls && val.isFunctionClosure() && !val.asFunction()->owner_class) val.asFunction()->owner_class = cls;
+                        if (cls) cls->properties[keyStr] = { val, false, false, false, true };
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Cannot set property on this type.");
+                }
+                break;
+            }
+            case OpCode::DICT_REST: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                Value obj = getReg(b);
+                Value excludeKeysVal = getReg(c);
+                std::unordered_set<std::string> excludeKeys;
+                if (excludeKeysVal.isObjType(ObjType::LIST)) {
+                    for (const auto& k : static_cast<ObjList*>(excludeKeysVal.asObj())->vec) {
+                        if (k.isString()) excludeKeys.insert(k.asString());
+                    }
+                }
+                
+                ObjDict* restDict = GcHeap::get().allocate<ObjDict>();
+                getReg(a) = Value(restDict); // ★ 立即 Root 防止 GC 误杀
+                if (obj.isObjType(ObjType::DICT)) {
+                    auto d = static_cast<ObjDict*>(obj.asObj());
+                    for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
+                        if (k.isString() && excludeKeys.count(k.asString())) continue;
+                        restDict->set(k, v);
+                    }
+                } else if (obj.isInstance()) {
+                    auto inst = obj.asInstance();
+                    inst->ownForEach([&](const std::string& k, const PropertyDescriptor& prop) {
+                    if (prop.is_local) return;
+                    if (isReservedInternalName(k)) return;
+                    if (excludeKeys.count(k)) return;
+                    restDict->set(Value(k), prop.val);
+                });
+                } else if (obj.isObjType(ObjType::NAMESPACE)) {
+                    auto ns = static_cast<ObjNamespace*>(obj.asObj());
+                    for (const auto& [k, field] : ns->fields) {
+                        if (excludeKeys.count(k)) continue;
+                        restDict->set(Value(k), *(field.upval->location));
+                    }
+                } else if (obj.isClass()) {
+                    auto cls = static_cast<ObjClass*>(obj.asObj());
+                    while (cls) {
+                        for (const auto& [k, prop] : cls->properties) {
+                            if (prop.is_local) continue;
+                            if (isReservedInternalName(k)) continue;
+                            if (excludeKeys.count(k)) continue;
+                            if (restDict->keyMap.find(Value(k)) == restDict->keyMap.end()) {
+                                restDict->set(Value(k), prop.val);
+                            }
+                        }
+                        cls = cls->parent;
+                    }
+                }
+                break;
+            }
+            case OpCode::NAMESPACE_BEGIN: {
+                ObjNamespace* pending = GcHeap::get().allocate<ObjNamespace>();
+                getReg(a) = Value(pending);
+                includeNamespaceStack.push_back(pending);
+                break;
+            }
+            case OpCode::BUILD_NAMESPACE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const std::string& nsName = chunk->constants.data()[b].asString();
+                ObjNamespace* pendingIncludes = nullptr;
+                if (!includeNamespaceStack.empty()) {
+                    pendingIncludes = includeNamespaceStack.back();
+                    includeNamespaceStack.pop_back();
+                }
+                Value existingNs = getReg(a);
+                ObjNamespace* ns = existingNs.isObjType(ObjType::NAMESPACE)
+                    ? static_cast<ObjNamespace*>(existingNs.asObj())
+                    : GcHeap::get().allocate<ObjNamespace>();
+                getReg(a) = Value(ns); // ★ 立即 Root 防止 GC 误杀
+                ns->name = nsName;
+                
+                for (int i = 0; i < c; ++i) {
+                    Value keyVal = getReg(a + 1 + i * 3);
+                    Value fieldVal = getReg(a + 1 + i * 3 + 1);
+                    Value isConstVal = getReg(a + 1 + i * 3 + 2);
+                    
+                    std::string key = keyVal.asString();
+                    bool isConst = isConstVal.truthy();
+                    if (ns->includedFields.count(key)) {
+                        JC2_THROW(RuntimeError, "Include conflict for member '" + key + "'.");
+                    }
+                    
+                    ObjUpVal* upval = GcHeap::get().allocate<ObjUpVal>();
+                    upval->closed = fieldVal;
+                    upval->location = &upval->closed;
+                    ns->fields[key] = { upval, isConst };
+                }
+                if (pendingIncludes) mergeIncludedNamespace(ns, pendingIncludes);
+                break;
+            }
+            case OpCode::MATRIX_COMP_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                ObjList* acc = GcHeap::get().allocate<ObjList>();
+                getReg(a) = Value(acc);
+                break;
+            }
+            case OpCode::MATRIX_COMP_APPEND: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value elem = getReg(b);
+                Value m;
+                if (elem.isObjType(ObjType::REAL_MATRIX) || elem.isObjType(ObjType::COMPLEX_MATRIX) || elem.isObjType(ObjType::SYM_MATRIX)) {
+                    m = elem;
+                } else if (elem.isSymbolic()) {
+                    m = Value(SymMatrix(1, 1, { elem.asSymbolic() }));
+                } else if (elem.isComplex()) {
+                    m = Value(ComplexMatrix(1, 1, { elem.asComplex() }));
+                } else if (elem.isNumber() || elem.isBigInt() || elem.isObjType(ObjType::FRACTION)) {
+                    try {
+                        m = Value(RealMatrix(1, 1, { elem.asFloat() }));
+                    } catch (...) {
+                        JC2_THROW(RuntimeError, "Matrix elements must be numeric, complex, or symbolic. Use @[...] for lists.");
+                    }
+                } else {
+                    JC2_THROW(RuntimeError, "Matrix elements must be numeric, complex, or symbolic. Use @[...] for lists.");
+                }
+                GcValueGuard mGuard(m);
+                static_cast<ObjList*>(getReg(a).asObj())->vec.push_back(m);
+                break;
+            }
+            case OpCode::MATRIX_COMP_END: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                auto l = static_cast<ObjList*>(getReg(a).asObj());
+                auto& vec = l->vec;
+                if (vec.empty()) { getReg(a) = Value(RealMatrix(1, 0)); break; }
+                
+                bool hasComplex = false, hasSymbolic = false;
+                for (const auto& v : vec) {
+                    if (v.isObjType(ObjType::COMPLEX_MATRIX)) hasComplex = true;
+                    if (v.isObjType(ObjType::SYM_MATRIX)) hasSymbolic = true;
+                }
+                
+                try {
+                    Value rowResult = Value::none();
+                    for (int j = 0; j < static_cast<int>(vec.size()); ++j) {
+                        Value cell = vec[j];
+                        if (hasSymbolic) {
+                            if (cell.isObjType(ObjType::REAL_MATRIX) || cell.isObjType(ObjType::COMPLEX_MATRIX)) {
+                                cell = Value(cell.asSymMatrix());
+                            }
+                        } else if (hasComplex && cell.isObjType(ObjType::REAL_MATRIX)) {
+                            cell = Value(cell.asComplexMatrix());
+                        }
+                        if (rowResult.isNone()) {
+                            rowResult = cell;
+                        } else {
+                            if (hasSymbolic)
+                                rowResult = Value(static_cast<ObjSymMatrix*>(rowResult.asObj())->mat.integR(static_cast<ObjSymMatrix*>(cell.asObj())->mat));
+                            else if (hasComplex)
+                                rowResult = Value(static_cast<ObjComplexMatrix*>(rowResult.asObj())->mat.integR(static_cast<ObjComplexMatrix*>(cell.asObj())->mat));
+                            else
+                                rowResult = Value(static_cast<ObjRealMatrix*>(rowResult.asObj())->mat.integR(static_cast<ObjRealMatrix*>(cell.asObj())->mat));
+                        }
+                    }
+                    getReg(a) = rowResult;
+                } catch (const jc::Jc2Error& e) {
+                    JC2_THROW(RuntimeError, "Matrix comprehension concatenation failed: " + e.message);
+                } catch (...) {
+                    JC2_THROW(RuntimeError, "Matrix comprehension concatenation failed.");
+                }
+                break;
+            }
+            case OpCode::MAKE_SPREAD: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                ObjSpread* sp = GcHeap::get().allocate<ObjSpread>();
+                getReg(a) = Value(sp);
+                sp->value = getReg(b);
+                sp->isKeyword = (c != 0);
+                break;
+            }
+            case OpCode::BUILD_SLICE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                
+                ObjSlice* slice = GcHeap::get().allocate<ObjSlice>();
+                getReg(a) = Value(slice); // ★ 立即 Root 防止 GC 误杀
+                
+                auto readInt = [&](int idx) -> int {
+                    Value v = getReg(b + idx);
+                    if (v.isNone()) return ObjSlice::SLICE_NONE;
+                    int64_t val64 = 0;
+                    if (v.isInt32()) {
+                        val64 = v.asInt32();
+                    } else if (v.isFloat()) {
+                        val64 = static_cast<int64_t>(std::round(v.asFloatRaw()));
+                    } else if (v.isBigInt()) {
+                        try {
+                            val64 = v.asBigInt().toInt64();
+                        } catch (...) {
+                            JC2_THROW(ValueError, "slice absolute value exceeds 2^31-1.");
+                        }
+                    } else {
+                        val64 = static_cast<int64_t>(std::round(v.asFloat()));
+                    }
+                    if (val64 > 2147483647LL || val64 < -2147483647LL) {
+                        JC2_THROW(ValueError, "slice absolute value exceeds 2^31-1.");
+                    }
+                    return static_cast<int>(val64);
+                };
+                
+                slice->start = readInt(0);
+                slice->end = readInt(1);
+                slice->step = readInt(2);
+                break;
+            }
+            case OpCode::DEFER: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                deferStack.push_back(getReg(a).asFunction());
+                break;
+            }
+            case OpCode::RUN_DEFERS: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (!frame->deferRunActive) {
+                    frame->pendingDefers = a;
+                    frame->deferRunActive = true;
+                }
+                if (frame->pendingDefers > 0) {
+                    if (deferStack.empty()) {
+                        JC2_THROW(RuntimeError, "defer stack underflow.");
+                    }
+                    --frame->pendingDefers;
+                    ObjClosure* closure = deferStack.back();
+                    deferStack.pop_back();
+                    frame->ip = op_ip;
+                    Invocation deferInv;
+                    deferInv.fnIdx = closure->compiledFnIndex;
+                    deferInv.closure = closure;
+                    deferInv.sink.kind = ReturnSink::Kind::Value;
+                    int deferDepth = pushInvocationFrame(deferInv);
+                    frames[deferDepth].returnRegister = -1;
+                    frame = &frames[deferDepth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    break;
+                }
+                frame->deferRunActive = false;
+                break;
+            }
+            case OpCode::INCLUDE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value included = getReg(b);
+                if (!included.isObjType(ObjType::NAMESPACE)) {
+                    JC2_THROW(RuntimeError, "include expects a namespace.");
+                }
+                if (includeNamespaceStack.empty()) {
+                    JC2_THROW(RuntimeError, "include: no current module namespace.");
+                }
+                mergeIncludedNamespace(includeNamespaceStack.back(),
+                                       static_cast<ObjNamespace*>(included.asObj()));
+                getReg(a) = Value::none();
+                break;
+            }
+            case OpCode::IMPORT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                Value pathVal = getReg(b);
+                if (!pathVal.isString()) JC2_THROW(RuntimeError, "import requires a string path.");
+                getReg(a) = execImport(pathVal.asString(), c != 0);
+                break;
+            }
+            case OpCode::ASSERT_PARAM_TYPE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                execAssertParamType(getReg(a), b, c);
+                break;
+            }
+            case OpCode::ASSERT_RETURN_TYPE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                execAssertReturnType(getReg(a));
+                break;
+            }
+            case OpCode::ASSERT_TYPE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                execAssertType(getReg(a), getReg(b), c);
+                break;
+            }
+            case OpCode::MATCH_TYPE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                Value val = getReg(b);
+                Value typeVal = getReg(c);
+                if (typeVal.isClass()) {
+                    ObjClass* expectedClass = static_cast<ObjClass*>(typeVal.asObj());
+                    bool matched = val.isInstance() && val.asInstance()->classDef->conformsTo(expectedClass);
+                    getReg(a) = Value(matched);
+                } else {
+                    if (!typeVal.isType()) JC2_THROW(TypeError, "Expected a type object.");
+                    getReg(a) = Value(checkValueType(val, static_cast<ObjTypeDef*>(typeVal.asObj())));
+                }
+                break;
+            }
+            case OpCode::IS_SUBSET: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                getReg(a) = opIsSubset(getReg(b), getReg(c));
+                break;
+            }
+            case OpCode::MATCH_INIT: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value val = getReg(b);
+                if (val.isInstance()) {
+                    auto [method, owner] = findDunder(val, "__match__");
+                    if (method) {
+                        Value view = callDunder(val, method, owner, {});
+                        if (view.as_bits != val.as_bits) {
+                            getReg(a) = view;
+                            break;
+                        }
+                    }
+                }
+                getReg(a) = val;
+                break;
+            }
+            case OpCode::MATCH_SHAPE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const auto& sp = chunk->shapePatterns.data()[c];
+                uint32_t minRows = sp.minRows;
+                uint32_t maxRows = sp.maxRows;
+                uint32_t minCols = sp.minCols;
+                uint32_t maxCols = sp.maxCols;
+                uint8_t exactMask = sp.exactMask;
+                Value val = getReg(b);
+                bool matched = false;
+                
+                bool is1DPattern = (exactMask & 2) != 0;
+
+                if (val.isObjType(ObjType::LIST)) {
+                    if (is1DPattern) {
+                        uint32_t len = static_cast<uint32_t>(static_cast<ObjList*>(val.asObj())->vec.size());
+                        matched = (len >= minCols && (maxCols == 0xFFFFFFFF || len <= maxCols));
+                    }
+                } else if (val.isObjType(ObjType::REAL_MATRIX)) {
+                    const auto& m = static_cast<ObjRealMatrix*>(val.asObj())->mat;
+                    if (is1DPattern) {
+                        matched = false;
+                    } else {
+                        bool rMatch = (static_cast<uint32_t>(m.getRows()) >= minRows && (maxRows == 0xFFFFFFFF || static_cast<uint32_t>(m.getRows()) <= maxRows));
+                        bool cMatch = (static_cast<uint32_t>(m.getCols()) >= minCols && (maxCols == 0xFFFFFFFF || static_cast<uint32_t>(m.getCols()) <= maxCols));
+                        if (minRows == 1 && minCols == 0 && m.getRows() == 0 && m.getCols() == 0) matched = true;
+                        else matched = rMatch && cMatch;
+                    }
+                } else if (val.isObjType(ObjType::COMPLEX_MATRIX)) {
+                    const auto& m = static_cast<ObjComplexMatrix*>(val.asObj())->mat;
+                    if (is1DPattern) {
+                        matched = false;
+                    } else {
+                        bool rMatch = (static_cast<uint32_t>(m.getRows()) >= minRows && (maxRows == 0xFFFFFFFF || static_cast<uint32_t>(m.getRows()) <= maxRows));
+                        bool cMatch = (static_cast<uint32_t>(m.getCols()) >= minCols && (maxCols == 0xFFFFFFFF || static_cast<uint32_t>(m.getCols()) <= maxCols));
+                        if (minRows == 1 && minCols == 0 && m.getRows() == 0 && m.getCols() == 0) matched = true;
+                        else matched = rMatch && cMatch;
+                    }
+                } else if (val.isObjType(ObjType::SYM_MATRIX)) {
+                    const auto& m = static_cast<ObjSymMatrix*>(val.asObj())->mat;
+                    if (is1DPattern) {
+                        matched = false;
+                    } else {
+                        bool rMatch = (static_cast<uint32_t>(m.getRows()) >= minRows && (maxRows == 0xFFFFFFFF || static_cast<uint32_t>(m.getRows()) <= maxRows));
+                        bool cMatch = (static_cast<uint32_t>(m.getCols()) >= minCols && (maxCols == 0xFFFFFFFF || static_cast<uint32_t>(m.getCols()) <= maxCols));
+                        if (minRows == 1 && minCols == 0 && m.getRows() == 0 && m.getCols() == 0) matched = true;
+                        else matched = rMatch && cMatch;
+                    }
+                }
+                getReg(a) = Value(matched);
+                break;
+            }
+            case OpCode::INVOKE:
+            case OpCode::TAIL_INVOKE:
+            case OpCode::INVOKE_PRIVATE:
+            case OpCode::TAIL_INVOKE_PRIVATE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                bool isTailCall = (op == OpCode::TAIL_INVOKE || op == OpCode::TAIL_INVOKE_PRIVATE);
+                bool isPrivate = (op == OpCode::INVOKE_PRIVATE || op == OpCode::TAIL_INVOKE_PRIVATE);
+                frame->ip = ip;
+                int prevIp = ip;
+                
+                InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
+                std::string methodName = chunk->constants.data()[ic.nameIdx].asString();
+                
+                int kwArgc = pendingKwArgc;
+                pendingKwArgc = 0;
+
+
+                execInvoke(a, b, kwArgc, c, isTailCall, -1, isPrivate, op_ip);
+                if (frame->operation) break;
+                
+                if (isTailCall && frame->ip == prevIp) {
+                    Value res = std::move(getReg(a));
+                    auto tailResult = finishTailReturn(std::move(res));
+                    if (tailResult) return *tailResult;
+                } else {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                }
+                break;
+            }
+            case OpCode::INVOKE_FALLBACK:
+            case OpCode::TAIL_INVOKE_FALLBACK: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                bool isTailCall = (op == OpCode::TAIL_INVOKE_FALLBACK);
+                frame->ip = ip;
+                int prevIp = ip;
+                int kwArgc = pendingKwArgc;
+                pendingKwArgc = 0;
+                execInvoke(a, b, kwArgc, c, isTailCall, 1, false, op_ip);
+                if (frame->operation) break;
+                if (isTailCall && frame->ip == prevIp) {
+                    Value res = std::move(getReg(a));
+                    while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+                        exceptionHandlers.pop_back();
+                    }
+                    closeUpvalues(frame->registerBase);
+                    int targetReg = frame->returnRegister;
+                    bool isInit = (frame->function && frame->function->name == "init");
+                    Value selfCtx = frame->selfContext;
+
+                    int clearBase = frame->registerBase;
+                    int clearCount = frame->function->localCount + frame->function->refCount;
+                    for (int i = 0; i < clearCount; ++i) {
+                        registers[clearBase + i] = Value::none();
+                    }
+                    frame->jitReturnSlot = Value::none();
+                    frame->selfContext = Value::none();
+                    frame->classContext = Value::none();
+
+                    frameCount--;
+                    deliverToOperationOwner(res);
+                    if (frameCount <= targetFrameDepth) return res;
+                    
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    
+                    if (targetReg >= 0) {
+                        if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
+                        else getReg(targetReg) = res;
+                    }
+                } else {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                }
+                break;
+            }
+            case OpCode::GET_SUPER: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                const std::string& field = chunk->constants.data()[c].asString();
+                Value selfVal = getReg(b);
+                if (!selfVal.isInstance()) errSuperInstanceContext();
+                
+                Value classVal = frame->classContext;
+                if (!classVal.isClass()) errSuperClassContext();
+                auto currentClass = static_cast<ObjClass*>(classVal.asObj());
+                auto parentClass = currentClass->parent;
+                if (!parentClass) errNoParentClass();
+                
+                ObjClosure* rawMethod = nullptr;
+                ObjClass* ownerClass = nullptr;
+                // ★ 生命周期钩子不在成员表里：super.init / super.finalize 直接取父类链上的槽位
+                if (field == JC2_USER_INIT_NAME) {
+                    rawMethod = parentClass->findInitUp();
+                } else if (field == "<finalize>") {
+                    rawMethod = parentClass->findFinalizeUp(&ownerClass);
+                } else {
+                    auto cls = parentClass;
+                    while (cls) {
+                        auto it = cls->properties.find(field);
+                        if (it != cls->properties.end() && !it->second.is_local && it->second.val.isFunctionClosure()) {
+                            rawMethod = it->second.val.asFunction();
+                            ownerClass = cls;
+                            break;
+                        }
+                        cls = cls->parent;
+                    }
+                }
+                if (!rawMethod) JC2_THROW(RuntimeError, "Parent class has no method '" + field + "'.");
+                
+                
+                getReg(a) = Value(rawMethod);
+                break;
+            }
+            case OpCode::SUPER_INVOKE:
+            case OpCode::TAIL_SUPER_INVOKE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                bool isTailCall = (op == OpCode::TAIL_SUPER_INVOKE);
+                frame->ip = ip;
+                int prevIp = ip;
+                int kwArgc = pendingKwArgc;
+                pendingKwArgc = 0;
+                execSuperInvoke(a, b, kwArgc, c, isTailCall);
+                if (isTailCall && frame->ip == prevIp) {
+                    Value res = std::move(getReg(a));
+                    while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+                        exceptionHandlers.pop_back();
+                    }
+                    closeUpvalues(frame->registerBase);
+                    int targetReg = frame->returnRegister;
+                    bool isInit = (frame->function && frame->function->name == "init");
+                    Value selfCtx = frame->selfContext;
+
+                    int clearBase = frame->registerBase;
+                    int clearCount = frame->function->localCount + frame->function->refCount;
+                    for (int i = 0; i < clearCount; ++i) {
+                        registers[clearBase + i] = Value::none();
+                    }
+                    frame->jitReturnSlot = Value::none();
+                    frame->selfContext = Value::none();
+                    frame->classContext = Value::none();
+
+                    frameCount--;
+                    deliverToOperationOwner(res);
+                    if (frameCount <= targetFrameDepth) return res;
+                    
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    
+                    if (targetReg >= 0) {
+                        if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
+                        else getReg(targetReg) = res;
+                    }
+                } else {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                }
+                break;
+            }
+            case OpCode::GET_SELF: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (frame->selfContext.isNone()) JC2_THROW(RuntimeError, "'self' accessed outside of context.");
+                getReg(a) = frame->selfContext;
+                break;
+            }
+            case OpCode::GET_CURRENT_CLOSURE: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                getReg(a) = Value(frame->closure);
+                break;
+            }
+            case OpCode::CALL:
+            case OpCode::TAIL_CALL: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                
+                if (c > 0) {
+                    Value& arg1 = getReg(b + 1);
+                    if (arg1.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
+                    else if (arg1.isFloat()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
+                    else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                }
+
+                bool isTailCall = (op == OpCode::TAIL_CALL);
+                frame->ip = ip; // 保存当前 IP
+                int prevIp = ip;
+                int kwArgc = pendingKwArgc;
+                bool mappingSuspended = false;
+                if (kwArgc > 0) {
+                    int posArgc = c - 2 * kwArgc;
+                    for (int i = 0; i < kwArgc && posArgc >= 0; ++i) {
+                        Value kwName = getReg(b + 1 + posArgc + i * 2);
+                        if (!kwName.isSpread()) continue;
+                        auto* spread = static_cast<ObjSpread*>(kwName.asObj());
+                        if (!spread->isKeyword) continue;
+                        Value kwVal = getReg(b + 1 + posArgc + i * 2 + 1);
+                        if (!kwVal.isInstance()) continue;
+                        auto [mapMethod, mapOwner] = findDunder(kwVal, "__mapping__");
+                        if (!mapMethod || !mapMethod->isBytecode()) continue;
+                        int dst = b + 1 + posArgc + i * 2 + 1;
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(kwVal, mapMethod, mapOwner, {}, dst,
+                                                   ProtocolContinuation::CallMappingRetry,
+                                                   depth, op_ip, dst, 1, kwArgc)) {
+                            pendingKwArgc = 0;
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            mappingSuspended = true;
+                            break;
+                        }
+                    }
+                }
+                if (mappingSuspended) break;
+                if (kwArgc >= 0) {
+                    int posArgc = c - 2 * kwArgc;
+                    for (int i = 0; i < posArgc; ++i) {
+                        Value spreadVal = getReg(b + 1 + i);
+                        if (!spreadVal.isSpread()) continue;
+                        auto* spread = static_cast<ObjSpread*>(spreadVal.asObj());
+                        if (spread->isKeyword || !spread->value.isInstance()) continue;
+                        auto [unpackMethod, unpackOwner] = findDunder(spread->value, "__unpack__");
+                        if (!unpackMethod || !unpackMethod->isBytecode()) continue;
+                        int depth = -1;
+                        frame->ip = ip;
+                        if (scheduleProtocolDunder(spread->value, unpackMethod, unpackOwner, {},
+                                                   -1, ProtocolContinuation::UnpackSpread,
+                                                   depth, op_ip, -1, 1, kwArgc, spread)) {
+                            pendingKwArgc = 0;
+                            frame = &frames[depth];
+                            chunk = frame->chunk;
+                            code = chunk->code.data();
+                            frameRegs = &registers[frame->registerBase];
+                            ip = frame->ip;
+                            mappingSuspended = true;
+                            break;
+                        }
+                    }
+                }
+                if (mappingSuspended) break;
+                pendingKwArgc = 0;
+
+
+                execCall(b, c, kwArgc, a, isTailCall, Value::none(), ip);
+                if (frame->operation) break;
+                if (isTailCall && frame->ip == prevIp) {
+                    Value res = std::move(getReg(a));
+                    while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+                        exceptionHandlers.pop_back();
+                    }
+                    closeUpvalues(frame->registerBase);
+                    int targetReg = frame->returnRegister;
+                    bool isInit = (frame->function && frame->function->name == "init");
+                    Value selfCtx = frame->selfContext;
+
+                    int clearBase = frame->registerBase;
+                    int clearCount = frame->function->localCount + frame->function->refCount;
+                    for (int i = 0; i < clearCount; ++i) {
+                        registers[clearBase + i] = Value::none();
+                    }
+                    frame->jitReturnSlot = Value::none();
+                    frame->selfContext = Value::none();
+                    frame->classContext = Value::none();
+
+                    frameCount--;
+                    deliverToOperationOwner(res);
+                    if (frameCount <= targetFrameDepth) return res;
+                    
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    // ★ 必须恢复调用方保存的 ip：尾调用到原生函数 / 类构造时被调方没有替换
+                    //   当前帧，这里弹回上一层后若不切回 ip，会拿旧偏移在新 chunk 里跑。
+                    ip = frame->ip;
+
+                    if (targetReg >= 0) {
+                        if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
+                        else getReg(targetReg) = res;
+                    }
+                } else {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                }
+                break;
+            }
+            case OpCode::YIELD: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                Value yielded = getReg(b);
+                if (cancelingTask) {
+                    JC2_THROW(RuntimeError, "task cancelled during defer.");
+                }
+                if (runningTask && frameCount > taskRootDepth) {
+                    frame->ip = ip;
+                    suspendTask(runningTask, yielded, a);
+                    return yielded;
+                }
+                JC2_THROW(RuntimeError, "yield outside an execution body.");
+            }
+            case OpCode::SPAWN: {
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
+                if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
+                Value callee = getReg(b);
+                if (!callee.isFunctionClosure()) {
+                    JC2_THROW(TypeError, "spawn expects a function.");
+                }
+                auto* task = GcHeap::get().allocate<ObjTask>();
+                auto* state = new TaskState();
+                state->closure = callee.asFunction();
+                if (c > 0 && c < static_cast<int>(chunk->constants.size())) {
+                    Value label = chunk->constants.data()[c];
+                    if (label.isString()) state->label = label.asString();
+                }
+                task->state = state;
+                getReg(a) = Value(task);
+                break;
+            }
+            case OpCode::RETURN: {
+                if (frame->exceptionDeferFrame) {
+                    frameCount--;
+                    if (scheduleExceptionDefer()) {
+                        frame = &frames[frameCount - 1];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
+                        break;
+                    }
+                    finishExceptionUnwind();
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    break;
+                }
+                if (frame->failureDeferFrame) {
+                    frameCount--;
+                    if (continueTaskFailureDefer()) {
+                        frame = &frames[frameCount - 1];
+                        chunk = frame->chunk;
+                        code = chunk->code.data();
+                        frameRegs = &registers[frame->registerBase];
+                        ip = frame->ip;
+                        break;
+                    }
+                }
+                if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
+                Value res;
+                if (frame->hasPendingReturn) {
+                    res = frame->pendingReturnValue;
+                    frame->hasPendingReturn = false;
+                    frame->pendingReturnValue = Value::none();
+                } else {
+                    res = getReg(a);
+                }
+                // Run remaining defers as explicit frames.  The owner frame
+                // stays alive at this RETURN instruction so a defer may yield
+                // and be resumed without unwinding the owner's C++ path.
+                if (deferStack.size() > static_cast<size_t>(frame->deferBase)) {
+                    if (!frame->hasPendingReturn) {
+                        frame->pendingReturnValue = res;
+                        frame->hasPendingReturn = true;
+                    }
+                    ObjClosure* deferClosure = deferStack.back();
+                    deferStack.pop_back();
+                    frame->ip = op_ip;
+                    Invocation deferInv;
+                    deferInv.fnIdx = deferClosure->compiledFnIndex;
+                    deferInv.closure = deferClosure;
+                    deferInv.sink.kind = ReturnSink::Kind::Value;
+                    int deferDepth = pushInvocationFrame(deferInv);
+                    frames[deferDepth].returnRegister = -1;
+                    frame = &frames[deferDepth];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    break;
+                }
+                // ★ 构造完成点：正在构造的那个 init 帧返回 ⇒ 立刻检查省略初值的成员是否已赋值
+                if (frame->checkRequiredOnReturn) {
+                    frame->checkRequiredOnReturn = false;
+                    if (frame->selfContext.isInstance()) {
+                        checkRequiredMembersInitialized(frame->selfContext.asInstance()->classDef,
+                                                       frame->selfContext);
+                    }
+                }
+                // Keep the local register intact while defers run: a deferred
+                // `ref` upvalue may point at the same register as the return
+                // value, and moving it out would turn that upvalue into none.
+
+                // Save the current instruction before leaving this frame; a
+                // traceback from a deferred closure reports this line.
+                frame->ip = ip;
+            
+                while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
+                    exceptionHandlers.pop_back();
+                }
+                
+                closeUpvalues(frame->registerBase);
+                
+                int targetReg = frame->returnRegister;
+                bool isInit = (frame->function && frame->function->name == "init");
+                Value selfCtx = frame->selfContext;
+
+                profileFrameEnd(frame);
+
+                int clearBase = frame->registerBase;
+                int clearCount = frame->function->localCount + frame->function->refCount;
+                for (int i = 0; i < clearCount; ++i) {
+                    registers[clearBase + i] = Value::none();
+                }
+                frame->jitReturnSlot = Value::none();
+                frame->selfContext = Value::none();
+                frame->classContext = Value::none();
+
+                frameCount--;
+                // ★ init 帧的返回值语义：构造完成的实例由 selfCtx 提供（与下面写回 targetReg 的分支一致）。
+                //   必须在【两条出口】之前算好 —— 否则 run(targetFrameDepth) 的调用方（如 JIT 的
+                //   jc2_jit_invoke）会拿到 init 的原始返回值（0），而不是构造出的实例。
+                Value frameResult = isInit ? (selfCtx.isNone() ? std::move(res) : selfCtx) : std::move(res);
+                // 挂起在调用者帧上的查找要拿到被调方的原始返回值；后面的协议转换
+                // 只针对 scheduleProtocolDunder 的 continuation，不改变这里的口径。
+                deliverToOperationOwner(frameResult);
+                int retryIp = -1;
+                int retryRegister = -1;
+                int iterInitRegister = -1;
+                Value iterInitState;
+                if (frame->continuation == ProtocolContinuation::Truthiness) {
+                    frameResult = Value(evaluateTruthiness(frameResult));
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::NegatedTruthiness) {
+                    frameResult = Value(!evaluateTruthiness(frameResult));
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::HasAttrNoThrow) {
+                    frameResult = Value(true);
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::BoolRetry) {
+                    frameResult = Value(evaluateTruthiness(frameResult));
+                    retryIp = frame->continuationResumeIp;
+                    retryRegister = frame->continuationResumeRegister;
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::IterInit) {
+                    iterInitRegister = frame->continuationResumeRegister;
+                    iterInitState = makeIteratorState(frameResult);
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::OrderFallback) {
+                    if (evaluateTruthiness(frameResult)) {
+                        frameResult = Value(true);
+                    } else {
+                        retryIp = frame->continuationResumeIp;
+                        retryRegister = -1;
+                        suppressOrderLtOp = retryIp;
+                    }
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::MappingRetry) {
+                    retryIp = frame->continuationResumeIp;
+                    retryRegister = frame->continuationResumeRegister;
+                    suppressMappingOp = retryIp;
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::CompareSign) {
+                    frameResult = Value(compareResultSign(frameResult, "__cmp__") *
+                                        frame->continuationSign);
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::ComparePredicate) {
+                    int sign = compareResultSign(frameResult, "__cmp__") * frame->continuationSign;
+                    bool result = false;
+                    switch (frame->continuationCompareOp) {
+                        case 0: result = sign == 0; break;
+                        case 1: result = sign != 0; break;
+                        case 2: result = sign < 0; break;
+                        case 3: result = sign <= 0; break;
+                        case 4: result = sign > 0; break;
+                        case 5: result = sign >= 0; break;
+                    }
+                    frameResult = Value(result);
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::CallMappingRetry) {
+                    retryIp = frame->continuationResumeIp;
+                    retryRegister = frame->continuationResumeRegister;
+                    pendingKwArgc = frame->continuationKwArgc;
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::InvokeGetattr) {
+                    hasOverrideInvoke = true;
+                    overrideInvokeValue = frameResult;
+                    overrideInvokeOwner = frame->continuationOwner;
+                    retryIp = frame->continuationResumeIp;
+                    retryRegister = -1;
+                    pendingKwArgc = frame->continuationKwArgc;
+                    frame->continuation = ProtocolContinuation::None;
+                } else if (frame->continuation == ProtocolContinuation::UnpackSpread) {
+                    if (frame->continuationSpread) {
+                        frame->continuationSpread->value = frameResult;
+                    }
+                    retryIp = frame->continuationResumeIp;
+                    retryRegister = -1;
+                    pendingKwArgc = frame->continuationKwArgc;
+                    frame->continuation = ProtocolContinuation::None;
+                }
+                if (frameCount <= targetFrameDepth) {
+                    return frameResult;
+                }
+                
+                // 恢复调用方帧状态
+                frame = &frames[frameCount - 1];
+                chunk = frame->chunk;
+                code = chunk->code.data();
+                frameRegs = &registers[frame->registerBase];
+                ip = frame->ip;
+
+                if (iterInitRegister >= 0) {
+                    getReg(iterInitRegister) = iterInitState;
+                    break;
+                }
+                if (retryIp >= 0) {
+                    if (retryRegister >= 0) getReg(retryRegister) = frameResult;
+                    frame->ip = retryIp;
+                    ip = retryIp;
+                    break;
+                }
+                if (targetReg >= 0) getReg(targetReg) = frameResult;
+                break;
+            }
+                    default:
+                        JC2_THROW(RuntimeError, "Unimplemented opcode " + std::to_string(static_cast<int>(op)));
+                }
+            }
+        } catch (const EngineInterruptError&) {
+            throw;
+        } catch (const SilentUnwind&) {
+            Value noneVal = Value::none();
+            if (!handleExceptionUnwind(&noneVal)) {
+                throw ValueException(noneVal);
+            }
+            frame = &frames[frameCount - 1];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+        } catch (const ValueException& ex) {
+            if (isStopIteration(ex.val) && popProtocolFrame(ProtocolContinuation::Next)) continue;
+            if (popProtocolFrame(ProtocolContinuation::GetItemNoThrow)) continue;
+            if (popProtocolFrame(ProtocolContinuation::GetAttr)) continue;
+            if (popProtocolFrame(ProtocolContinuation::HasAttrNoThrow)) continue;
+            frame->ip = ip;
+            Value errVal = wrapException(nullptr, "Exception", ex.val);
+            if (suppressDeferException(errVal)) {
+                frame = &frames[frameCount - 1];
+                chunk = frame->chunk;
+                code = chunk->code.data();
+                frameRegs = &registers[frame->registerBase];
+                ip = frame->ip;
+                continue;
+            }
+            if (!handleExceptionUnwind(&errVal)) {
+                if (scheduleTaskFailureDefer(errVal)) {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
+                throw ValueException(errVal);
+            }
+            frame = &frames[frameCount - 1];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+        } catch (const Jc2Error& ex) {
+            if (isStopIteration(ex) && popProtocolFrame(ProtocolContinuation::Next)) continue;
+            if (popProtocolFrame(ProtocolContinuation::GetItemNoThrow)) continue;
+            if (popProtocolFrame(ProtocolContinuation::GetAttr)) continue;
+            if (popProtocolFrame(ProtocolContinuation::HasAttrNoThrow)) continue;
+            frame->ip = ip;
+            Value errVal = wrapException(ex.errorClass, ex.typeName, Value(ex.message));
+            if (suppressDeferException(errVal)) {
+                frame = &frames[frameCount - 1];
+                chunk = frame->chunk;
+                code = chunk->code.data();
+                frameRegs = &registers[frame->registerBase];
+                ip = frame->ip;
+                continue;
+            }
+            if (!handleExceptionUnwind(&errVal)) {
+                if (scheduleTaskFailureDefer(errVal)) {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
+                throw ValueException(errVal);
+            }
+            frame = &frames[frameCount - 1];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+        } catch (const std::exception& ex) {
+            frame->ip = ip;
+            Value errVal = wrapException(nullptr, "Exception", Value(ex.what()));
+            if (!handleExceptionUnwind(&errVal)) {
+                if (scheduleTaskFailureDefer(errVal)) {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
+                throw ValueException(errVal);
+            }
+            frame = &frames[frameCount - 1];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+        } catch (...) {
+            frame->ip = ip;
+            Value errVal = wrapException(nullptr, "Exception", Value("Unknown VM Error"));
+            if (!handleExceptionUnwind(&errVal)) {
+                if (scheduleTaskFailureDefer(errVal)) {
+                    frame = &frames[frameCount - 1];
+                    chunk = frame->chunk;
+                    code = chunk->code.data();
+                    frameRegs = &registers[frame->registerBase];
+                    ip = frame->ip;
+                    continue;
+                }
+                throw ValueException(errVal);
+            }
+            frame = &frames[frameCount - 1];
+            chunk = frame->chunk;
+            code = chunk->code.data();
+            frameRegs = &registers[frame->registerBase];
+            ip = frame->ip;
+        }
+    }
+    #undef getReg
+}
+
+// ============================================================================
+// JIT Runtime Helpers (Step 84)
+// ============================================================================
+
+
+Value VM::opIterInit(Value iterable, uint8_t destructFlag) {
+    if (iterable.isTask()) {
+        return taskIteratorInit(static_cast<ObjTask*>(iterable.asObj()));
+    }
+    if (iterable.isInstance()) {
+        auto [method, owner] = findDunder(iterable, DUNDER_ITER);
+        if (method) {
+            Value iterObj = callDunder(iterable, method, owner, {});
+            GcValueGuard iterGuard(iterObj);
+            ObjList* state = GcHeap::get().allocate<ObjList>();
+            state->vec.push_back(iterObj);
+            if (iterObj.isInstance() && iterObj.asInstance()->c_nativeNext) {
+                state->vec.push_back(Value::none());
+            } else {
+                auto [nextMethod, nextOwner] = findDunder(iterObj, DUNDER_NEXT);
+                if (!nextMethod) JC2_THROW(RuntimeError, "Iterator missing __next__ method.");
+                state->vec.push_back(Value(nextMethod));
+                state->vec.push_back(Value(nextOwner));
+            }
+            return Value(state);
+        }
+    }
+
+    if (iterable.isObjType(ObjType::LIST)) {
+        // Snapshot list elements at loop entry. A live index iterator would
+        // follow appends forever (`for (i in a) a.push(i)`).
+        ObjList* snapshot = GcHeap::get().allocate<ObjList>();
+        GcObjGuard snapshotGuard(snapshot);
+        snapshot->vec = static_cast<ObjList*>(iterable.asObj())->vec;
+        snapshot->is_frozen = true;
+        ObjList* state = GcHeap::get().allocate<ObjList>();
+        state->vec.push_back(Value(snapshot));
+        state->vec.push_back(Value::fromInt32(0));
+        return Value(state);
+    }
+
+    if (iterable.isString() ||
+        iterable.isObjType(ObjType::REAL_MATRIX) || iterable.isObjType(ObjType::COMPLEX_MATRIX) ||
+        iterable.isObjType(ObjType::SYM_MATRIX)) {
+        ObjList* state = GcHeap::get().allocate<ObjList>();
+        state->vec.push_back(iterable);
+        state->vec.push_back(Value::fromInt32(0));
+        return Value(state);
+    }
+
+    ObjList* elements = GcHeap::get().allocate<ObjList>();
+    Value result(elements); // ★ 立即 Root 防止 GC 误杀
+
+    if (iterable.isObjType(ObjType::DICT)) {
+        const auto* d = static_cast<ObjDict*>(iterable.asObj());
+        if (destructFlag) {
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i); const Value& val = d->values[_i];
+                ObjList* pair = GcHeap::get().allocate<ObjList>();
+                pair->vec.push_back(key);
+                pair->vec.push_back(val);
+                pair->is_frozen = true;
+                elements->vec.push_back(Value(pair));
+            }
+        } else {
+            for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& key = d->keyAt(_i);
+                elements->vec.push_back(key);
+            }
+        }
+    } else if (iterable.isObjType(ObjType::NAMESPACE)) {
+        const auto* ns = static_cast<ObjNamespace*>(iterable.asObj());
+        if (destructFlag) {
+            for (const auto& [key, field] : ns->fields) {
+                ObjList* pair = GcHeap::get().allocate<ObjList>();
+                pair->vec.push_back(Value(key));
+                pair->vec.push_back(*(field.upval->location));
+                pair->is_frozen = true;
+                elements->vec.push_back(Value(pair));
+            }
+        } else {
+            for (const auto& [key, field] : ns->fields) {
+                elements->vec.push_back(Value(key));
+            }
+        }
+    } else if (iterable.isClass()) {
+        const auto* cls = static_cast<ObjClass*>(iterable.asObj());
+        std::unordered_set<std::string> seen;
+        while (cls) {
+            if (destructFlag) {
+                for (const auto& [key, prop] : cls->properties) {
+                    if (prop.is_local || seen.count(key)) continue;
+                    if (isReservedInternalName(key)) continue;
+                    seen.insert(key);
+                    ObjList* pair = GcHeap::get().allocate<ObjList>();
+                    pair->vec.push_back(Value(key));
+                    pair->vec.push_back(prop.val);
+                    pair->is_frozen = true;
+                    elements->vec.push_back(Value(pair));
+                }
+            } else {
+                for (const auto& [key, prop] : cls->properties) {
+                    if (prop.is_local || seen.count(key)) continue;
+                    if (isReservedInternalName(key)) continue;
+                    seen.insert(key);
+                    elements->vec.push_back(Value(key));
+                }
+            }
+            cls = cls->parent;
+        }
+    } else if (iterable.isObjType(ObjType::SET)) {
+        const auto* s = static_cast<ObjSet*>(iterable.asObj());
+        for (size_t _i = 0; _i < s->storageSize(); ++_i) { if (!s->isAlive(_i)) continue; const Value& val = s->keyAt(_i);
+            elements->vec.push_back(val);
+        }
+    } else if (iterable.isInstance()) {
+        auto inst = iterable.asInstance();
+        if (destructFlag) {
+            inst->ownForEach([&](const std::string& key, const PropertyDescriptor& prop) {
+            if (prop.is_local) return;
+            if (isReservedInternalName(key)) return;
+            ObjList* pair = GcHeap::get().allocate<ObjList>();
+            pair->vec.push_back(Value(key));
+            pair->vec.push_back(prop.val);
+            pair->is_frozen = true;
+            elements->vec.push_back(Value(pair));
+        });
+        } else {
+            inst->ownForEach([&](const std::string& key, const PropertyDescriptor& prop) {
+            if (prop.is_local) return;
+            if (isReservedInternalName(key)) return;
+            elements->vec.push_back(Value(key));
+        });
+        }
+    } else {
+        JC2_THROW(RuntimeError, "Cannot iterate over this type.");
+    }
+
+    ObjList* state = GcHeap::get().allocate<ObjList>();
+    state->vec.push_back(Value(elements));
+    state->vec.push_back(Value::fromInt32(0));
+    return Value(state);
+}
+
+Value VM::opIterNext(Value stateVal) {
+    auto state = static_cast<ObjList*>(stateVal.asObj());
+    if (!state->vec.empty() && state->vec[0].isTask()) {
+        return taskIteratorNext(static_cast<ObjTask*>(state->vec[0].asObj()));
+    }
+    if (state->vec.size() >= 2 && state->vec[1].isInt32()) {
+        Value iterTarget = state->vec[0];
+        int i = state->vec[1].asInt32();
+
+        if (iterTarget.isObjType(ObjType::LIST)) {
+            const auto& elems = static_cast<ObjList*>(iterTarget.asObj())->vec;
+            if (i >= static_cast<int>(elems.size())) return Value::uninit();
+            Value out = elems[i];
+            state->vec[1] = Value::fromInt32(i + 1);
+            return out;
+        } else if (iterTarget.isString()) {
+            ObjString* objStr = iterTarget.asObjString();
+            if (i >= static_cast<int>(objStr->charLength)) return Value::uninit();
+            if (objStr->isAscii) {
+                Value out = Value(std::string(1, objStr->str[i]));
+                state->vec[1] = Value::fromInt32(i + 1);
+                return out;
+            } else {
+                int byteOffset = state->vec.size() > 2 ? state->vec[2].asInt32() : 0;
+                int charLen = 1;
+                unsigned char ch = objStr->str[byteOffset];
+                if ((ch & 0xE0) == 0xC0) charLen = 2;
+                else if ((ch & 0xF0) == 0xE0) charLen = 3;
+                else if ((ch & 0xF8) == 0xF0) charLen = 4;
+                Value out = Value(objStr->str.substr(byteOffset, charLen));
+                state->vec[1] = Value::fromInt32(i + 1);
+                if (state->vec.size() > 2) state->vec[2] = Value::fromInt32(byteOffset + charLen);
+                else state->vec.push_back(Value::fromInt32(byteOffset + charLen));
+                return out;
+            }
+        } else if (iterTarget.isObjType(ObjType::REAL_MATRIX)) {
+            const auto& m = static_cast<ObjRealMatrix*>(iterTarget.asObj())->mat;
+            int len = m.getCols();
+            if (i >= len) return Value::uninit();
+            std::vector<double> col(m.getRows());
+            for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+            state->vec[1] = Value::fromInt32(i + 1);
+            return Value(RealMatrix(m.getRows(), 1, col));
+        } else if (iterTarget.isObjType(ObjType::COMPLEX_MATRIX)) {
+            const auto& m = static_cast<ObjComplexMatrix*>(iterTarget.asObj())->mat;
+            int len = m.getCols();
+            if (i >= len) return Value::uninit();
+            std::vector<Complex> col(m.getRows());
+            for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+            state->vec[1] = Value::fromInt32(i + 1);
+            return Value(ComplexMatrix(m.getRows(), 1, col));
+        } else if (iterTarget.isObjType(ObjType::SYM_MATRIX)) {
+            const auto& m = static_cast<ObjSymMatrix*>(iterTarget.asObj())->mat;
+            int len = m.getCols();
+            if (i >= len) return Value::uninit();
+            std::vector<SymExpr> col(m.getRows());
+            for (int r = 0; r < m.getRows(); ++r) col[r] = m(r, i);
+            state->vec[1] = Value::fromInt32(i + 1);
+            return Value(SymMatrix(m.getRows(), 1, col));
+        }
+    }
+
+    Value iterObj = state->vec[0];
+    if (iterObj.isInstance() && iterObj.asInstance()->c_nativeNext) {
+        return iterObj.asInstance()->c_nativeNext(iterObj.asInstance());
+    } else {
+        ObjClosure* method = state->vec[1].asFunction();
+        ObjClass* owner = state->vec.size() > 2 ? static_cast<ObjClass*>(state->vec[2].asObj()) : nullptr;
+        Value nextVal = callDunder(iterObj, method, owner, {});
+        if (nextVal.isNone()) return Value::uninit();
+        return nextVal;
+    }
+}
+
+bool VM::opIn(Value needle, Value haystack) {
+    CallFrame* frame = getCurrentFrame();
+    bool found = false;
+
+    if (needle.isString() && haystack.isString()) {
+        found = haystack.asString().find(needle.asString()) != std::string::npos;
+    } else if (haystack.isObjType(ObjType::LIST)) {
+        const auto& L = static_cast<ObjList*>(haystack.asObj())->vec;
+        for (const auto& e : L) {
+            try {
+                bool eq = (needle.isString() && e.isString()) ? (needle.asString() == e.asString()) : Value::equals(needle, e);
+                if (eq) { found = true; break; }
+            } catch (...) {}
+        }
+    } else if (haystack.isObjType(ObjType::DICT)) {
+        auto d = static_cast<ObjDict*>(haystack.asObj());
+        found = d->keyMap.find(needle) != d->keyMap.end();
+    } else if (haystack.isObjType(ObjType::NAMESPACE)) {
+        auto ns = static_cast<ObjNamespace*>(haystack.asObj());
+        if (needle.isString()) {
+            found = ns->fields.find(needle.asString()) != ns->fields.end();
+        }
+    } else if (haystack.isClass()) {
+        auto cls = static_cast<ObjClass*>(haystack.asObj());
+        if (needle.isString()) {
+            std::string key = needle.asString();
+            ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+            if (ctxOwner) {
+                auto it = ctxOwner->properties.find(key);
+                if (it != ctxOwner->properties.end() && it->second.is_local) {
+                    found = true;
+                }
+            }
+            if (!found) {
+                while (cls) {
+                    auto it = cls->properties.find(key);
+                    if (it != cls->properties.end() && !it->second.is_local) {
+                        found = true;
+                        break;
+                    }
+                    cls = cls->parent;
+                }
+            }
+        } else if (needle.isInstance()) {
+            // ★ 类/ trait 作为"类型"用时，实例的归属判定和 isinstance 同一套语义
+            //   （trait 组合、祖先链都要算），否则 `B() in A` 与 `isinstance(B(), A)`
+            //   会给出互相矛盾的答案。
+            found = needle.asInstance()->classDef->conformsTo(cls);
+        }
+    } else if (haystack.isObjType(ObjType::SET)) {
+        auto s = static_cast<ObjSet*>(haystack.asObj());
+        found = s->keys.find(needle) != s->keys.end();
+    } else if (haystack.isObjType(ObjType::REAL_MATRIX)) {
+        const auto& m = static_cast<ObjRealMatrix*>(haystack.asObj())->mat;
+        if (needle.isNumber() || needle.isObjType(ObjType::BIGINT) || needle.isObjType(ObjType::FRACTION)) {
+            double nv = needle.asFloat();
+            for (int i = 0; i < m.getRows(); ++i) {
+                for (int j = 0; j < m.getCols(); ++j) {
+                    if (m(i, j) == nv) { found = true; break; }
+                }
+                if (found) break;
+            }
+        }
+    } else if (haystack.isObjType(ObjType::COMPLEX_MATRIX)) {
+        const auto& m = static_cast<ObjComplexMatrix*>(haystack.asObj())->mat;
+        if (needle.isNumber() || needle.isObjType(ObjType::BIGINT) || needle.isObjType(ObjType::FRACTION) || needle.isObjType(ObjType::COMPLEX)) {
+            Complex nv = needle.asComplex();
+            for (int i = 0; i < m.getRows(); ++i) {
+                for (int j = 0; j < m.getCols(); ++j) {
+                    if (m(i, j) == nv) { found = true; break; }
+                }
+                if (found) break;
+            }
+        }
+    } else if (haystack.isObjType(ObjType::SYM_MATRIX)) {
+        const auto& m = static_cast<ObjSymMatrix*>(haystack.asObj())->mat;
+        if (needle.isSymbolic() || needle.isNumber() || needle.isBigInt() || needle.isObjType(ObjType::FRACTION) || needle.isComplex()) {
+            SymExpr nv = needle.asSymbolic();
+            for (int i = 0; i < m.getRows(); ++i) {
+                for (int j = 0; j < m.getCols(); ++j) {
+                    if (m(i, j) == nv) { found = true; break; }
+                }
+                if (found) break;
+            }
+        }
+    } else if (haystack.isInstance()) {
+        auto [method, owner] = findDunder(haystack, DUNDER_CONTAINS);
+        if (method) {
+            found = evaluateTruthiness(callDunder(haystack, method, owner, {needle}));
+        } else {
+            auto inst = haystack.asInstance();
+            if (needle.isString()) {
+                std::string key = needle.asString();
+                ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
+                if (ctxOwner) {
+                    if (inst->hasPrivate(ctxOwner, key)) found = true;
+                }
+                if (!found) {
+                    if (inst->ownHas(key) && !inst->propFlags(key).is_local) found = true;
+
+                }
+                if (!found) {
+                    auto cls = inst->classDef;
+                    while (cls) {
+                        auto cit = cls->properties.find(key);
+                        if (cit != cls->properties.end() && !cit->second.is_local && !cit->second.is_static && cit->second.val.isFunctionClosure()) {
+                            found = true;
+                            break;
+                        }
+                        cls = cls->parent;
+                    }
+                    if (!found) {
+                        auto [getattrMethod, getattrOwner] = findDunder(haystack, DUNDER_GETATTR);
+                        if (getattrMethod) {
+                            try {
+                                callDunder(haystack, getattrMethod, getattrOwner, {needle});
+                                found = true;
+                            } catch (...) {
+                                // Fall through to false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (haystack.isType()) {
+        found = checkValueType(needle, static_cast<ObjTypeDef*>(haystack.asObj()));  // 包含：needle 是类型的值
+    } else {
+        JC2_THROW(RuntimeError, "'in' requires a string, list, dict, set, matrix, or instance.");
+    }
+
+    return found;
+}
+
+Value VM::opMatchType(Value val, Value typeVal) {
+    if (typeVal.isClass()) {
+        ObjClass* expectedClass = static_cast<ObjClass*>(typeVal.asObj());
+        bool matched = val.isInstance() && val.asInstance()->classDef->conformsTo(expectedClass);
+        return Value(matched);
+    } else {
+        if (!typeVal.isType()) JC2_THROW(TypeError, "Expected a type object.");
+        return Value(checkValueType(val, static_cast<ObjTypeDef*>(typeVal.asObj())));
+    }
+}
+
+Value VM::opIsSubset(Value a, Value b) {
+    // 1. dunder 重载：a.__subsets__(b)
+    if (a.isInstance()) {
+        auto [method, owner] = findDunder(a, DUNDER_SUBSET);
+        if (method) {
+            return callDunder(a, method, owner, {b});
+        }
+    }
+    // 2. 类型子集（Class 自动提升为 typedef，集合子集 + ANY 特判 + class 子类）
+    auto promoteToType = [](const Value& v) -> ObjTypeDef* {
+        if (v.isType()) return static_cast<ObjTypeDef*>(v.asObj());
+        if (v.isClass()) return internType({static_cast<ObjClass*>(v.asObj())});
+        return nullptr;
+    };
+    ObjTypeDef* ta = promoteToType(a);
+    ObjTypeDef* tb = promoteToType(b);
+    if (ta && tb) {
+        for (const auto& t : ta->types) {
+            bool covered = false;
+            for (const auto& u : tb->types) {
+                if (std::holds_alternative<BuiltinType>(t) && std::holds_alternative<BuiltinType>(u)) {
+                    BuiltinType bt = std::get<BuiltinType>(t);
+                    BuiltinType bu = std::get<BuiltinType>(u);
+                    if (bu == BuiltinType::ANY || bt == bu) { covered = true; break; }
+                } else if (std::holds_alternative<ObjClass*>(t) && std::holds_alternative<ObjClass*>(u)) {
+                    ObjClass* ca = std::get<ObjClass*>(t);
+                    ObjClass* cb = std::get<ObjClass*>(u);
+                    if (ca->conformsTo(cb)) { covered = true; break; }
+                }
+            }
+            if (!covered) return Value(false);
+        }
+        return Value(true);
+    }
+    // 3. 集合子集
+    if (a.isObjType(ObjType::SET) && b.isObjType(ObjType::SET)) {
+        auto sa = static_cast<ObjSet*>(a.asObj());
+        auto sb = static_cast<ObjSet*>(b.asObj());
+        for (size_t _i = 0; _i < sa->storageSize(); ++_i) { if (!sa->isAlive(_i)) continue; const Value& k = sa->keyAt(_i);
+            if (sb->keys.find(k) == sb->keys.end()) return Value(false);
+        }
+        return Value(true);
+    }
+    JC2_THROW(TypeError, "'<:' requires types, classes, sets, or an instance with __subsets__.");
+}
+
+bool VM::needsResumableLookup(const Value& container, const Value& key) const {
+    if (container.isObjType(ObjType::SET)) {
+        return lookupNeedsContinuation(LookupContainer::Set, container, key);
+    }
+    return lookupNeedsContinuation(LookupContainer::Dict, container, key);
+}
+
+// JIT 守卫谓词：判断容器操作是否需要交给解释器的可恢复查找。纯查询，无副作用。
+
+}  // namespace jc
+

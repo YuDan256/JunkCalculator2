@@ -347,4 +347,73 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertEq(mid.isAlive(), false, "T18.mid_cancelled")
 }
 
+// T19: deep resume chain must not consume the native stack
+{
+    wrap(up) = { for (local x in up) { yield x } }
+    t = spawn { yield 42 }
+    for (local i in range(300)) {
+        local prev = t
+        t = spawn wrap(prev)
+    }
+    assertEq(t.resume(), 42, "T19.deep_resume_chain")
+}
+
+// T20: deep cancel cascade must not recurse through cancelTask
+{
+    local closed = @[0]
+    makeLink(up) = spawn {
+        defer { closed[0] += 1; up.cancel() }
+        yield 1
+    }
+    src = spawn {
+        defer closed[0] += 1
+        yield 1
+    }
+    prev = src
+    src.resume()
+    for (local i in range(300)) {
+        prev = makeLink(prev)
+        prev.resume()
+    }
+    prev.cancel()
+    assertEq(closed[0], 301, "T20.deep_cancel_defers")
+    assertEq(src.isAlive(), false, "T20.source_cancelled")
+}
+
+// T21: prime sieve pipeline (resume + for-in + cancel chain)
+{
+    local srcClosed = @[false]
+    nats(start) = {
+        defer { srcClosed[0] = true }
+        for (local n = start; true; n += 1) { yield n }
+    }
+    filterPrime(up, p) = {
+        defer up.cancel()
+        for (local x in up) {
+            if (x % p != 0) { yield x }
+        }
+    }
+    primePipe() = {
+        box = @[spawn 'source' nats(2)]
+        defer box[0].cancel()
+        while (true) {
+            local p = box[0].resume()
+            yield p
+            local prev = box[0]
+            box[0] = spawn 'filter' filterPrime(prev, p)
+        }
+    }
+    pipe = spawn 'sieve' primePipe()
+    primes = @[]
+    for (local p in pipe) {
+        primes.push(p)
+        if (len(primes) == 100) { pipe.cancel(); break }
+    }
+    assertEq(len(primes), 100, "T21.prime_count")
+    assertEq(primes[99], 541, "T21.hundredth_prime")
+    assertEq(srcClosed[0], true, "T21.source_defer")
+}
+
 print("ALL TASK TESTS PASSED!")
+
+

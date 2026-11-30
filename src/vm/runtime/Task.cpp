@@ -107,68 +107,33 @@ void VM::restoreTaskFrames(ObjTask* task) {
     }
 }
 
-Value VM::resumeTask(ObjTask* task, bool send, Value value) {
+TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int destOverride) {
+    TaskSliceOutcome result;
     auto* state = static_cast<TaskState*>(task->state);
-    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
-    if (state->failed) throw ValueException(state->error);
-    if (state->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
-    if (state->done) JC2_THROW(RuntimeError, "task has already finished.");
-    (void)send;
+    if (!state) {
+        result.kind = TaskSliceOutcome::Kind::Failed;
+        return result;
+    }
+    if (state->failed) {
+        result.kind = TaskSliceOutcome::Kind::Failed;
+        result.value = state->error;
+        return result;
+    }
+    if (state->cancelled || state->done) {
+        result.kind = TaskSliceOutcome::Kind::Done;
+        result.value = state->result;
+        return result;
+    }
 
-    ObjTask* previousTask = runningTask;
-    int previousRootDepth = taskRootDepth;
-    bool previousYielded = taskYielded;
-    Value previousYieldValue = taskYieldValue;
-    struct TaskContextRestore {
-        VM* vm;
-        ObjTask* task;
-        int depth;
-        bool yielded;
-        Value yieldValue;
-        ~TaskContextRestore() {
-            vm->runningTask = task;
-            vm->taskRootDepth = depth;
-            vm->taskYielded = yielded;
-            vm->taskYieldValue = yieldValue;
-        }
-    } restoreTaskContext{this, previousTask, previousRootDepth, previousYielded, previousYieldValue};
-
-    taskYielded = false;
-    taskYieldValue = Value::none();
     runningTask = task;
     state->running = true;
-    struct RunningReset {
-        TaskState* state;
-        ~RunningReset() { if (state) state->running = false; }
-    } runningReset{state};
+    deferStack.assign(state->defers.begin(), state->defers.end());
+    state->defers.clear();
+    taskYielded = false;
+    taskYieldValue = Value::none();
 
-    // defer 栈按任务隔离：运行中的任务占用 VM::deferStack，挂起任务保存在 state->defers。
-    // 切换任务时先把调用者的 defer 栈存回其 TaskState，再装入目标的 defer 栈；
-    // 退出时反向恢复。这样嵌套 resume 不会互相偷取或覆盖 defer。
-    struct DeferContextRestore {
-        VM* vm;
-        TaskState* target;
-        TaskState* previous;
-        DeferContextRestore(VM* v, TaskState* t, TaskState* p) : vm(v), target(t), previous(p) {
-            if (previous && previous != target) {
-                previous->defers.assign(vm->deferStack.begin(), vm->deferStack.end());
-                vm->deferStack.clear();
-            }
-            vm->deferStack.assign(target->defers.begin(), target->defers.end());
-            target->defers.clear();
-        }
-        ~DeferContextRestore() {
-            target->defers.assign(vm->deferStack.begin(), vm->deferStack.end());
-            vm->deferStack.clear();
-            if (previous && previous != target) {
-                vm->deferStack.assign(previous->defers.begin(), previous->defers.end());
-                previous->defers.clear();
-            }
-        }
-    };
-    TaskState* previousState = previousTask ? static_cast<TaskState*>(previousTask->state) : nullptr;
-    DeferContextRestore deferRestore{this, state, previousState};
-    Value outcome;
+    bool switched = false;
+    Value outcome = Value::none();
     try {
         if (!state->started) {
             state->started = true;
@@ -180,45 +145,237 @@ Value VM::resumeTask(ObjTask* task, bool send, Value value) {
             state->closure = nullptr;
             int depth = pushInvocationFrame(inv);
             taskRootDepth = depth;
+            state->hasPendingSend = false;
             outcome = run(depth);
         } else {
             restoreTaskFrames(task);
-            if (!state->frames.empty()) {
-                int top = static_cast<int>(state->frames.size()) - 1;
-                int yreg = state->frames[top].yieldRegister;
-                if (yreg >= 0) {
+            if (state->waitKind != 0 && state->waitResultReady) {
+                if (!state->waitThrow) {
+                    int dest = state->waitDest >= 0 ? state->waitDest : destOverride;
+                    if (dest >= 0 && frameCount > 0) {
+                        CallFrame* f = &frames[frameCount - 1];
+                        registers[f->registerBase + dest] = state->waitResult;
+                    }
+                }
+                state->waitKind = 0;
+                state->waitTarget = nullptr;
+                state->waitDest = -1;
+                state->waitResult = Value::none();
+                state->waitResultReady = false;
+                state->waitThrow = false;
+                state->hasPendingSend = false;
+            } else {
+                if (state->hasPendingSend) {
+                    value = state->pendingSend;
+                    send = true;
+                }
+                state->hasPendingSend = false;
+                if (send && !state->frames.empty()) {
+                    int top = static_cast<int>(state->frames.size()) - 1;
+                    int yreg = state->frames[top].yieldRegister;
+                    if (yreg >= 0) {
+                        CallFrame* f = &frames[frameCount - 1];
+                        registers[f->registerBase + yreg] = value;
+                    }
+                } else if (destOverride >= 0 && frameCount > 0) {
                     CallFrame* f = &frames[frameCount - 1];
-                    registers[f->registerBase + yreg] = value;
+                    registers[f->registerBase + destOverride] = value;
                 }
             }
             outcome = run(taskRootDepth);
         }
+    } catch (const TaskSwitchSignal&) {
+        switched = true;
     } catch (const ValueException& ex) {
         state->failed = true;
         state->done = true;
         state->error = ex.val;
         state->frames.clear();
-        throw;
     } catch (const Jc2Error& ex) {
         state->failed = true;
         state->done = true;
         state->error = Value(ex.what());
         state->frames.clear();
-        throw;
+    } catch (const std::exception& ex) {
+        state->failed = true;
+        state->done = true;
+        state->error = Value(ex.what());
+        state->frames.clear();
     } catch (...) {
         state->failed = true;
         state->done = true;
+        state->error = Value("Unknown VM Error");
         state->frames.clear();
-        throw;
+    }
+
+    state->defers.assign(deferStack.begin(), deferStack.end());
+    deferStack.clear();
+    state->running = false;
+    runningTask = nullptr;
+
+    if (switched) {
+        result.kind = TaskSliceOutcome::Kind::Switched;
+        return result;
+    }
+    if (state->failed) {
+        result.kind = TaskSliceOutcome::Kind::Failed;
+        result.value = state->error;
+        return result;
     }
     if (taskYielded) {
         taskYielded = false;
-        return taskYieldValue;
+        result.kind = TaskSliceOutcome::Kind::Yielded;
+        result.value = taskYieldValue;
+        taskYieldValue = Value::none();
+        return result;
     }
     state->done = true;
     state->result = outcome;
     state->frames.clear();
-    return outcome;
+    result.kind = TaskSliceOutcome::Kind::Done;
+    result.value = outcome;
+    return result;
+}
+
+void VM::suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int dest, Value send) {
+    auto* state = static_cast<TaskState*>(task->state);
+    auto* targetState = static_cast<TaskState*>(target->state);
+    if (!state || !targetState) JC2_THROW(RuntimeError, "Invalid task state.");
+    suspendTask(task, Value::none(), -1);
+    taskYielded = false;
+    taskYieldValue = Value::none();
+    state->waitTarget = target;
+    state->waitKind = kind;
+    state->waitDest = dest;
+    state->waitResultReady = false;
+    state->waitThrow = false;
+    if (kind == 1) {
+        targetState->pendingSend = send;
+        targetState->hasPendingSend = true;
+    }
+    targetState->resumeWaiter = task;
+    throw TaskSwitchSignal{};
+}
+
+Value VM::requestTaskResume(ObjTask* task, Value value) {
+    auto* state = static_cast<TaskState*>(task->state);
+    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
+    if (task == runningTask) JC2_THROW(RuntimeError, "cannot resume a running task from itself.");
+    if (state->failed) throw ValueException(state->error);
+    if (state->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
+    if (state->done) JC2_THROW(RuntimeError, "task has already finished.");
+    if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
+    if (currentCallDest < 0) JC2_THROW(RuntimeError, "resume requires a script call site.");
+    suspendTaskForSwitch(runningTask, task, 1, currentCallDest, value);
+}
+
+Value VM::requestTaskJoin(ObjTask* task) {
+    auto* state = static_cast<TaskState*>(task->state);
+    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
+    if (task == runningTask) JC2_THROW(RuntimeError, "cannot join a running task from itself.");
+    if (state->failed) throw ValueException(state->error);
+    if (state->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
+    if (state->done) return state->result;
+    if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
+    if (currentCallDest < 0) JC2_THROW(RuntimeError, "join requires a script call site.");
+    suspendTaskForSwitch(runningTask, task, 2, currentCallDest, Value::none());
+}
+
+Value VM::requestTaskIterator(ObjTask* task) {
+    auto* state = static_cast<TaskState*>(task->state);
+    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
+    if (task == runningTask) JC2_THROW(RuntimeError, "cannot iterate a running task from itself.");
+    if (state->failed) throw ValueException(state->error);
+    if (state->done || state->cancelled) return Value::uninit();
+    if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
+    if (currentCallDest < 0) JC2_THROW(RuntimeError, "iteration requires a script call site.");
+    suspendTaskForSwitch(runningTask, task, 3, currentCallDest, Value::none());
+}
+
+void VM::wakeTaskWaiter(ObjTask* waiter, Value value, bool throwError) {
+    auto* ws = static_cast<TaskState*>(waiter->state);
+    if (!ws) JC2_THROW(RuntimeError, "Invalid task state.");
+    ws->waitResult = value;
+    ws->waitResultReady = true;
+    ws->waitThrow = throwError;
+}
+
+Value VM::driveTask(ObjTask* entry, bool send, Value value, bool stopOnYield) {
+    return driveTaskFrom(entry, entry, send, value, stopOnYield);
+}
+
+Value VM::driveTaskFrom(ObjTask* entry, ObjTask* start, bool send, Value value, bool stopOnYield) {
+    ObjTask* current = start;
+    bool first = true;
+    while (true) {
+        TaskSliceOutcome r = runTaskSlice(current, first && send, value, -1);
+        first = false;
+        value = Value::none();
+        auto* st = static_cast<TaskState*>(current->state);
+
+        if (r.kind == TaskSliceOutcome::Kind::Switched) {
+            ObjTask* target = st ? st->waitTarget : nullptr;
+            if (!target) JC2_THROW(RuntimeError, "task switch lost its target.");
+            current = target;
+            continue;
+        }
+
+        if (r.kind == TaskSliceOutcome::Kind::Yielded) {
+            if (current == entry) {
+                if (stopOnYield) return r.value;
+                continue;
+            }
+            ObjTask* waiter = st ? st->resumeWaiter : nullptr;
+            if (!waiter) JC2_THROW(RuntimeError, "task yielded without a waiter.");
+            auto* ws = static_cast<TaskState*>(waiter->state);
+            if (ws && ws->waitKind == 2) {
+                continue;
+            }
+            st->resumeWaiter = nullptr;
+            wakeTaskWaiter(waiter, r.value, false);
+            current = waiter;
+            continue;
+        }
+
+        if (current == entry) {
+            if (st && st->failed) throw ValueException(st->error);
+            if (st && st->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
+            return st ? st->result : Value::none();
+        }
+
+        ObjTask* waiter = st ? st->resumeWaiter : nullptr;
+        if (!waiter) {
+            if (st && st->failed) throw ValueException(st->error);
+            return st ? st->result : Value::none();
+        }
+        st->resumeWaiter = nullptr;
+        auto* ws = static_cast<TaskState*>(waiter->state);
+        if (st && st->failed) {
+            pendingTaskError.active = true;
+            pendingTaskError.isJc2 = false;
+            pendingTaskError.value = st->error;
+            wakeTaskWaiter(waiter, Value::none(), true);
+        } else if (st && st->cancelled) {
+            if (ws && ws->waitKind == 3) {
+                wakeTaskWaiter(waiter, Value::uninit(), false);
+            } else {
+                pendingTaskError.active = true;
+                pendingTaskError.isJc2 = true;
+                pendingTaskError.errorClass = err::RuntimeErrorClass;
+                pendingTaskError.typeName = "RuntimeError";
+                pendingTaskError.message = "task was cancelled.";
+                wakeTaskWaiter(waiter, Value::none(), true);
+            }
+        } else {
+            Value delivered = (ws && ws->waitKind == 3) ? Value::uninit() : (st ? st->result : Value::none());
+            wakeTaskWaiter(waiter, delivered, false);
+        }
+        current = waiter;
+    }
+}
+
+Value VM::resumeTask(ObjTask* task, bool send, Value value) {
+    return driveTask(task, send, value, true);
 }
 
 void VM::cancelTask(ObjTask* task) {
@@ -227,36 +384,51 @@ void VM::cancelTask(ObjTask* task) {
     if (runningTask == task) {
         JC2_THROW(RuntimeError, "cannot cancel a running task from itself.");
     }
-    int deferBase = static_cast<int>(deferStack.size());
-    for (ObjClosure* closure : state->defers) deferStack.push_back(closure);
-    state->defers.clear();
-    if (static_cast<size_t>(deferBase) < deferStack.size()) {
-        bool prevCanceling = cancelingTask;
-        cancelingTask = true;
-        try {
-            runDefersDownTo(deferBase);
-        } catch (...) {
-            // Cancellation unwinding suppresses further suspension.
+    if (cancelingTask) {
+        if (!state->cancelQueued) {
+            state->cancelQueued = true;
+            cancelWork.push_back(task);
         }
-        deferStack.resize(static_cast<size_t>(deferBase));
-        cancelingTask = prevCanceling;
+        return;
     }
-    state->cancelled = true;
-    state->done = true;
-    state->closure = nullptr;
-    state->frames.clear();
-    state->result = Value::none();
+
+    cancelingTask = true;
+    cancelWork.push_back(task);
+    while (!cancelWork.empty()) {
+        ObjTask* current = cancelWork.back();
+        cancelWork.pop_back();
+        auto* cs = static_cast<TaskState*>(current->state);
+        if (!cs) continue;
+        cs->cancelQueued = false;
+        if (cs->done || cs->failed || cs->cancelled) continue;
+
+        int deferBase = static_cast<int>(deferStack.size());
+        for (ObjClosure* closure : cs->defers) deferStack.push_back(closure);
+        cs->defers.clear();
+        if (static_cast<size_t>(deferBase) < deferStack.size()) {
+            try {
+                runDefersDownTo(deferBase);
+            } catch (...) {
+                // Cancellation unwinding suppresses further suspension.
+            }
+            deferStack.resize(static_cast<size_t>(deferBase));
+        }
+        cs->cancelled = true;
+        cs->done = true;
+        cs->closure = nullptr;
+        cs->frames.clear();
+        cs->result = Value::none();
+    }
+    cancelingTask = false;
 }
 
 Value VM::joinTask(ObjTask* task) {
     auto* state = static_cast<TaskState*>(task->state);
     if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
-    while (!state->done && !state->failed && !state->cancelled) {
-        resumeTask(task, false, Value::none());
-    }
     if (state->failed) throw ValueException(state->error);
     if (state->cancelled) JC2_THROW(RuntimeError, "task was cancelled.");
-    return state->result;
+    if (state->done) return state->result;
+    return driveTask(task, false, Value::none(), false);
 }
 
 Value VM::taskIteratorInit(ObjTask* task) {
@@ -270,7 +442,7 @@ Value VM::taskIteratorNext(ObjTask* task) {
     if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
     if (state->failed) throw ValueException(state->error);
     if (state->done || state->cancelled) return Value::uninit();
-    Value out = resumeTask(task, false, Value::none());
+    Value out = driveTask(task, false, Value::none(), true);
     if (state->failed) throw ValueException(state->error);
     if (state->done || state->cancelled) return Value::uninit();
     return out;

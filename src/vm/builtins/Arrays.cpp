@@ -96,11 +96,11 @@ void BuiltinRegistry::registerArrayFunctions() {
     auto taskResumeFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
         Value value = (args.empty() || args[0].isUninit()) ? Value::none() : args[0];
-        return VM::activeVM->resumeTask(static_cast<ObjTask*>(self.asObj()), true, value);
+        return VM::activeVM->requestTaskResume(static_cast<ObjTask*>(self.asObj()), value);
     };
     auto taskJoinFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
-        return VM::activeVM->joinTask(static_cast<ObjTask*>(self.asObj()));
+        return VM::activeVM->requestTaskJoin(static_cast<ObjTask*>(self.asObj()));
     };
     auto taskAliveFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();

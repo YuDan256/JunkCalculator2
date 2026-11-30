@@ -38,6 +38,28 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
         ~ScriptDepthGuard() { --depth; }
     } depthGuard{scriptExecuteDepth};
 
+    ObjTask* previousTask = runningTask;
+    ObjTask* previousMainTaskRef = mainTaskRef;
+    int previousTaskRootDepth = taskRootDepth;
+    bool previousTaskYielded = taskYielded;
+    Value previousTaskYieldValue = taskYieldValue;
+    struct ExecContextRestore {
+        VM* vm;
+        ObjTask* task;
+        ObjTask* mainRef;
+        int rootDepth;
+        bool yielded;
+        Value yieldValue;
+        ~ExecContextRestore() {
+            vm->runningTask = task;
+            vm->mainTaskRef = mainRef;
+            vm->taskRootDepth = rootDepth;
+            vm->taskYielded = yielded;
+            vm->taskYieldValue = yieldValue;
+        }
+    } restoreExecContext{this, previousTask, previousMainTaskRef, previousTaskRootDepth,
+                          previousTaskYielded, previousTaskYieldValue};
+
     int scriptFnIdx;
     if (depth < static_cast<int>(scriptFnSlots.size())) {
         scriptFnIdx = scriptFnSlots[static_cast<size_t>(depth)];
@@ -122,7 +144,18 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
     taskYieldValue = Value::none();
 
     try {
-        Value res = run(targetDepth);
+        Value res;
+        try {
+            res = run(targetDepth);
+        } catch (const TaskSwitchSignal&) {
+            auto* switchedState = static_cast<TaskState*>(mainTask->state);
+            res = driveTaskFrom(mainTask, switchedState->waitTarget, false, Value::none(), true);
+            if (!mainTaskState->done && !mainTaskState->failed && !mainTaskState->cancelled) {
+                while (!mainTaskState->done && !mainTaskState->failed && !mainTaskState->cancelled) {
+                    resumeTask(mainTask, false, Value::none());
+                }
+            }
+        }
         if (taskYielded) {
             taskYielded = false;
             while (!mainTaskState->done && !mainTaskState->failed && !mainTaskState->cancelled) {
@@ -446,6 +479,14 @@ Value VM::run(int targetFrameDepth) {
     while (true) {
         try {
             while (true) {
+                if (pendingTaskError.active) {
+                    PendingTaskError pending = pendingTaskError;
+                    pendingTaskError = PendingTaskError{};
+                    if (pending.isJc2) {
+                        throw Jc2Error(pending.errorClass, pending.typeName ? pending.typeName : "RuntimeError", pending.message);
+                    }
+                    throw ValueException(pending.value);
+                }
                 if (frame->operation) {
                     auto operation = frame->operation;
                     Value input = frame->operationResult ? *frame->operationResult : Value::none();
@@ -2790,7 +2831,11 @@ Value VM::run(int targetFrameDepth) {
                 
                 auto state = static_cast<ObjList*>(stateVal.asObj());
                 if (!state->vec.empty() && state->vec[0].isTask()) {
-                    getReg(a) = taskIteratorNext(static_cast<ObjTask*>(state->vec[0].asObj()));
+                    frame->ip = ip;
+                    int prevCallDest = currentCallDest;
+                    currentCallDest = a;
+                    getReg(a) = requestTaskIterator(static_cast<ObjTask*>(state->vec[0].asObj()));
+                    currentCallDest = prevCallDest;
                     break;
                 }
                 if (state->vec.size() >= 2 && state->vec[1].isInt32()) {
@@ -4386,7 +4431,10 @@ Value VM::run(int targetFrameDepth) {
                 pendingKwArgc = 0;
 
 
+                int prevCallDest = currentCallDest;
+                currentCallDest = a;
                 execInvoke(a, b, kwArgc, c, isTailCall, -1, isPrivate, op_ip);
+                currentCallDest = prevCallDest;
                 if (frame->operation) break;
                 
                 if (isTailCall && frame->ip == prevIp) {
@@ -4413,7 +4461,10 @@ Value VM::run(int targetFrameDepth) {
                 int prevIp = ip;
                 int kwArgc = pendingKwArgc;
                 pendingKwArgc = 0;
+                int prevCallDest = currentCallDest;
+                currentCallDest = a;
                 execInvoke(a, b, kwArgc, c, isTailCall, 1, false, op_ip);
+                currentCallDest = prevCallDest;
                 if (frame->operation) break;
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
@@ -4636,7 +4687,10 @@ Value VM::run(int targetFrameDepth) {
                 pendingKwArgc = 0;
 
 
+                int prevCallDest = currentCallDest;
+                currentCallDest = a;
                 execCall(b, c, kwArgc, a, isTailCall, Value::none(), ip);
+                currentCallDest = prevCallDest;
                 if (frame->operation) break;
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
@@ -4926,6 +4980,8 @@ Value VM::run(int targetFrameDepth) {
                         JC2_THROW(RuntimeError, "Unimplemented opcode " + std::to_string(static_cast<int>(op)));
                 }
             }
+        } catch (const TaskSwitchSignal&) {
+            throw;
         } catch (const EngineInterruptError&) {
             throw;
         } catch (const SilentUnwind&) {
@@ -5460,4 +5516,5 @@ bool VM::needsResumableLookup(const Value& container, const Value& key) const {
 // JIT 守卫谓词：判断容器操作是否需要交给解释器的可恢复查找。纯查询，无副作用。
 
 }  // namespace jc
+
 

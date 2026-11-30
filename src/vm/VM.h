@@ -103,8 +103,38 @@ struct TaskState {
     bool done = false;
     bool failed = false;
     bool cancelled = false;
+    bool cancelQueued = false;
     Value result = Value::none();
     Value error = Value::none();
+
+    // 任务切换：等待者保存“目标 / 等待类型 / 结果写回寄存器”，目标保存“谁在等我”。
+    ObjTask* resumeWaiter = nullptr;
+    ObjTask* waitTarget = nullptr;
+    uint8_t waitKind = 0;              // 0 none, 1 resume, 2 join, 3 iterate
+    int waitDest = -1;
+    Value waitResult = Value::none();
+    bool waitResultReady = false;
+    bool waitThrow = false;
+    Value pendingSend = Value::none(); // 下一次恢复目标时要送进 yield 的值
+    bool hasPendingSend = false;
+};
+
+// 任务切换信号：native 任务方法在挂起当前任务后用它把控制权交还驱动器。
+struct TaskSwitchSignal {};
+
+struct TaskSliceOutcome {
+    enum class Kind { Yielded, Done, Failed, Switched };
+    Kind kind = Kind::Done;
+    Value value = Value::none();
+};
+
+struct PendingTaskError {
+    bool active = false;
+    bool isJc2 = false;
+    Value value = Value::none();
+    ObjClass* errorClass = nullptr;
+    const char* typeName = nullptr;
+    std::string message;
 };
 
 // ============================================================================
@@ -473,6 +503,19 @@ public:
     void cancelTask(ObjTask* task);
     void suspendTask(ObjTask* task, const Value& yielded, int yieldRegister);
     void restoreTaskFrames(ObjTask* task);
+
+    // 任务驱动器：任务切换只在解释器帧之间发生，不再用 C++ 栈递归。
+    TaskSliceOutcome runTaskSlice(ObjTask* task, bool send, Value value, int destOverride);
+    Value driveTask(ObjTask* task, bool send, Value value, bool stopOnYield);
+    Value driveTaskFrom(ObjTask* entry, ObjTask* start, bool send, Value value, bool stopOnYield);
+    Value requestTaskResume(ObjTask* task, Value value);
+    Value requestTaskJoin(ObjTask* task);
+    Value requestTaskIterator(ObjTask* task);
+    void suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int dest, Value send);
+    void wakeTaskWaiter(ObjTask* waiter, Value value, bool throwError);
+    int currentCallDest = -1;
+    std::vector<ObjTask*> cancelWork;
+    PendingTaskError pendingTaskError;
     // ★ 三向比较：__cmp__ / __rcmp__ 优先，内建可排序类型兜底；返回 -1/0/1。
     int compareValues(const Value& a, const Value& b);
     bool hasCmpProtocol(const Value& v);

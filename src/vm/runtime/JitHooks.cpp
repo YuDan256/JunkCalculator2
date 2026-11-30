@@ -309,6 +309,10 @@ VM::VM() {
             for (ObjClosure* closure : state->defers) GcHeap::get().markObj(closure);
             GcHeap::get().markValue(state->result);
             GcHeap::get().markValue(state->error);
+            if (state->waitTarget) GcHeap::get().markObj(state->waitTarget);
+            if (state->resumeWaiter) GcHeap::get().markObj(state->resumeWaiter);
+            GcHeap::get().markValue(state->waitResult);
+            GcHeap::get().markValue(state->pendingSend);
         }
     };
 

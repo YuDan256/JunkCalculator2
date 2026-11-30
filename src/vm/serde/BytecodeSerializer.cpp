@@ -1010,6 +1010,13 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
                 self(sp->parentClass ? Value(sp->parentClass) : Value::none(), self);
                 break;
             }
+            case ObjType::TASK: {
+                auto* taskState = static_cast<TaskState*>(static_cast<ObjTask*>(obj)->state);
+                std::cout << "   [Warning] Skipped nested task";
+                if (taskState && !taskState->label.empty()) std::cout << " '" << taskState->label << "'";
+                std::cout << " in workspace save.\n";
+                break;
+            }
         }
     };
 
@@ -1021,7 +1028,15 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
         
         if (!vm->getBuiltinValue(name).isNone()) continue;
         if (vm->getNativeBuiltins().count(name)) continue;
-        
+
+        if (val.isObjType(ObjType::TASK)) {
+            auto* taskState = static_cast<TaskState*>(static_cast<ObjTask*>(val.asObj())->state);
+            std::cout << "   [Warning] Skipped task variable '" << name << "'";
+            if (taskState && !taskState->label.empty()) std::cout << " ('" << taskState->label << "')";
+            std::cout << " in workspace save.\n";
+            continue;
+        }
+
         filteredGlobals.push_back({name, val});
     }
 

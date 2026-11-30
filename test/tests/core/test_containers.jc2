@@ -1068,6 +1068,15 @@ test_to_list_resumes_inside_task() = {
 }
 test_to_list_resumes_inside_task()
 
+test_to_array_resumes_inside_task() = {
+    job = spawn { return toArray(YieldingIterProbe(3)) }
+    a = job.resume()
+    sys.gc()
+    m = job.join()
+    assert(m[0, 0] == 1 && m[0, 2] == 3, "toArray collects through suspending __next__")
+}
+test_to_array_resumes_inside_task()
+
 test_to_set_inserts_suspending_keys() = {
     job = spawn { return toSet(@[YieldingKey(1), YieldingKey(2)]) }
     a = job.resume()

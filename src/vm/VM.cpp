@@ -1015,6 +1015,12 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
             return makeIterCollectOperation(args[0], true);
         };
     }
+    if (name == "toArray") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1) return nullptr;
+            return makeToArrayOperation(args[0]);
+        };
+    }
     if (name == "hash") {
         nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
             if (args.size() != 1) return nullptr;
@@ -5821,6 +5827,51 @@ std::shared_ptr<Continuation> VM::makeIterCollectOperation(const Value& target, 
     op->mark = [call]() { call->mark(); };
     return op;
 }
+struct VM::ToArrayOp {
+    VM* vm = nullptr;
+    Value target;
+    std::shared_ptr<Continuation> inner;
+
+    void mark() {
+        GcHeap& heap = GcHeap::get();
+        heap.markValue(target);
+        if (inner && inner->mark) inner->mark();
+    }
+
+    Step done(Value v) {
+        Step s;
+        s.kind = StepKind::Done;
+        s.value = std::move(v);
+        return s;
+    }
+
+    Step resume(Value input) {
+        if (!inner) inner = vm->makeIterCollectOperation(target, false);
+        Step s = inner->resume(std::move(input));
+        if (s.kind != StepKind::Done) return s;
+        inner.reset();
+        auto* L = static_cast<ObjList*>(s.value.asObj());
+        std::vector<double> flat;
+        flat.reserve(L->vec.size());
+        for (auto& v : L->vec) flat.push_back(v.asFloat());
+        return done(Value(RealMatrix(1, static_cast<int>(flat.size()), flat)));
+    }
+};
+
+std::shared_ptr<Continuation> VM::makeToArrayOperation(const Value& target) {
+    if (!target.isInstance()) return nullptr;
+    auto [method, owner] = findDunder(target, "__iter__");
+    (void)owner;
+    if (!method || !method->isBytecode()) return nullptr;
+    auto call = std::make_shared<ToArrayOp>();
+    call->vm = this;
+    call->target = target;
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value in) { return call->resume(std::move(in)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
 struct VM::DictMemberOp {
     VM* vm = nullptr;
     int kind = 0;   // 0 has / 1 get / 2 add / 3 pop / 4 remove

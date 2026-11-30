@@ -6561,6 +6561,7 @@ struct VM::OrderOp {
     std::shared_ptr<CompareOp> cmp;
     Value cmpValue;
     bool awaitingCmp = false;
+    bool sourceIsString = false;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -6629,6 +6630,11 @@ struct VM::OrderOp {
                 continue;
             }
             if (i >= items.size()) {
+                if (kind == 3 && sourceIsString) {
+                    std::string out;
+                    for (auto& v : sorted) out += v.asString();
+                    return done(Value(out));
+                }
                 if (kind == 3) {
                     auto* out = GcHeap::get().allocate<ObjList>();
                     GcObjGuard guard(out);
@@ -6661,8 +6667,12 @@ struct VM::OrderOp {
 };
 
 std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self, const std::vector<Value>& args) {
-    if ((kind == 0 || kind == 3) && !self.isObjType(ObjType::LIST)) return nullptr;
+    if (kind == 0 && !self.isObjType(ObjType::LIST)) return nullptr;
     if ((kind == 1 || kind == 2) && !self.isObjType(ObjType::LIST) && !self.isObjType(ObjType::SET)) return nullptr;
+    if (kind == 3 && !self.isObjType(ObjType::LIST) && !self.isString()
+        && !self.isObjType(ObjType::REAL_MATRIX) && !self.isObjType(ObjType::COMPLEX_MATRIX)) {
+        return nullptr;
+    }
     auto call = std::make_shared<OrderOp>();
     call->vm = this;
     call->kind = kind;
@@ -6672,6 +6682,24 @@ std::shared_ptr<Continuation> VM::makeOrderOperation(int kind, const Value& self
     }
     if (self.isObjType(ObjType::LIST)) {
         call->items = static_cast<ObjList*>(self.asObj())->vec;
+    } else if (self.isString()) {
+        auto* objStr = self.asObjString();
+        call->sourceIsString = true;
+        if (objStr->isAscii) {
+            for (char ch : objStr->str) call->items.push_back(Value(std::string(1, ch)));
+        } else {
+            for (size_t ci = 0; ci < objStr->charLength; ++ci) {
+                call->items.push_back(Value(utf8::substring(objStr->str, ci, 1, false)));
+            }
+        }
+    } else if (self.isObjType(ObjType::REAL_MATRIX)) {
+        const auto& m = static_cast<ObjRealMatrix*>(self.asObj())->mat;
+        for (int r = 0; r < m.getRows(); ++r)
+            for (int c = 0; c < m.getCols(); ++c) call->items.push_back(Value(m(r, c)));
+    } else if (self.isObjType(ObjType::COMPLEX_MATRIX)) {
+        const auto& m = static_cast<ObjComplexMatrix*>(self.asObj())->mat;
+        for (int r = 0; r < m.getRows(); ++r)
+            for (int c = 0; c < m.getCols(); ++c) call->items.push_back(Value(m(r, c)));
     } else {
         auto* s = static_cast<ObjSet*>(self.asObj());
         for (size_t idx = 0; idx < s->storageSize(); ++idx) {

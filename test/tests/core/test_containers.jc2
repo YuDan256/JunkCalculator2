@@ -1311,6 +1311,20 @@ test_sort_comparator_resumes_inside_task() = {
 }
 test_sort_comparator_resumes_inside_task()
 
+test_string_and_matrix_sorted_comparator_resume() = {
+    job = spawn { return "cba".sorted(sort_cmp_asc) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == "abc", "string.sorted(cmp) drives a suspending comparator")
+
+    job2 = spawn { return [3, 1, 2].sorted(sort_cmp_asc) }
+    b = job2.resume()
+    sys.gc()
+    v = job2.join()
+    assert(v[0] == 1 && v[2] == 3, "matrix.sorted(cmp) drives a suspending comparator")
+}
+test_string_and_matrix_sorted_comparator_resume()
+
 dict_cb_inc(v) = { yield "v"; return v + 1 }
 dict_cb_bang(k) = { yield "k"; return k + "!" }
 

@@ -6880,6 +6880,17 @@ struct VM::CallbackOp {
             }
             if (awaitingTruth) {
                 awaitingTruth = false;
+                if (input.isInstance()) {
+                    auto f = vm->findDunder(input, "__bool__");
+                    if (f.first && f.first->isBytecode()) {
+                        Step s;
+                        s.kind = StepKind::Suspend;
+                        s.receiver = input;
+                        s.method = "__bool__";
+                        awaitingTruth = true;
+                        return s;
+                    }
+                }
                 Value r;
                 int c = applyTruth(vm->evaluateTruthiness(input), r);
                 if (c == 1) return done(r);
@@ -7294,6 +7305,17 @@ struct VM::TruthinessOp {
     Step resume(Value input) {
         if (awaiting) {
             awaiting = false;
+            if (input.isInstance()) {
+                auto f = vm->findDunder(input, "__bool__");
+                if (f.first && f.first->isBytecode()) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = input;
+                    s.method = "__bool__";
+                    awaiting = true;
+                    return s;
+                }
+            }
             return apply(vm->evaluateTruthiness(input));
         }
         return next();

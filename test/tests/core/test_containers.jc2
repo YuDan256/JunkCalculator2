@@ -1285,6 +1285,31 @@ test_logical_operators_resume_inside_task() = {
 }
 test_logical_operators_resume_inside_task()
 
+class BoolLeaf {
+    init(v) = { self.v = v }
+    __bool__() = { yield "l"; return self.v }
+}
+
+class BoolWrapper {
+    init(v) = { self.v = v }
+    __bool__() = { yield "w"; return BoolLeaf(self.v) }
+}
+
+nested_wrap(x) = { yield "c"; return BoolWrapper(x) }
+
+test_nested_truthiness_resumes_inside_task() = {
+    job = spawn { return not(BoolWrapper(0)) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == true, "truthiness of a __bool__ result suspends again")
+
+    job2 = spawn { return @[0, 1].any(nested_wrap) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == true, "callback truthiness of a __bool__ result suspends again")
+}
+test_nested_truthiness_resumes_inside_task()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

@@ -58,6 +58,64 @@ namespace jc {
 
 using namespace helpers;
 
+// 替代 Evaluator 中的路径状态
+std::string g_workspacePath = "";
+// 获取当前路径
+std::string g_cwd() {
+    if (!helpers::g_scriptDirStack.empty()) return helpers::g_scriptDirStack.back();
+    auto u8str = std::filesystem::current_path().u8string();
+    return std::string(u8str.begin(), u8str.end());
+}
+
+std::pair<bool, Value> invokeNativeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
+    if (!VM::activeVM) return {false, Value::none()};
+    Value self(inst);
+    auto [method, owner] = VM::activeVM->findDunder(self, std::string(methodName));
+    if (!method || method->isBytecode()) return {false, Value::none()};
+    return {true, VM::activeVM->callDunder(self, method, owner, args)};
+}
+
+std::pair<bool, Value> invokeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
+    ObjClosure* method = nullptr;
+    ObjClass* ownerClass = nullptr;
+    ObjClass* c = inst->classDef;
+    std::string sname(methodName);
+    // ★ dunder 只在类域解析（docs/OOP_MODEL_DESIGN.md §2.1）：先看本类模板，再沿父类链
+    while (c) {
+        const PropertyDescriptor* pdesc = c->ownMember(sname);
+        if (pdesc && !pdesc->is_static && pdesc->val.isFunctionClosure()) {
+            method = pdesc->val.asFunction();
+            ownerClass = c;
+            break;
+        }
+        c = c->parent;
+    }
+    if (!method) return {false, Value::none()};
+
+    if (method->isNative() && !method->isBytecode()) {
+        helpers::nativeSelfStack.push_back(Value(inst));
+        helpers::nativeClassStack.push_back(Value(ownerClass));
+        Value result;
+        try {
+            auto& fn = std::any_cast<NativeCallable&>(method->nativeFn);
+            result = fn(args);
+        }
+        catch (...) {
+            helpers::nativeSelfStack.pop_back(); helpers::nativeClassStack.pop_back();
+            throw;
+        }
+        helpers::nativeSelfStack.pop_back(); helpers::nativeClassStack.pop_back();
+        return {true, result};
+    }
+    else if (method->isBytecode()) {
+        // Native/builtin boundary: this is the one place where C++ code
+        // must wait for a script dunder; route it through the same
+        // Invocation frame as VM call sites.
+        return {true, VM::activeVM->callDunder(Value(inst), method, ownerClass, args)};
+    }
+    return {false, Value::none()};
+}
+
 ObjClosure* BuiltinRegistry::regMethod(ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
     if (!proto) return nullptr;
     auto closure = GcHeap::get().allocate<ObjClosure>(paramNames, std::vector<bool>(paramNames.size(), false), name, nullptr, restName);

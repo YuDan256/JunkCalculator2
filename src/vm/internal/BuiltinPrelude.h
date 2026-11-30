@@ -240,14 +240,10 @@ inline Value staticsOfValue(const Value& self, const char* what) {
         return Value(L);
 }
 
-    // 替代 Evaluator 中的路径状态
-    inline std::string g_workspacePath = "";
+    // 替代 Evaluator 中的路径状态（定义在 builtins/Registry.cpp）
+    extern std::string g_workspacePath;
     // 获取当前路径
-    inline std::string g_cwd() {
-        if (!helpers::g_scriptDirStack.empty()) return helpers::g_scriptDirStack.back();
-        auto u8str = std::filesystem::current_path().u8string();
-        return std::string(u8str.begin(), u8str.end());
-    }
+    std::string g_cwd();
 
     // =================================================================
     // 跨模块 Dunder 调用桥梁
@@ -267,54 +263,8 @@ inline Value staticsOfValue(const Value& self, const char* what) {
     inline const char* DUNDER_CALL = "__call__";
     inline const char* DUNDER_GETITEM = "__getitem__";
 
-    inline std::pair<bool, Value> invokeNativeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
-        if (!VM::activeVM) return {false, Value::none()};
-        Value self(inst);
-        auto [method, owner] = VM::activeVM->findDunder(self, std::string(methodName));
-        if (!method || method->isBytecode()) return {false, Value::none()};
-        return {true, VM::activeVM->callDunder(self, method, owner, args)};
-    }
+    // invokeDunder / invokeNativeDunder 的声明在 Value.h，定义在 builtins/Registry.cpp。
 
-    inline std::pair<bool, Value> invokeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args) {
-        ObjClosure* method = nullptr;
-        ObjClass* ownerClass = nullptr;
-        ObjClass* c = inst->classDef;
-        std::string sname(methodName);
-        // ★ dunder 只在类域解析（docs/OOP_MODEL_DESIGN.md §2.1）：先看本类模板，再沿父类链
-        while (c) {
-            const PropertyDescriptor* pdesc = c->ownMember(sname);
-            if (pdesc && !pdesc->is_static && pdesc->val.isFunctionClosure()) {
-                method = pdesc->val.asFunction();
-                ownerClass = c;
-                break;
-            }
-            c = c->parent;
-        }
-        if (!method) return {false, Value::none()};
-
-        if (method->isNative() && !method->isBytecode()) {
-            helpers::nativeSelfStack.push_back(Value(inst));
-            helpers::nativeClassStack.push_back(Value(ownerClass));
-            Value result;
-            try {
-                auto& fn = std::any_cast<NativeCallable&>(method->nativeFn);
-                result = fn(args);
-            }
-            catch (...) {
-                helpers::nativeSelfStack.pop_back(); helpers::nativeClassStack.pop_back();
-                throw;
-            }
-            helpers::nativeSelfStack.pop_back(); helpers::nativeClassStack.pop_back();
-            return {true, result};
-        }
-        else if (method->isBytecode()) {
-            // Native/builtin boundary: this is the one place where C++ code
-            // must wait for a script dunder; route it through the same
-            // Invocation frame as VM call sites.
-            return {true, VM::activeVM->callDunder(Value(inst), method, ownerClass, args)};
-        }
-        return {false, Value::none()};
-    }
 
     // =================================================================
     // 容器元素键生成器（保证内容相同的 Set/Dict 无论插入顺序如何，都能生成相同的键用于去重）

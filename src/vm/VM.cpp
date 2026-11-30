@@ -8834,7 +8834,12 @@ Value VM::run(int targetFrameDepth) {
                 if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
                 else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
                 else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
-                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; cond = val.isInstance() ? evaluateTruthiness(val) : val.truthy(); }
+                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    if (val.isInstance()) {
+                        auto [meth, owner] = findDunder(val, DUNDER_BOOL);
+                        if (meth && scheduleDunderFrame(val, meth, owner, {}, a, ProtocolContinuation::NegatedTruthiness)) break;
+                        cond = evaluateTruthiness(val);
+                    } else cond = val.truthy(); }
                 getReg(a) = Value(!cond);
                 break;
             }
@@ -8859,7 +8864,12 @@ Value VM::run(int targetFrameDepth) {
                 if (val.isBool()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x08; cond = val.asBool(); }
                 else if (val.isInt32()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01; cond = val.asInt32() != 0; }
                 else if (val.isFloat()) { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; cond = val.asFloatRaw() != 0.0 && !std::isnan(val.asFloatRaw()); }
-                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80; cond = val.isInstance() ? evaluateTruthiness(val) : val.truthy(); }
+                else { const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
+                    if (val.isInstance()) {
+                        auto [meth, owner] = findDunder(val, DUNDER_BOOL);
+                        if (meth && scheduleDunderFrame(val, meth, owner, {}, a, ProtocolContinuation::Truthiness)) break;
+                        cond = evaluateTruthiness(val);
+                    } else cond = val.truthy(); }
                 getReg(a) = Value(cond);
                 break;
             }

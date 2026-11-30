@@ -1262,6 +1262,29 @@ test_string_group_by_resumes_inside_task() = {
 }
 test_string_group_by_resumes_inside_task()
 
+class LogicalProbe {
+    init(v) = { self.v = v }
+    __bool__() = { yield "b"; return self.v }
+}
+
+test_logical_operators_resume_inside_task() = {
+    job = spawn { return (LogicalProbe(1) && LogicalProbe(2)) }
+    a = job.resume()
+    sys.gc()
+    assert(job.join() == true, "&& schedules a suspending __bool__")
+
+    job2 = spawn { return (LogicalProbe(0) || LogicalProbe(3)) }
+    b = job2.resume()
+    sys.gc()
+    assert(job2.join() == true, "|| schedules a suspending __bool__")
+
+    job3 = spawn { return !LogicalProbe(0) }
+    c = job3.resume()
+    sys.gc()
+    assert(job3.join() == true, "! schedules a suspending __bool__")
+}
+test_logical_operators_resume_inside_task()
+
 cb_add(a, b) = { yield "r"; return a + b }
 
 test_reduce_resumes_inside_task() = {

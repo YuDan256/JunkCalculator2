@@ -17,6 +17,7 @@
 #include "frontend/Highlight.h"
 #include "utils/fmt/Formatter.h"
 #include "vm/BuiltinRegistry.h"
+#include "vm/internal/PathUtils.h"
 #include "compiler/Resolver.h"
 #include "compiler/IRBuilder.h"
 #include "compiler/IROptimizer.h"
@@ -42,15 +43,6 @@ namespace jc {
     std::atomic<bool> g_isWaitingForInput{ false };
     extern std::string g_workspacePath;
     extern std::string g_cwd();
-
-    inline std::filesystem::path to_path(const std::string& utf8_str) {
-        return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8_str.c_str()));
-    }
-
-    inline std::string from_path(const std::filesystem::path& p) {
-        auto u8str = p.u8string();
-        return std::string(u8str.begin(), u8str.end());
-    }
 }
 
 // 信号处理

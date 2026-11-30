@@ -299,4 +299,52 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertEq(raw.name(), "raw\\name", "T16.raw")
 }
 
+// T17: cancel inside a defer must still unwind the nested task's defers
+{
+    local log = @[]
+    src = spawn {
+        defer log.push("src")
+        yield 1
+    }
+    mid = spawn {
+        defer { log.push("mid"); src.cancel() }
+        yield 2
+    }
+    top = spawn {
+        defer { log.push("top"); mid.cancel() }
+        yield 3
+    }
+
+    assertEq(src.resume(), 1, "T17.source_first_yield")
+    assertEq(mid.resume(), 2, "T17.mid_first_yield")
+    assertEq(top.resume(), 3, "T17.top_first_yield")
+    top.cancel()
+    assertEq(log, @["top", "mid", "src"], "T17.nested_cancel_defers")
+    assertEq(src.isAlive(), false, "T17.source_cancelled")
+    assertEq(mid.isAlive(), false, "T17.mid_cancelled")
+}
+
+// T18: nested resume (for-in over tasks) must keep each task's defers on its own stack
+{
+    local log = @[]
+    inner = spawn {
+        defer log.push("inner")
+        for (local i = 0; true; i += 1) { yield i }
+    }
+    mid = spawn {
+        defer { log.push("mid"); inner.cancel() }
+        for (local x in inner) { yield x }
+    }
+    outer = spawn {
+        defer { log.push("outer"); mid.cancel() }
+        for (local x in mid) { yield x }
+    }
+
+    assertEq(outer.resume(), 0, "T18.outer_first_yield")
+    outer.cancel()
+    assertEq(log, @["outer", "mid", "inner"], "T18.nested_resume_defers")
+    assertEq(inner.isAlive(), false, "T18.inner_cancelled")
+    assertEq(mid.isAlive(), false, "T18.mid_cancelled")
+}
+
 print("ALL TASK TESTS PASSED!")

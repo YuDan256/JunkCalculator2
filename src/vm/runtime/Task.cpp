@@ -55,11 +55,6 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         f->jitReturnSlot = Value::none();
         frameCount--;
     }
-    int taskDeferBase = frames[root].deferBase;
-    if (static_cast<size_t>(taskDeferBase) < deferStack.size()) {
-        state->defers.assign(deferStack.begin() + taskDeferBase, deferStack.end());
-        deferStack.resize(taskDeferBase);
-    }
     taskYieldValue = yielded;
     taskYielded = true;
 }
@@ -110,8 +105,6 @@ void VM::restoreTaskFrames(ObjTask* task) {
         rootBase = f.registerBase + f.function->localCount + f.function->refCount;
         frameCount++;
     }
-    for (ObjClosure* closure : state->defers) deferStack.push_back(closure);
-    state->defers.clear();
 }
 
 Value VM::resumeTask(ObjTask* task, bool send, Value value) {
@@ -148,6 +141,33 @@ Value VM::resumeTask(ObjTask* task, bool send, Value value) {
         TaskState* state;
         ~RunningReset() { if (state) state->running = false; }
     } runningReset{state};
+
+    // defer 栈按任务隔离：运行中的任务占用 VM::deferStack，挂起任务保存在 state->defers。
+    // 切换任务时先把调用者的 defer 栈存回其 TaskState，再装入目标的 defer 栈；
+    // 退出时反向恢复。这样嵌套 resume 不会互相偷取或覆盖 defer。
+    struct DeferContextRestore {
+        VM* vm;
+        TaskState* target;
+        TaskState* previous;
+        DeferContextRestore(VM* v, TaskState* t, TaskState* p) : vm(v), target(t), previous(p) {
+            if (previous && previous != target) {
+                previous->defers.assign(vm->deferStack.begin(), vm->deferStack.end());
+                vm->deferStack.clear();
+            }
+            vm->deferStack.assign(target->defers.begin(), target->defers.end());
+            target->defers.clear();
+        }
+        ~DeferContextRestore() {
+            target->defers.assign(vm->deferStack.begin(), vm->deferStack.end());
+            vm->deferStack.clear();
+            if (previous && previous != target) {
+                vm->deferStack.assign(previous->defers.begin(), previous->defers.end());
+                previous->defers.clear();
+            }
+        }
+    };
+    TaskState* previousState = previousTask ? static_cast<TaskState*>(previousTask->state) : nullptr;
+    DeferContextRestore deferRestore{this, state, previousState};
     Value outcome;
     try {
         if (!state->started) {
@@ -210,15 +230,16 @@ void VM::cancelTask(ObjTask* task) {
     int deferBase = static_cast<int>(deferStack.size());
     for (ObjClosure* closure : state->defers) deferStack.push_back(closure);
     state->defers.clear();
-    if (!state->frames.empty()) deferBase = state->frames.front().deferBase;
     if (static_cast<size_t>(deferBase) < deferStack.size()) {
+        bool prevCanceling = cancelingTask;
         cancelingTask = true;
         try {
             runDefersDownTo(deferBase);
         } catch (...) {
             // Cancellation unwinding suppresses further suspension.
         }
-        cancelingTask = false;
+        deferStack.resize(static_cast<size_t>(deferBase));
+        cancelingTask = prevCanceling;
     }
     state->cancelled = true;
     state->done = true;

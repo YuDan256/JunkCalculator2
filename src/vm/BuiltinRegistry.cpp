@@ -4846,9 +4846,9 @@ void BuiltinRegistry::registerHigherOrder() {
         Value self = helpers::nativeSelfStack.back();
         return applyCore(self, args[0]);
     };
-    regMethod(VM::activeVM->listProto, "apply", {"f"}, applyFn);
-    regMethod(VM::activeVM->matrixProto, "apply", {"f"}, applyFn);
-    regMethod(VM::activeVM->setProto, "apply", {"f"}, applyFn);
+    VM::activeVM->registerApplyOperation(regMethod(VM::activeVM->listProto, "apply", {"f"}, applyFn));
+    VM::activeVM->registerApplyOperation(regMethod(VM::activeVM->matrixProto, "apply", {"f"}, applyFn));
+    VM::activeVM->registerApplyOperation(regMethod(VM::activeVM->setProto, "apply", {"f"}, applyFn));
 
     auto mapCore = [this](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "map() requires a single-parameter function.");

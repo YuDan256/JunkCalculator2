@@ -1077,6 +1077,17 @@ test_to_array_resumes_inside_task() = {
 }
 test_to_array_resumes_inside_task()
 
+apply_sum3(a, b, c) = { yield "a"; return a + b + c }
+
+test_apply_resumes_inside_task() = {
+    job = spawn { return @[1, 2, 3].apply(apply_sum3) }
+    a = job.resume()
+    sys.gc()
+    v = job.join()
+    assert(v == 6, "apply drives a suspending callback with all elements")
+}
+test_apply_resumes_inside_task()
+
 test_to_set_inserts_suspending_keys() = {
     job = spawn { return toSet(@[YieldingKey(1), YieldingKey(2)]) }
     a = job.resume()

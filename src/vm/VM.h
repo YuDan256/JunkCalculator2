@@ -394,6 +394,7 @@ private:
     struct OrderOp;
     struct JoinOp;
     struct ToArrayOp;
+    struct ApplyOp;
     struct TruthinessOp;
     struct CallbackOp;
     enum class ProtocolKind : uint8_t { Len, Str, Print, Format };
@@ -412,6 +413,8 @@ public:
     std::shared_ptr<Continuation> makeDunderOperation(const Value& target, const std::string& method, std::vector<Value> args, int postprocess = 0);
     std::shared_ptr<Continuation> makeIterCollectOperation(const Value& target, bool toSet);
     std::shared_ptr<Continuation> makeToArrayOperation(const Value& target);
+    std::shared_ptr<Continuation> makeApplyOperation(const Value& self, const std::vector<Value>& args);
+    void registerApplyOperation(ObjClosure* closure);
     std::shared_ptr<Continuation> makeDictMemberOperation(int kind, const Value& self, const std::vector<Value>& args);
     void registerDictMemberOperation(ObjClosure* closure, int kind);
     std::shared_ptr<Continuation> makeContainerInsertOperation(bool isSet, const Value& container, std::vector<Value> keys, std::vector<Value> values);

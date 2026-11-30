@@ -11,6 +11,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef IN
+#undef CONST
+#undef DELETE
+#undef ERROR
+#undef VOID
 #endif
 
 namespace jc {

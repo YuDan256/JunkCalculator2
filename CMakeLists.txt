@@ -64,7 +64,7 @@ set(JC2_SOURCES
     "src/vm/VM.cpp"
     "src/vm/serde/BytecodeSerializer.cpp"
     "src/vm/ops/KeyLookup.cpp" "src/vm/ops/Protocol.cpp" "src/vm/ops/IterCollect.cpp" "src/vm/ops/Apply.cpp" "src/vm/ops/Containers.cpp" "src/vm/ops/Sequences.cpp" "src/vm/ops/Orders.cpp" "src/vm/ops/Callbacks.cpp"
-    "src/vm/runtime/Lifecycle.cpp" "src/vm/runtime/Registry.cpp" "src/vm/runtime/Upvalue.cpp" "src/vm/runtime/Types.cpp" "src/vm/runtime/Call.cpp" "src/vm/runtime/Invoke.cpp" "src/vm/runtime/Task.cpp" "src/vm/runtime/Exceptions.cpp" "src/vm/runtime/Import.cpp"
+    "src/vm/runtime/Lifecycle.cpp" "src/vm/runtime/Registry.cpp" "src/vm/runtime/Upvalue.cpp" "src/vm/runtime/Types.cpp" "src/vm/runtime/Call.cpp" "src/vm/runtime/Invoke.cpp" "src/vm/runtime/Task.cpp" "src/vm/runtime/Exceptions.cpp" "src/vm/runtime/Import.cpp" "src/vm/runtime/Dunder.cpp" "src/vm/runtime/JitHooks.cpp"
     "src/vm/BuiltinRegistry.cpp" "src/vm/classes/PredefinedClasses.cpp" "src/vm/classes/Range.cpp" "src/vm/classes/Ast.cpp" "src/vm/classes/Exception.cpp" "src/vm/classes/BaseNum.cpp" "src/main.cpp"
     "src/cas/Symbolic.cpp" "src/cas/Integration.cpp" "src/cas/Factorization.cpp" "src/cas/Groebner.cpp" "src/cas/SymMatrix.cpp" "src/cas/SymIRCodegen.cpp"
     "src/resource.rc"

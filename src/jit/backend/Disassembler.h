@@ -19,22 +19,22 @@ namespace jit {
 
 namespace disasm_detail {
 
-const char* gpr64(int r) {
+inline const char* gpr64(int r) {
     static const char* n[] = {"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi",
                               "r8","r9","r10","r11","r12","r13","r14","r15"};
     return (r >= 0 && r < 16) ? n[r] : "?";
 }
-const char* gpr32(int r) {
+inline const char* gpr32(int r) {
     static const char* n[] = {"eax","ecx","edx","ebx","esp","ebp","esi","edi",
                               "r8d","r9d","r10d","r11d","r12d","r13d","r14d","r15d"};
     return (r >= 0 && r < 16) ? n[r] : "?";
 }
-const char* xmm(int r) {
+inline const char* xmm(int r) {
     static const char* n[] = {"xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7",
                               "xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"};
     return (r >= 0 && r < 16) ? n[r] : "?";
 }
-const char* condName(int c) {
+inline const char* condName(int c) {
     static const char* n[] = {"o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g"};
     return (c >= 0 && c < 16) ? n[c] : "?";
 }

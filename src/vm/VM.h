@@ -91,6 +91,9 @@ struct TaskFrameSnapshot {
     bool deferRunActive = false;
     bool exceptionDeferFrame = false;
     bool failureDeferFrame = false;
+    double profileAccumMs = 0.0;
+    double childTimeMs = 0.0;
+    uint64_t instructionCount = 0;
 };
 
 struct TaskState {
@@ -175,6 +178,7 @@ struct CallFrame {
     std::chrono::time_point<std::chrono::steady_clock> startTime;
     double childTimeMs = 0.0;
     uint64_t instructionCount = 0;
+    double profileAccumMs = 0.0;
 };
 
 // 待绑定的 ref 实参：argIndex → upvalue（含 const 标记，用于报错）
@@ -350,6 +354,8 @@ private:
     std::unordered_map<std::string, ProfileRecord> profileData;
     void profileFrameStart(CallFrame* frame);
     void profileFrameEnd(CallFrame* frame);
+    void profilePauseTaskFrames();
+    void profileResumeTaskFrames();
 
     bool handleExceptionUnwind(Value* errValPtr);
     std::string buildStackTrace() const;

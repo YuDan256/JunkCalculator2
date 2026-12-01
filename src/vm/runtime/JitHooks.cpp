@@ -241,20 +241,42 @@ void VM::profileFrameStart(CallFrame* frame) {
     frame->startTime = std::chrono::steady_clock::now();
     frame->childTimeMs = 0.0;
     frame->instructionCount = 0;
+    frame->profileAccumMs = 0.0;
+}
+
+void VM::profilePauseTaskFrames() {
+    if (!g_profile) return;
+    auto now = std::chrono::steady_clock::now();
+    for (int i = taskRootDepth; i < frameCount; ++i) {
+        CallFrame& f = frames[i];
+        if (!f.function) continue;
+        f.profileAccumMs += std::chrono::duration<double, std::milli>(now - f.startTime).count();
+        f.startTime = now;
+    }
+}
+
+void VM::profileResumeTaskFrames() {
+    if (!g_profile) return;
+    auto now = std::chrono::steady_clock::now();
+    for (int i = taskRootDepth; i < frameCount; ++i) {
+        frames[i].startTime = now;
+    }
 }
 
 void VM::profileFrameEnd(CallFrame* frame) {
     if (!g_profile) return;
     auto endTime = std::chrono::steady_clock::now();
-    double elapsed = std::chrono::duration<double, std::milli>(endTime - frame->startTime).count();
+    double elapsed = frame->profileAccumMs +
+        std::chrono::duration<double, std::milli>(endTime - frame->startTime).count();
+    frame->profileAccumMs = 0.0;
     std::string fnName = frame->function ? frame->function->name : "<unknown>";
     auto& record = profileData[fnName];
     record.callCount++;
     record.totalTimeMs += elapsed;
     record.selfTimeMs += (elapsed - frame->childTimeMs);
     record.instructionCount += frame->instructionCount;
-    if (frameCount > 1) {
-        frames[frameCount - 2].childTimeMs += elapsed;
+    if (frame > &frames[taskRootDepth]) {
+        (frame - 1)->childTimeMs += elapsed;
     }
 }
 

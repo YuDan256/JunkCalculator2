@@ -14,6 +14,7 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     if (!state) return;
     int root = taskRootDepth;
     int rootBase = frames[root].registerBase;
+    profilePauseTaskFrames();
     state->frames.clear();
     for (int i = root; i < frameCount; ++i) {
         CallFrame* f = &frames[i];
@@ -34,6 +35,9 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         snap.deferRunActive = f->deferRunActive;
         snap.exceptionDeferFrame = f->exceptionDeferFrame;
         snap.failureDeferFrame = f->failureDeferFrame;
+        snap.profileAccumMs = f->profileAccumMs;
+        snap.childTimeMs = f->childTimeMs;
+        snap.instructionCount = f->instructionCount;
         int count = f->function->localCount + f->function->refCount + 64;
         snap.registers.resize(count);
         for (int k = 0; k < count; ++k) snap.registers[k] = registers[f->registerBase + k];
@@ -89,6 +93,9 @@ void VM::restoreTaskFrames(ObjTask* task) {
         f.deferRunActive = snap.deferRunActive;
         f.exceptionDeferFrame = snap.exceptionDeferFrame;
         f.failureDeferFrame = snap.failureDeferFrame;
+        f.profileAccumMs = snap.profileAccumMs;
+        f.childTimeMs = snap.childTimeMs;
+        f.instructionCount = snap.instructionCount;
         int count = static_cast<int>(snap.registers.size());
         for (int k = 0; k < count; ++k) registers[rootBase + k] = snap.registers[k];
         for (const auto& saved : snap.handlers) {
@@ -105,6 +112,7 @@ void VM::restoreTaskFrames(ObjTask* task) {
         rootBase = f.registerBase + f.function->localCount + f.function->refCount;
         frameCount++;
     }
+    profileResumeTaskFrames();
 }
 
 TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int destOverride) {

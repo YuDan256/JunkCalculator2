@@ -884,6 +884,25 @@ public:
                 break;
             }
 
+            case OpCode::YIELD: {
+                line << "R(" << a << ") R(" << b << ")";
+                trailing("R(" + std::to_string(a) + ") := yield R(" + std::to_string(b) + ")",
+                         "R(" + std::to_string(a) + ") := yield R(" +
+                         std::to_string(b) + "); suspend");
+                break;
+            }
+
+            case OpCode::SPAWN: {
+                line << "R(" << a << ") R(" << b << ")";
+                if (c > 0 && c < static_cast<int>(constants.size())) {
+                    line << " " << formatConstant(c);
+                }
+                trailing("R(" + std::to_string(a) + ") := spawn R(" + std::to_string(b) + ")",
+                         "R(" + std::to_string(a) + ") := spawn R(" +
+                         std::to_string(b) + ")");
+                break;
+            }
+
             case OpCode::RETURN: case OpCode::GET_SELF: case OpCode::GET_CURRENT_CLOSURE:
             case OpCode::LIST_INIT: case OpCode::MATRIX_COMP_INIT: case OpCode::MATRIX_COMP_END: case OpCode::SET_INIT: case OpCode::DICT_INIT:
             case OpCode::TRY_END: case OpCode::THROW: case OpCode::DEFER:

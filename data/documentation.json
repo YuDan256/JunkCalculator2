@@ -8760,7 +8760,8 @@
           "ref": "topic.control"
         },
         {
-          "ref": "topic.task"
+          "ref": "topic.task",
+          "auto": "task_methods"
         },
         {
           "ref": "topic.error"

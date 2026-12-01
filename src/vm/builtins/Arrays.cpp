@@ -117,6 +117,17 @@ void BuiltinRegistry::registerArrayFunctions() {
         auto* state = static_cast<TaskState*>(static_cast<ObjTask*>(self.asObj())->state);
         return Value(state ? state->label : std::string{});
     };
+    auto taskStatusFn = [](const std::vector<Value>&) -> Value {
+        Value self = helpers::nativeSelfStack.back();
+        auto* state = static_cast<TaskState*>(static_cast<ObjTask*>(self.asObj())->state);
+        if (!state) return Value("UNKNOWN");
+        if (state->failed) return Value("FAILED");
+        if (state->cancelled) return Value("CANCELLED");
+        if (state->done) return Value("DONE");
+        if (state->running) return Value("RUNNING");
+        if (!state->started) return Value("PENDING");
+        return Value("SUSPENDED");
+    };
     auto taskIterFn = [](const std::vector<Value>&) -> Value {
         return helpers::nativeSelfStack.back();
     };
@@ -138,6 +149,7 @@ void BuiltinRegistry::registerArrayFunctions() {
     regMethod(VM::activeVM->taskProto, "isAlive", {}, taskAliveFn);
     regMethod(VM::activeVM->taskProto, "cancel", {}, taskCancelFn);
     regMethod(VM::activeVM->taskProto, "name", {}, taskNameFn);
+    regMethod(VM::activeVM->taskProto, "status", {}, taskStatusFn);
     regMethod(VM::activeVM->taskProto, "__iter__", {}, taskIterFn);
     regMethod(VM::activeVM->taskProto, "__next__", {}, taskNextFn);
 

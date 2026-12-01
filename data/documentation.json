@@ -2830,6 +2830,8 @@
       "    on a finished, failed, or cancelled task it does nothing.",
       "    isAlive() returns true while the task is PENDING, RUNNING, or SUSPENDED.",
       "    name() returns the spawn label, or an empty string when the task is unnamed.",
+      "    status() returns the task state: PENDING, RUNNING, SUSPENDED, DONE,",
+      "    FAILED, or CANCELLED.",
       "",
       "  Display",
       "  ──────────────────────",
@@ -6713,6 +6715,13 @@
       "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
       "examples": [
         "job = spawn 'worker' { return 1 }; job.name()"
+      ]
+    },
+    "status": {
+      "signature": "v.status()",
+      "desc": "Returns the task state: PENDING, RUNNING, SUSPENDED, DONE, FAILED, or CANCELLED.",
+      "examples": [
+        "job = spawn { yield 1 }; job.status()"
       ]
     }
   },

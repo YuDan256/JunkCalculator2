@@ -414,6 +414,28 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertEq(srcClosed[0], true, "T21.source_defer")
 }
 
+// T22: status() reports every task state
+{
+    job = spawn { yield 1 }
+    assertEq(job.status(), "PENDING", "T22.pending")
+    job.resume()
+    assertEq(job.status(), "SUSPENDED", "T22.suspended")
+    job.cancel()
+    assertEq(job.status(), "CANCELLED", "T22.cancelled")
+
+    done = spawn { return 7 }
+    assertEq(done.join(), 7, "T22.done_result")
+    assertEq(done.status(), "DONE", "T22.done")
+
+    failed = spawn { throw "boom" }
+    try { failed.join() } catch (e) {}
+    assertEq(failed.status(), "FAILED", "T22.failed")
+
+    running = none
+    running = spawn { return running.status() }
+    assertEq(running.join(), "RUNNING", "T22.running")
+}
+
 print("ALL TASK TESTS PASSED!")
 
 

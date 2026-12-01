@@ -83,7 +83,7 @@ assert(responses.get(2) != none, "completion response missing")
 items = responses.get(2)["result"]
 labels = @[]
 for (local item in items) labels.push(item["label"])
-for (local m in @["done", "failed", "error", "result", "resume", "join", "isAlive", "cancel", "name"]) {
+for (local m in @["done", "failed", "error", "result", "resume", "join", "isAlive", "cancel", "name", "status"]) {
     assert(m in labels, "completion missing task method: " + m)
 }
 

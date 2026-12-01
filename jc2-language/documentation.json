@@ -995,6 +995,13 @@
       "examples": [
         "job = spawn 'worker' { return 1 }; job.name()"
       ]
+    },
+    "status": {
+      "signature": "v.status()",
+      "desc": "Returns the task state: PENDING, RUNNING, SUSPENDED, DONE, FAILED, or CANCELLED.",
+      "examples": [
+        "job = spawn { yield 1 }; job.status()"
+      ]
     }
   },
   "list_methods": {

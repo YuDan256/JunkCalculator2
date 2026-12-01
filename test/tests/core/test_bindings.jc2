@@ -75,6 +75,17 @@ test_destructuring() = {
 }
 test_destructuring()
 
+test_destructuring_loop_tail() = {
+    a = 0, b = 1
+    n = 0
+    while (n < 3) {
+        n += 1
+        @[a, b] = @[b, a + b]
+    }
+    assert(a == 2 && b == 3, "destruct loop tail swap")
+}
+test_destructuring_loop_tail()
+
 test_memoization() = {
     make_memo(f) = {
         return (x) => {

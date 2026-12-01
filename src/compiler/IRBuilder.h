@@ -30,6 +30,8 @@ private:
     std::vector<std::unordered_map<std::string, IRNode*>> envStack;
     std::vector<int> deferCounts;
     std::unordered_set<const DestructAssign*> discardedDestructAssigns;
+    // 循环体的值不被消费：body 是 Block 时，块内所有解构赋值都可视为 discarded。
+    bool discardBlockValue = false;
     int activeTryCount = 0;
     // ★ 当前正在求值 `return f(...)` 的被调表达式：下一次 visitCall 若命中，
     //   就把这次调用标成 TailCall（EOF 后由 VM 做帧复用）。

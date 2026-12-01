@@ -2221,13 +2221,15 @@ void IRBuilder::hoistBlock(Block* block) {
 
 void IRBuilder::visitBlock(Block* expr) {
     pushScope(); // 进入新作用域
+    bool discardAll = discardBlockValue;
+    discardBlockValue = false;
     hoistBlock(expr);
     if (expr->statements.empty()) {
         lastValue = graph->createConstant(Value::none());
         link(lastValue);
     } else {
         for (size_t i = 0; i < expr->statements.size(); ++i) {
-            if (i + 1 < expr->statements.size()) {
+            if (discardAll || i + 1 < expr->statements.size()) {
                 if (auto* da = dynamic_cast<DestructAssign*>(expr->statements[i].get())) {
                     discardedDestructAssigns.insert(da);
                 }
@@ -2659,7 +2661,10 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
     auto envBeforeBody = envStack;
     
     currentSeq = ifTrue;
+    bool prevDiscardBlockValue = discardBlockValue;
+    discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
+    discardBlockValue = prevDiscardBlockValue;
     
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);
@@ -2777,7 +2782,10 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
     auto envBeforeBody = envStack;
     
     currentSeq = ifTrue;
+    bool prevDiscardBlockValue = discardBlockValue;
+    discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
+    discardBlockValue = prevDiscardBlockValue;
     
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);
@@ -3997,7 +4005,10 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
     ScopeModifier mod = expr->isLocal ? ScopeModifier::Local : ScopeModifier::None;
     buildPatternMatch(expr->pattern.get(), nextNode, failMerge, mod, expr->isConst, true, true);
     
+    bool prevDiscardBlockValue = discardBlockValue;
+    discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
+    discardBlockValue = prevDiscardBlockValue;
     
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);

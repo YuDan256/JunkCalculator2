@@ -9,7 +9,7 @@ test_task_basic() = {
         yield sent + 10
         return 99
     }
-    job = spawn f()
+    job = spawn { f() }
     assert(job.resume() == 1, "first yield")
     assert(job.resume(5) == 15, "resume send value")
     assert(job.join() == 99, "join result")
@@ -25,7 +25,7 @@ test_task_for() = {
             i += 1
         }
     }
-    job = spawn rangeLike(3)
+    job = spawn { rangeLike(3) }
     out = @[]
     while (job.isAlive()) {
         local v = job.resume()
@@ -40,11 +40,11 @@ test_task_conditional_yield() = {
         if (x) yield 1
         return 2
     }
-    job = spawn maybe(true)
+    job = spawn { maybe(true) }
     assert(job.resume() == 1, "conditional yield")
     assert(job.join() == 2, "conditional join")
 
-    direct = spawn maybe(false)
+    direct = spawn { maybe(false) }
     assert(direct.join() == 2, "non-yielding task result")
 }
 test_task_conditional_yield()
@@ -84,7 +84,7 @@ test_task_nested_body() = {
         inner()
         return 2
     }
-    job = spawn outer()
+    job = spawn { outer() }
     assert(job.resume() == 1, "nested yield suspends whole body")
     assert(job.join() == 2, "nested body resumes")
 }
@@ -96,7 +96,7 @@ test_task_nested_join() = {
         return 20
     }
     t = spawn {
-        local sub = spawn inner()
+        local sub = spawn { inner() }
         return sub.join() + 2
     }
     assert(t.join() == 22, "nested task join")
@@ -136,7 +136,7 @@ test_task_gc() = {
         local sent = yield payload[0]
         return payload[1] + sent
     }
-    job = spawn f()
+    job = spawn { f() }
     assert(job.resume() == 10, "gc stress first value")
     sys.gc()
     sys.gc()
@@ -151,7 +151,7 @@ test_task_gc() = {
         local x = inner()
         return x + 1
     }
-    nested = spawn outer()
+    nested = spawn { outer() }
     assert(nested.resume() == 1, "gc nested first value")
     sys.gc()
     sys.gc()

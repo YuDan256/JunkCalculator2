@@ -748,16 +748,16 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
         if (val.isBool()) { write8(os, val.asBool() ? 3 : 2); return; }
         if (val.isInt32()) { write8(os, 4); write32(os, val.asInt32()); return; }
         if (val.isFloat()) { write8(os, 5); writeDouble(os, val.asFloatRaw()); return; }
-        
+
         Obj* obj = val.asObj();
         if (objToId.count(obj)) {
             write8(os, 6);
             write32(os, objToId[obj]);
             return;
         }
-        
+
         objToId[obj] = nextId++;
-        
+
         if (obj->type == ObjType::INSTANCE) {
             auto inst = static_cast<ObjInstance*>(obj);
             if (inst->nativeData.has_value() || inst->c_nativeData != nullptr) {
@@ -798,7 +798,7 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
 
         write8(os, 7);
         write8(os, static_cast<uint8_t>(obj->type));
-        
+
         switch (obj->type) {
             case ObjType::STRING: writeString(os, static_cast<ObjString*>(obj)->str); break;
             case ObjType::BIGINT: {
@@ -1013,7 +1013,7 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
             case ObjType::TASK: {
                 auto* taskState = static_cast<TaskState*>(static_cast<ObjTask*>(obj)->state);
                 std::cout << "   [Warning] Skipped nested task";
-                if (taskState && !taskState->label.empty()) std::cout << " '" << taskState->label << "'";
+                if (taskState && !taskState->name.empty()) std::cout << " '" << taskState->name << "'";
                 std::cout << " in workspace save.\n";
                 break;
             }
@@ -1025,14 +1025,14 @@ void BytecodeSerializer::saveJCW(const std::string& path, VM* vm) {
     for (const auto& [name, val] : globals) {
         if (name == "PI" || name == "E" || name == "i" || name == "I" || name == "ANS") continue;
         if (name.length() >= 2 && name.front() == '<' && name.back() == '>') continue;
-        
+
         if (!vm->getBuiltinValue(name).isNone()) continue;
         if (vm->getNativeBuiltins().count(name)) continue;
 
         if (val.isObjType(ObjType::TASK)) {
             auto* taskState = static_cast<TaskState*>(static_cast<ObjTask*>(val.asObj())->state);
             std::cout << "   [Warning] Skipped task variable '" << name << "'";
-            if (taskState && !taskState->label.empty()) std::cout << " ('" << taskState->label << "')";
+            if (taskState && !taskState->name.empty()) std::cout << " ('" << taskState->name << "')";
             std::cout << " in workspace save.\n";
             continue;
         }
@@ -1131,12 +1131,12 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
             idToObj.push_back(clsObj);
             return clsObj ? Value(clsObj) : Value::none();
         }
-        
+
         if (tag == 7) {
             ObjType type = static_cast<ObjType>(read8(is));
             uint32_t id = static_cast<uint32_t>(idToObj.size());
             idToObj.push_back(nullptr); // placeholder
-            
+
             Value result;
             switch (type) {
                 case ObjType::STRING: {
@@ -1277,7 +1277,7 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
                     cl->is_local = read8(is) != 0;
                     Value owner = self(self);
                     if (owner.isClass()) cl->owner_class = static_cast<ObjClass*>(owner.asObj());
-                    
+
                     if (cl->compiledFnIndex >= 0 && cl->compiledFnIndex < static_cast<int>(vm->getCompiledFunctions().size())) {
                         auto fn = vm->getCompiledFunctions()[cl->compiledFnIndex];
                         cl->paramNames = fn->paramNames;
@@ -1291,7 +1291,7 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
                         cl->kwargHasDefault = fn->kwargHasDefault;
                         int defaultLimit = fn->maxArity;
                         for (int j = fn->arity; j < defaultLimit; ++j) cl->defaultValues.push_back(Value::uninit());
-                        
+
                         if (!fn->paramTypeRegs.empty()) {
                             cl->paramTypesCount = static_cast<int>(fn->paramTypeRegs.size());
                             cl->paramTypes = new Value[cl->paramTypesCount];
@@ -1466,4 +1466,3 @@ void BytecodeSerializer::loadJCW(const std::string& path, VM* vm, bool merge, bo
 }
 
 } // namespace jc
-

@@ -1529,21 +1529,38 @@ namespace jc {
 
         if (match({ TokenType::SPAWN })) {
             Token spawnTok = previous();
-            std::string label;
-            if (match({ TokenType::COLON })) {
-                Token labelTok = consume(TokenType::IDENTIFIER,
-                    "Parser Error: Expect label after ':' in spawn.");
-                label = labelTok.lexeme;
+            Token bindingTok(TokenType::ERROR, "", spawnTok.position, spawnTok.line);
+            std::string name;
+            if (check(TokenType::STRING) || check(TokenType::RSTRING)) {
+                Token nameTok = definitionNameFromString(advance(), "spawn name");
+                name = nameTok.lexeme;
+                if (!check(TokenType::LBRACE)) {
+                    JC2_THROW(SyntaxError,
+                        "Parser Error: spawn name requires a block body.");
+                }
+            } else if (check(TokenType::IDENTIFIER)) {
+                bindingTok = advance();
+                name = bindingTok.lexeme;
+                if (!check(TokenType::LBRACE)) {
+                    JC2_THROW(SyntaxError,
+                        "Parser Error: spawn name requires a block body.");
+                }
             }
-            std::unique_ptr<Expr> body;
-            if (check(TokenType::LBRACE)) {
-                body = parseBlock();
-            } else {
-                body = expression();
+            if (!check(TokenType::LBRACE)) {
+                JC2_THROW(SyntaxError, "Parser Error: spawn requires a block body.");
             }
+            auto body = parseBlock();
             int endPos = body->endPos;
-            return withPos(std::make_unique<SpawnExpr>(spawnTok, std::move(body), std::move(label)),
-                           spawnTok.position, endPos);
+            auto spawnExpr = withPos(
+                std::make_unique<SpawnExpr>(spawnTok, std::move(body), std::move(name)),
+                spawnTok.position, endPos);
+            if (bindingTok.type == TokenType::IDENTIFIER) {
+                return withPos(
+                    std::make_unique<Assign>(bindingTok, std::move(spawnExpr),
+                        false, false, false, false),
+                    spawnTok.position, endPos);
+            }
+            return spawnExpr;
         }
 
         // Function definitions are primary expressions too. The lookahead in
@@ -3214,7 +3231,7 @@ namespace jc {
         if (auto* sp = dynamic_cast<SpawnExpr*>(expr)) {
             std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
             props.push_back({"body", transformQuote(sp->body.get())});
-            props.push_back({"label", std::make_unique<Literal>(sp->label, true)});
+            props.push_back({"name", std::make_unique<Literal>(sp->name, true)});
             return makeASTNodeCall("SpawnExpr", sp->keyword.line, std::move(props));
         }
         if (auto* def = dynamic_cast<DeferExpr*>(expr)) {

@@ -165,11 +165,11 @@
     "Spawn Task": {
         "prefix": "spawn",
         "body": [
-            "${1:job} = spawn :${2:worker} {",
+            "${1:job} = spawn '${2:worker}' {",
             "\t$0",
             "}"
         ],
-        "description": "Spawn a task with a label"
+        "description": "Spawn a task with a name"
     },
     "Yield": {
         "prefix": "yield",

@@ -112,10 +112,10 @@ void BuiltinRegistry::registerArrayFunctions() {
         VM::activeVM->cancelTask(static_cast<ObjTask*>(self.asObj()));
         return Value::none();
     };
-    auto taskLabelFn = [](const std::vector<Value>&) -> Value {
+    auto taskNameFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
         auto* state = static_cast<TaskState*>(static_cast<ObjTask*>(self.asObj())->state);
-        return Value(state ? state->label : std::string{});
+        return Value(state ? state->name : std::string{});
     };
     auto taskStatusFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
@@ -148,7 +148,7 @@ void BuiltinRegistry::registerArrayFunctions() {
     regMethod(VM::activeVM->taskProto, "join", {}, taskJoinFn);
     regMethod(VM::activeVM->taskProto, "isAlive", {}, taskAliveFn);
     regMethod(VM::activeVM->taskProto, "cancel", {}, taskCancelFn);
-    regMethod(VM::activeVM->taskProto, "label", {}, taskLabelFn);
+    regMethod(VM::activeVM->taskProto, "name", {}, taskNameFn);
     regMethod(VM::activeVM->taskProto, "status", {}, taskStatusFn);
     regMethod(VM::activeVM->taskProto, "__iter__", {}, taskIterFn);
     regMethod(VM::activeVM->taskProto, "__next__", {}, taskNextFn);

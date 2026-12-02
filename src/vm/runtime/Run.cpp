@@ -134,7 +134,7 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
     auto* mainTask = GcHeap::get().allocate<ObjTask>();
     auto* mainTaskState = new TaskState();
     mainTaskState->started = true;
-    mainTaskState->label = "<script>";
+    mainTaskState->name = "<script>";
     mainTask->state = mainTaskState;
     GcObjGuard mainTaskGuard(mainTask);
     runningTask = mainTask;
@@ -4778,8 +4778,8 @@ Value VM::run(int targetFrameDepth) {
                     }
                 }
                 if (c > 0 && c < static_cast<int>(chunk->constants.size())) {
-                    Value label = chunk->constants.data()[c];
-                    if (label.isString()) state->label = label.asString();
+                    Value name = chunk->constants.data()[c];
+                    if (name.isString()) state->name = name.asString();
                 }
                 task->state = state;
                 getReg(a) = Value(task);

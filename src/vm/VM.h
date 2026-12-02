@@ -103,7 +103,7 @@ struct TaskRefSnapshot {
 
 struct TaskState {
     ObjClosure* closure = nullptr;
-    std::string label;
+    std::string name;
     std::vector<TaskFrameSnapshot> frames;
     std::vector<TaskRefSnapshot> refBindings;
     std::vector<ObjClosure*> defers;

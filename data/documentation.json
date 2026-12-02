@@ -2811,12 +2811,12 @@
       "    join().",
       "    An ordinary call runs synchronously, while a yield inside any nested call",
       "    suspends the whole task body.",
-      "    Arguments in spawn f(expr) are evaluated inside the new body, when the",
+      "    Code inside a spawn block runs in the new body, when the",
       "    task first runs, not at spawn.",
       "    ★ At top level an unqualified loop variable is global, so every task reads",
       "      its final value. Declare it local to capture one value per iteration:",
       "      q = @[]",
-      "      for (local i in range(3)) { q.push(spawn f(i)) }",
+      "      for (local i in range(3)) { q.push(spawn { f(i) }) }",
       "",
       "    Field initializers and finalize() run without a resumable context and",
       "    cannot yield; init() may yield like any other method.",
@@ -2831,13 +2831,13 @@
       "    cancel() requests cancellation, and a suspended task becomes CANCELLED;",
       "    on a finished, failed, or cancelled task it does nothing.",
       "    isAlive() returns true while the task is PENDING, RUNNING, or SUSPENDED.",
-      "    label() returns the spawn label, or an empty string when the task is unnamed.",
+      "    name() returns the spawn name, or an empty string when the task is unnamed.",
       "    status() returns the task state: PENDING, RUNNING, SUSPENDED, DONE,",
       "    FAILED, or CANCELLED.",
       "",
       "  Display",
       "  ──────────────────────",
-      "    str(job) prints <task 'label' (STATE)>, and an unnamed task prints",
+      "    str(job) prints <task 'name' (STATE)>, and an unnamed task prints",
       "    <task (STATE)>.",
       "    The states are PENDING, RUNNING, SUSPENDED, DONE, FAILED, and CANCELLED.",
       "",
@@ -2859,7 +2859,7 @@
       "    inner() = { yield 1 }",
       "    outer() = { inner(); return 2 }",
       "",
-      "    job = spawn outer()",
+      "    job = spawn { outer() }",
       "    job.resume()   // 1",
       "    job.join()     // 2",
       "",
@@ -5376,22 +5376,25 @@
       ]
     },
     "spawn": {
-      "signature": "spawn [:label] expression",
+      "signature": "spawn { block }  |  spawn 'name' { block }  |  spawn name { block }",
       "desc": [
-        "Creates a new task body and returns a task handle.",
+        "Creates a new task from a block body and returns a task handle.",
         "",
-        "• The optional label is an identifier written as :name.",
-        "• The label is debug metadata only and does not create a variable.",
-        "• The body is an implicit zero-argument closure; it starts on the first resume() or join().",
+        "• The body must be a block; bare expressions and calls are rejected.",
+        "• spawn 'name' { ... } attaches a debug name without binding a variable.",
+        "• spawn name { ... } binds the task to name, and is equivalent to name = spawn 'name' { ... }.",
+        "• The binding form accepts local, ref, state, and const modifiers.",
+        "• The body is lazy and starts on the first resume() or join().",
         "• Free variables are captured by value; use ref or state for shared writes.",
         "• A yield inside any nested call suspends the whole task body.",
         "• The handle offers resume, join, cancel, isAlive, name, and status.",
         "See also: /help yield, /help task"
       ],
       "examples": [
-        "job = spawn fetch(url)",
-        "job = spawn :fetcher fetch(url)",
-        "job = spawn :worker { yield 1; return 2 }"
+        "job = spawn { fetch(url) }",
+        "job = spawn 'fetcher' { fetch(url) }",
+        "spawn worker { yield 1; return 2 }",
+        "local spawn localJob { return 3 }"
       ]
     },
     "yield": {
@@ -6719,11 +6722,11 @@
         "job = spawn { yield 1 }; job.cancel(); job.isAlive()"
       ]
     },
-    "label": {
-      "signature": "v.label()",
-      "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
+    "name": {
+      "signature": "v.name()",
+      "desc": "Returns the spawn name, or an empty string when the task is unnamed.",
       "examples": [
-        "job = spawn :worker { return 1 }; job.label()"
+        "job = spawn 'worker' { return 1 }; job.name()"
       ]
     },
     "status": {

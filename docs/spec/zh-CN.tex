@@ -1582,7 +1582,7 @@ outer() = {
     return 2
 }
 
-job = spawn outer()
+job = spawn { outer() }
 job.resume()    // 1
 job.join()      // 2
 \end{lstlisting}
@@ -1593,18 +1593,30 @@ job.join()      // 2
 \subsection{spawn}
 
 \begin{lstlisting}
-spawn expression
-spawn :label expression
+spawn { block }
+spawn 'name' { block }
+spawn name { block }
 \end{lstlisting}
 
-\jc{label} 是 \jc{:} 后跟标识符；标签是句柄的调试元数据，不创建变量、
-不进入作用域、不参与遮蔽。
+\jc{spawn} 的 body 必须是块；裸表达式、调用表达式和 \jc{:label} 形式均产生
+\jc{SyntaxError}。
+
+字符串名称只设置任务名称，不创建变量：
 
 \begin{lstlisting}
-job = spawn fetch(url)
-job = spawn :fetcher fetch(url)
-worker = spawn :worker_io { ... }
+job = spawn { fetch(url) }
+job = spawn 'fetcher' { fetch(url) }
 \end{lstlisting}
+
+标识符名称建立同名变量绑定，并同时设置任务名称；以下两行等价：
+
+\begin{lstlisting}
+spawn fib { fib_gen() }
+fib = spawn 'fib' { fib_gen() }
+\end{lstlisting}
+
+标识符形式支持 \jc{local}、\jc{ref}、\jc{state}、\jc{const} 修饰符；字符串
+名称与修饰符组合产生 \jc{SyntaxError}。
 
 \jc{spawn} 的 body 是隐式零参数闭包：创建任务时只做闭包捕获，不执行 body；
 body 在第一次 \jc{resume} 或 \jc{join} 时求值。自由变量按值捕获，需要共享
@@ -1624,7 +1636,7 @@ job.resume(value)
 job.join()
 job.cancel()
 job.isAlive()
-job.label()
+job.name()
 \end{lstlisting}
 
 \begin{itemize}
@@ -1633,12 +1645,12 @@ job.label()
   \item \jc{join()}：推进到完成并返回最终结果；未捕获异常在此重抛。
   \item \jc{cancel()}：请求取消；已暂停的任务进入 CANCELLED。
   \item \jc{isAlive()}：PENDING、RUNNING、SUSPENDED 为真。
-  \item \jc{label()}：返回 spawn 标签；无标签返回空字符串。标签只读，
+  \item \jc{name()}：返回 spawn 名称；无名称返回空字符串。名称只读，
         不进入作用域。
 \end{itemize}
 
-任务显示为 \jc{<task (STATE)>}；有标签时为
-\jc{<task 'label' (STATE)>}。
+任务显示为 \jc{<task (STATE)>}；有名称时为
+\jc{<task 'name' (STATE)>}。
 
 任务可直接用于 \jc{for-in}：每次迭代调用 \jc{resume(none)}，产出
 \jc{yield} 值；最终 \jc{return} 值不进入循环；FAILED 重抛，
@@ -1674,7 +1686,7 @@ work() = {
     yield 2
 }
 
-job = spawn work()
+job = spawn { work() }
 job.resume()
 job.cancel()
 \end{lstlisting}

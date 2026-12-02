@@ -173,7 +173,7 @@ void IRBuilder::writeVariable(const std::string& name, IRNode* value, ResolvedSy
             if (!isExplicitConst) error("Runtime Error: Cannot modify const variable '" + name + "'.");
             else error("Runtime Error: Cannot redefine const variable '" + name + "'.");
         }
-        
+
         if (isExplicitLocal) {
             declareVariable(name, value);
             currentLocalVars.insert(name);
@@ -188,7 +188,7 @@ void IRBuilder::writeVariable(const std::string& name, IRNode* value, ResolvedSy
                     break;
                 }
             }
-            
+
             if (found && capturedLocals.count(name)) {
                 IRNode* updateNode = graph->createNode(IROp::UpdateCaptured);
                 link(updateNode);
@@ -197,7 +197,7 @@ void IRBuilder::writeVariable(const std::string& name, IRNode* value, ResolvedSy
                 currentSeq = updateNode;
                 return;
             }
-            
+
             if (found) {
                 for (int i = static_cast<int>(envStack.size()) - 1; i >= 0; --i) {
                     if (envStack[i].count(name)) {
@@ -220,7 +220,7 @@ void IRBuilder::declareVariable(const std::string& name, IRNode* value) {
     envStack.back()[name] = value;
 }
 
-IRBuilder::IRBuilder(IRGraph* graph, std::vector<std::shared_ptr<CompiledFunction>>* compiledFunctions, IRBuilder* parent, CompiledFunction* currentFunction, const std::unordered_map<Expr*, ResolvedSym>* exprSymbols, const std::unordered_map<Pattern*, ResolvedSym>* patternSymbols, const std::unordered_map<DeleteExpr*, std::vector<ResolvedSym>>* deleteSyms) 
+IRBuilder::IRBuilder(IRGraph* graph, std::vector<std::shared_ptr<CompiledFunction>>* compiledFunctions, IRBuilder* parent, CompiledFunction* currentFunction, const std::unordered_map<Expr*, ResolvedSym>* exprSymbols, const std::unordered_map<Pattern*, ResolvedSym>* patternSymbols, const std::unordered_map<DeleteExpr*, std::vector<ResolvedSym>>* deleteSyms)
     : graph(graph), compiledFunctions(compiledFunctions), parent(parent), currentFunction(currentFunction), exprSymbols(exprSymbols), patternSymbols(patternSymbols), deleteSyms(deleteSyms), currentSeq(graph->startNode), currentControl(graph->startNode), seqCursor(graph->startNode), lastValue(nullptr) {
     if (parent) {
         classStack = parent->classStack;
@@ -302,7 +302,7 @@ int IRBuilder::resolveUpvalue(const std::string& name, bool isCapturedState) {
                 }
             }
         }
-        
+
         if (foundIdx != -1) {
             int upvalIdx = static_cast<int>(currentFunction->upvalues.size());
             CompiledFunction::UpvalueInfo uv;
@@ -350,7 +350,7 @@ int IRBuilder::resolveUpvalue(const std::string& name, bool isCapturedState) {
         uv.isLocal = true;
         uv.index = -1; // Will be resolved after RegisterAllocator
         uv.isRef = false;
-        
+
         IRBuilder* currBuilder = this;
         while (currBuilder && currBuilder->currentFunction) {
             if (currBuilder->currentFunction->name == name) {
@@ -359,7 +359,7 @@ int IRBuilder::resolveUpvalue(const std::string& name, bool isCapturedState) {
             }
             currBuilder = currBuilder->parent;
         }
-        
+
         if (!uv.isRef) {
             IRBuilder* p = parent;
             while (p) {
@@ -372,7 +372,7 @@ int IRBuilder::resolveUpvalue(const std::string& name, bool isCapturedState) {
                 p = p->parent;
             }
         }
-        
+
         uv.isGlobal = false;
         uv.isExplicitState = false;
         uv.isRefParam = false;
@@ -419,31 +419,31 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
             isUninit->addData(getVal);
             link(isUninit);
-            
+
             IRNode* ifNode = createCFGNode(IROp::If);
             ifNode->addData(isUninit);
             link(ifNode);
-            
+
             IRNode* ifTrue = createCFGNode(IROp::IfTrue);
             ifTrue->setControl(ifNode);
-            
+
             IRNode* ifFalse = createCFGNode(IROp::IfFalse);
             ifFalse->setControl(ifNode);
-            
+
             auto baseEnv = envStack;
-            
+
             currentSeq = ifTrue;
             writeVariable(name, vNode, sym, isLocal, isConst);
             IRNode* trueCtrl = currentSeq;
             auto trueEnv = envStack;
-            
+
             currentSeq = ifFalse;
             auto falseEnv = baseEnv;
-            
+
             IRNode* merge = createCFGNode(IROp::Merge);
             merge->addData(trueCtrl);
             merge->addData(ifFalse);
-            
+
             envStack = baseEnv;
             for (size_t i = 0; i < baseEnv.size(); ++i) {
                 std::unordered_set<std::string> modifiedVars;
@@ -463,7 +463,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                     }
                 }
             }
-            
+
             currentSeq = merge;
         } else {
             writeVariable(name, vNode, sym, isLocal, isConst);
@@ -579,31 +579,31 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
         link(isUninit);
         isUninit->addData(valNode);
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(isUninit);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
-        
+
         currentSeq = ifTrue;
         dp->defaultExpr->accept(*this);
         IRNode* defVal = lastValue;
         IRNode* trueCtrl = currentSeq;
-        
+
         IRNode* merge = createCFGNode(IROp::Merge);
         merge->addData(trueCtrl);
         merge->addData(ifFalse);
-        
+
         IRNode* phi = graph->createValueNode(IROp::Phi);
         phi->setControl(merge);
         phi->addData(defVal);
         phi->addData(valNode);
-        
+
         currentSeq = merge;
         buildPatternMatch(dp->inner.get(), phi, failMerge, globalMod, globalConst, isAssignment);
         return;
@@ -613,15 +613,15 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
             link(isUninit);
             isUninit->addData(valNode);
-            
+
             IRNode* ifNode = createCFGNode(IROp::If);
             link(ifNode);
             ifNode->addData(isUninit);
-            
+
             IRNode* ifTrue = createCFGNode(IROp::IfTrue);
             ifTrue->setControl(ifNode);
             failMerge->addData(ifTrue);
-            
+
             IRNode* ifFalse = createCFGNode(IROp::IfFalse);
             ifFalse->setControl(ifNode);
             currentSeq = ifFalse;
@@ -637,7 +637,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                       "': target modifier differs from pattern modifier.");
             }
             ScopeModifier mod = vp->modifier != ScopeModifier::None ? vp->modifier : globalMod;
-            
+
             bool isExplicitConst = vp->isConst || globalConst;
             if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                 int upvalIdx = resolveUpvalue(vp->name.lexeme, sym.scope == VarScope::CapturedState);
@@ -663,18 +663,18 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         link(eqNode);
         eqNode->addData(valNode);
         eqNode->addData(lastValue);
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(eqNode);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
         failMerge->addData(ifFalse);
-        
+
         currentSeq = ifTrue;
     } else if (auto* exprPat = dynamic_cast<ExprPattern*>(pat)) {
         if (isAssignment) {
@@ -682,14 +682,14 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                 graph->currentLine = dot->field.line;
                 dot->object->accept(*this);
                 IRNode* objNode = lastValue;
-                
+
                 IRNode* setProp = graph->createValueNode(IROp::SetProperty);
                 link(setProp);
                 setProp->addData(objNode);
                 setProp->addData(valNode);
                 setProp->name = dot->field.lexeme;
                 currentSeq = setProp;
-                
+
                 if (auto* var = dynamic_cast<Variable*>(dot->object.get())) {
                     auto it = exprSymbols->find(var);
                     ResolvedSym sym = it != exprSymbols->end() ? it->second : ResolvedSym{};
@@ -707,16 +707,16 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                     }
                 }
                 std::reverse(chain.begin(), chain.end());
-                
+
                 IRNode* dotParentNode = nullptr;
                 std::string dotPropName = "";
                 IRNode* objNode = nullptr;
-                
+
                 if (auto* chainDot = dynamic_cast<DotAccess*>(chain[0]->object.get())) {
                     chainDot->object->accept(*this);
                     dotParentNode = lastValue;
                     dotPropName = chainDot->field.lexeme;
-                    
+
                     IRNode* getProp = graph->createValueNode(IROp::GetProperty);
                     link(getProp);
                     getProp->addData(dotParentNode);
@@ -727,7 +727,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                     chain[0]->object->accept(*this);
                     objNode = lastValue;
                 }
-                
+
                 bool hasSlice = false;
                 if (chain.size() == 1) {
                     for (auto& idxExpr : chain[0]->indices) {
@@ -748,7 +748,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                         }
                         allIndices.push_back(levelIndices);
                     }
-                
+
                     int depth = static_cast<int>(chain.size());
                     if (depth == 1) {
                         IRNode* setIdx = graph->createValueNode(IROp::IndexSet);
@@ -761,7 +761,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                     } else {
                         std::vector<IRNode*> chainObjs;
                         chainObjs.push_back(objNode);
-                    
+
                         for (size_t i = 0; i < chain.size() - 1; ++i) {
                             IRNode* getNode = graph->createValueNode(IROp::IndexGet);
                             link(getNode);
@@ -771,7 +771,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                             currentSeq = getNode;
                             chainObjs.push_back(getNode);
                         }
-                    
+
                         IRNode* setNode = graph->createValueNode(IROp::IndexSet);
                         link(setNode);
                         setNode->addData(chainObjs.back());
@@ -796,18 +796,18 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             link(eqNode);
             eqNode->addData(valNode);
             eqNode->addData(lastValue);
-            
+
             IRNode* ifNode = createCFGNode(IROp::If);
             link(ifNode);
             ifNode->addData(eqNode);
-            
+
             IRNode* ifTrue = createCFGNode(IROp::IfTrue);
             ifTrue->setControl(ifNode);
-            
+
             IRNode* ifFalse = createCFGNode(IROp::IfFalse);
             ifFalse->setControl(ifNode);
             failMerge->addData(ifFalse);
-            
+
             currentSeq = ifTrue;
         }
     } else if (auto* dap = dynamic_cast<DynamicAssertPattern*>(pat)) {
@@ -822,18 +822,18 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         link(eqNode);
         eqNode->addData(valNode);
         eqNode->addData(lastValue);
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(eqNode);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
         failMerge->addData(ifFalse);
-        
+
         currentSeq = ifTrue;
     } else if (auto* lp = dynamic_cast<ListPattern*>(pat)) {
         IRNode* matchInit = graph->createValueNode(IROp::MatchInit);
@@ -873,18 +873,18 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         shapeNode->payload3 = minCols;
         shapeNode->payload4 = maxCols;
         shapeNode->payload5 = 2; // exactMask = 2 (1D pattern)
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(shapeNode);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
         failMerge->addData(ifFalse);
-        
+
         currentSeq = ifTrue;
 
         for (size_t i = 0; i < lp->elements.size(); ++i) {
@@ -892,14 +892,14 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                 auto* restPat = static_cast<RestPattern*>(lp->elements[i].get());
                 IRNode* startNode = graph->createConstant(Value(static_cast<int>(i)));
                 link(startNode);
-                
+
                 int tailCount = static_cast<int>(lp->elements.size()) - 1 - static_cast<int>(i);
                 IRNode* endNode = tailCount > 0 ? graph->createConstant(Value(static_cast<int>(-tailCount))) : graph->createConstant(Value::none());
                 link(endNode);
-                
+
                 IRNode* stepNode = graph->createConstant(Value::none());
                 link(stepNode);
-                
+
                 IRNode* buildSliceNode = graph->createValueNode(IROp::BuildSlice);
                 link(buildSliceNode);
                 buildSliceNode->addData(startNode);
@@ -914,7 +914,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                 sliceNode->payload1 = 1;
                 sliceNode->payload2 = 0;
                 currentSeq = sliceNode;
-                
+
                 if (restPat->name.lexeme != "_") {
                     auto it = patternSymbols->find(restPat);
                     ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
@@ -926,7 +926,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                     }
                     ScopeModifier mod = restPat->modifier != ScopeModifier::None ? restPat->modifier : globalMod;
                     bool isExplicitConst = restPat->isConst || globalConst;
-                    
+
                     if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                         int upvalIdx = resolveUpvalue(restPat->name.lexeme, sym.scope == VarScope::CapturedState);
                         if (upvalIdx != -1) {
@@ -941,7 +941,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                 }
                 continue;
             }
-            
+
             IRNode* idxNode = nullptr;
             if (restIndex != -1 && static_cast<int>(i) > restIndex) {
                 int offsetFromEnd = static_cast<int>(lp->elements.size()) - static_cast<int>(i);
@@ -950,7 +950,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                 idxNode = graph->createConstant(Value(static_cast<int>(i)));
             }
             link(idxNode);
-            
+
             IRNode* elemNode = graph->createValueNode(IROp::IndexGet);
             link(elemNode);
             elemNode->addData(valNode);
@@ -958,7 +958,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             elemNode->payload1 = 1;
             elemNode->payload2 = 1; // noThrow
             currentSeq = elemNode;
-            
+
             buildPatternMatch(lp->elements[i].get(), elemNode, failMerge, globalMod, globalConst, isAssignment);
         }
 
@@ -966,13 +966,13 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             auto* restPat = lp->rest.get();
             IRNode* startNode = graph->createConstant(Value(static_cast<int>(lp->elements.size())));
             link(startNode);
-            
+
             IRNode* endNode = graph->createConstant(Value::none());
             link(endNode);
-            
+
             IRNode* stepNode = graph->createConstant(Value::none());
             link(stepNode);
-            
+
             IRNode* buildSliceNode = graph->createValueNode(IROp::BuildSlice);
             link(buildSliceNode);
             buildSliceNode->addData(startNode);
@@ -987,13 +987,13 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             sliceNode->payload1 = 1;
             sliceNode->payload2 = 0;
             currentSeq = sliceNode;
-            
+
             if (restPat->name.lexeme != "_") {
                 auto it = patternSymbols->find(restPat);
                 ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
                 ScopeModifier mod = restPat->modifier != ScopeModifier::None ? restPat->modifier : globalMod;
                 bool isExplicitConst = restPat->isConst || globalConst;
-                
+
                 if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                     int upvalIdx = resolveUpvalue(restPat->name.lexeme, sym.scope == VarScope::CapturedState);
                     if (upvalIdx != -1) {
@@ -1017,7 +1017,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         uint32_t minRows = 0;
         uint32_t maxRows = 0;
         bool hasRestRow = mp->restRow != nullptr;
-        
+
         int reqRows = 0;
         for (size_t i = 0; i < mp->rows.size(); ++i) {
             bool rowHasReq = false;
@@ -1064,18 +1064,18 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         shapeNode->payload3 = minCols;
         shapeNode->payload4 = maxCols;
         shapeNode->payload5 = 0; // exactMask = 0 (2D pattern)
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(shapeNode);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
         failMerge->addData(ifFalse);
-        
+
         currentSeq = ifTrue;
 
         for (size_t i = 0; i < mp->rows.size(); ++i) {
@@ -1134,7 +1134,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
                         ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
                         ScopeModifier mod = restPat->modifier != ScopeModifier::None ? restPat->modifier : globalMod;
                         bool isExplicitConst = restPat->isConst || globalConst;
-            
+
                         if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                             int upvalIdx = resolveUpvalue(restPat->name.lexeme, sym.scope == VarScope::CapturedState);
                             if (upvalIdx != -1) {
@@ -1215,7 +1215,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
             ScopeModifier mod = restPat->modifier != ScopeModifier::None ? restPat->modifier : globalMod;
             bool isExplicitConst = restPat->isConst || globalConst;
-            
+
             if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                 int upvalIdx = resolveUpvalue(restPat->name.lexeme, sym.scope == VarScope::CapturedState);
                 if (upvalIdx != -1) {
@@ -1237,7 +1237,7 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             typeNode->name = typeName;
             link(typeNode);
             currentSeq = typeNode;
-            
+
             IRNode* matchNode = graph->createValueNode(IROp::MatchType);
             link(matchNode);
             matchNode->addData(valNode);
@@ -1266,20 +1266,20 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(toBool);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
         failMerge->addData(ifFalse);
-        
+
         currentSeq = ifTrue;
 
         for (auto& entry : dp->entries) {
             IRNode* keyNode = graph->createConstant(Value(entry.first));
             link(keyNode);
-            
+
             IRNode* elemNode = graph->createValueNode(IROp::IndexGet);
             link(elemNode);
             elemNode->addData(valNode);
@@ -1287,37 +1287,37 @@ void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMer
             elemNode->payload1 = 1;
             elemNode->payload2 = 1; // noThrow
             currentSeq = elemNode;
-            
+
             buildPatternMatch(entry.second.get(), elemNode, failMerge, globalMod, globalConst, isAssignment);
         }
 
         if (dp->rest && dp->rest->name.lexeme != "_") {
             auto* restPat = dp->rest.get();
-            
+
             std::vector<IRNode*> keyNodes;
             for (auto& entry : dp->entries) {
                 IRNode* kNode = graph->createConstant(Value(entry.first));
                 link(kNode);
                 keyNodes.push_back(kNode);
             }
-            
+
             IRNode* excludeList = graph->createValueNode(IROp::BuildList);
             link(excludeList);
             for (auto* k : keyNodes) excludeList->addData(k);
             excludeList->payload1 = static_cast<uint32_t>(keyNodes.size());
             currentSeq = excludeList;
-            
+
             IRNode* restNode = graph->createValueNode(IROp::DictRest);
             link(restNode);
             restNode->addData(valNode);
             restNode->addData(excludeList);
             currentSeq = restNode;
-            
+
             auto it = patternSymbols->find(restPat);
             ResolvedSym sym = it != patternSymbols->end() ? it->second : ResolvedSym{};
             ScopeModifier mod = restPat->modifier != ScopeModifier::None ? restPat->modifier : globalMod;
             bool isExplicitConst = restPat->isConst || globalConst;
-            
+
             if (mod == ScopeModifier::Ref && currentFunction && (sym.scope == VarScope::Upvalue || sym.scope == VarScope::CapturedState)) {
                 int upvalIdx = resolveUpvalue(restPat->name.lexeme, sym.scope == VarScope::CapturedState);
                 if (upvalIdx != -1) {
@@ -1341,23 +1341,23 @@ void IRBuilder::buildCompClause(CompExprBase* expr, size_t clauseIdx, IRNode* ac
         currentSeq = appendNode;
         return;
     }
-    
+
     auto& clause = expr->clauses[clauseIdx];
     clause.iterable->accept(*this);
     IRNode* iterNode = graph->createValueNode(IROp::IterInit);
     link(iterNode);
     iterNode->addData(lastValue);
-    
+
     auto isDestructPattern = [](Pattern* p) {
         while (auto* dp = dynamic_cast<DefaultPattern*>(p)) p = dp->inner.get();
         return dynamic_cast<ListPattern*>(p) != nullptr || dynamic_cast<MatrixPattern*>(p) != nullptr;
     };
     iterNode->payload1 = isDestructPattern(clause.pattern.get()) ? 1 : 0;
     currentSeq = iterNode;
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::tuple<std::string, ScopeModifier, bool, Pattern*>> compVars;
     collectPatternVars(clause.pattern.get(), compVars);
     std::unordered_set<std::string> compShadows;
@@ -1381,35 +1381,35 @@ void IRBuilder::buildCompClause(CompExprBase* expr, size_t clauseIdx, IRNode* ac
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* exitControl = createCFGNode(IROp::Merge);
 
     IRNode* nextNode = graph->createValueNode(IROp::IterNext);
     link(nextNode);
     nextNode->addData(iterNode);
     currentSeq = nextNode;
-    
+
     IRNode* isUninitNode = graph->createValueNode(IROp::IsUninit);
     link(isUninitNode);
     isUninitNode->addData(nextNode);
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(isUninitNode);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
     exitControl->addData(ifTrue);
     auto exitEnvStack = envStack;
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
     currentSeq = ifFalse;
-    
+
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
     buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
-    
+
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
     for (auto& cond : clause.conditions) {
@@ -1417,23 +1417,23 @@ void IRBuilder::buildCompClause(CompExprBase* expr, size_t clauseIdx, IRNode* ac
         IRNode* condIfNode = createCFGNode(IROp::If);
         link(condIfNode);
         condIfNode->addData(lastValue);
-        
+
         IRNode* condIfTrue = createCFGNode(IROp::IfTrue);
         condIfTrue->setControl(condIfNode);
-        
+
         IRNode* condIfFalse = createCFGNode(IROp::IfFalse);
         condIfFalse->setControl(condIfNode);
         condFailMerge->addData(condIfFalse);
-        
+
         currentSeq = condIfTrue;
     }
-    
+
     buildCompClause(expr, clauseIdx + 1, accNode, appendOp);
-    
+
     loopNode->addData(currentSeq);
     if (!condFailMerge->dataInputs.empty()) loopNode->addData(condFailMerge);
     if (!failMerge->dataInputs.empty()) loopNode->addData(failMerge);
-    
+
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
             if (compShadows.count(pair.first) && i + 1 < loopPhisStack.size()) continue;
@@ -1447,7 +1447,7 @@ void IRBuilder::buildCompClause(CompExprBase* expr, size_t clauseIdx, IRNode* ac
             }
         }
     }
-    
+
     envStack = exitEnvStack;
     currentSeq = exitControl;
 }
@@ -1459,13 +1459,13 @@ void IRBuilder::build(Expr* ast) {
             IRNode* valNode = lastValue;
             IRNode* selfNode = graph->createValueNode(IROp::GetSelf);
             link(selfNode);
-            
+
             IROp op;
             if (f->isLocal && f->isConst) op = IROp::DefinePrivateConst;
             else if (f->isLocal) op = IROp::DefinePrivate;
             else if (f->isConst) op = IROp::DefinePropConst;
             else op = IROp::DefineProp;
-            
+
             IRNode* defNode = graph->createValueNode(op);
             link(defNode);
             defNode->addData(selfNode);
@@ -1476,7 +1476,7 @@ void IRBuilder::build(Expr* ast) {
     }
 
     ast->accept(*this);
-    
+
     // 自动在末尾插入 Return 节点
     IRNode* retVal = nullptr;
     if (lastValue) {
@@ -1485,7 +1485,7 @@ void IRBuilder::build(Expr* ast) {
         retVal = graph->createConstant(Value::none());
         link(retVal);
     }
-    
+
     if (currentReturnTypeHint) {
         IRNode* assertNode = graph->createNode(IROp::AssertReturnType);
         link(assertNode);
@@ -1571,7 +1571,7 @@ void IRBuilder::visitBinary(Binary* expr) {
     if (expr->op.type == TokenType::PIPE) {
         expr->right->accept(*this);
         IRNode* calleeNode = lastValue;
-        
+
         IRCallSignature sig;
         if (auto* var = dynamic_cast<Variable*>(expr->left.get())) {
             std::string name = var->name.lexeme;
@@ -1601,7 +1601,7 @@ void IRBuilder::visitBinary(Binary* expr) {
                         ResolvedSym rs = varIt != exprSymbols->end() ? varIt->second : ResolvedSym{};
                         upvalIdx = resolveUpvalue(name, rs.scope == VarScope::CapturedState);
                     }
-                    
+
                     if (upvalIdx != -1) {
                         sig.refs.push_back({0, 3, name, upvalIdx, nullptr, "", argSym.isConst});
                     } else {
@@ -1610,10 +1610,10 @@ void IRBuilder::visitBinary(Binary* expr) {
                 }
             }
         }
-        
+
         expr->left->accept(*this);
         IRNode* argNode = lastValue;
-        
+
         if (!sig.refs.empty()) {
             graph->callSignatures.push_back(sig);
             IRNode* passRefsNode = graph->createNode(IROp::PassRefs);
@@ -1624,14 +1624,14 @@ void IRBuilder::visitBinary(Binary* expr) {
             }
             currentSeq = passRefsNode;
         }
-        
+
         IRNode* callNode = graph->createValueNode(IROp::Call);
         link(callNode);
         callNode->addData(calleeNode);
         callNode->addData(argNode);
         callNode->payload1 = 1;
         callNode->payload2 = 0;
-        
+
         currentSeq = callNode;
         lastValue = callNode;
         return;
@@ -1640,43 +1640,43 @@ void IRBuilder::visitBinary(Binary* expr) {
     if (expr->op.type == TokenType::AND_AND || expr->op.type == TokenType::OR_OR) {
         expr->left->accept(*this);
         IRNode* leftVal = lastValue;
-        
+
         IRNode* toBoolNode = graph->createValueNode(IROp::ToBool);
         link(toBoolNode);
         toBoolNode->addData(leftVal);
-        
+
         IRNode* ifNode = createCFGNode(IROp::If);
         link(ifNode);
         ifNode->addData(toBoolNode);
-        
+
         IRNode* ifTrue = createCFGNode(IROp::IfTrue);
         ifTrue->setControl(ifNode);
-        
+
         IRNode* ifFalse = createCFGNode(IROp::IfFalse);
         ifFalse->setControl(ifNode);
-        
+
         auto baseEnv = envStack;
-        
+
         IRNode* mergeNode = createCFGNode(IROp::Merge);
         IRNode* resultPhi = graph->createValueNode(IROp::Phi);
         resultPhi->setControl(mergeNode);
-        
+
         if (expr->op.type == TokenType::AND_AND) {
             currentSeq = ifTrue;
             expr->right->accept(*this);
             IRNode* rightToBool = graph->createValueNode(IROp::ToBool);
             link(rightToBool);
             rightToBool->addData(lastValue);
-            
+
             mergeNode->addData(currentSeq);
             resultPhi->addData(rightToBool);
             auto rightEnv = envStack;
-            
+
             envStack = baseEnv;
             currentSeq = ifFalse;
             mergeNode->addData(currentSeq);
             resultPhi->addData(toBoolNode);
-            
+
             envStack = baseEnv;
             for (size_t i = 0; i < baseEnv.size(); ++i) {
                 std::unordered_set<std::string> modifiedVars;
@@ -1698,18 +1698,18 @@ void IRBuilder::visitBinary(Binary* expr) {
             currentSeq = ifTrue;
             mergeNode->addData(currentSeq);
             resultPhi->addData(toBoolNode);
-            
+
             envStack = baseEnv;
             currentSeq = ifFalse;
             expr->right->accept(*this);
             IRNode* rightToBool = graph->createValueNode(IROp::ToBool);
             link(rightToBool);
             rightToBool->addData(lastValue);
-            
+
             mergeNode->addData(currentSeq);
             resultPhi->addData(rightToBool);
             auto rightEnv = envStack;
-            
+
             envStack = baseEnv;
             for (size_t i = 0; i < baseEnv.size(); ++i) {
                 std::unordered_set<std::string> modifiedVars;
@@ -1728,7 +1728,7 @@ void IRBuilder::visitBinary(Binary* expr) {
                 }
             }
         }
-        
+
         currentSeq = mergeNode;
         lastValue = resultPhi;
         return;
@@ -1737,7 +1737,7 @@ void IRBuilder::visitBinary(Binary* expr) {
     // 1. 编译左子树
     expr->left->accept(*this);
     IRNode* leftVal = lastValue;
-    
+
     // 2. 编译右子树
     expr->right->accept(*this);
     IRNode* rightVal = lastValue;
@@ -1865,12 +1865,12 @@ void IRBuilder::visitAssign(Assign* expr) {
         auto baseEnv = envStack;
 
         currentSeq = ifTrue;
-        
+
         expr->value->accept(*this);
         IRNode* valNode = lastValue;
-        
+
         if (hidden) envStack[hiddenDepth][expr->name.lexeme] = hiddenNode;
-        
+
         writeVariable(expr->name.lexeme, valNode, sym, false);
         IRNode* trueCtrl = currentSeq;
         auto trueEnv = envStack;
@@ -1881,7 +1881,7 @@ void IRBuilder::visitAssign(Assign* expr) {
         IRNode* merge = createCFGNode(IROp::Merge);
         merge->addData(trueCtrl);
         merge->addData(ifFalse);
-        
+
         envStack = baseEnv;
         for (size_t i = 0; i < baseEnv.size(); ++i) {
             std::unordered_set<std::string> modifiedVars;
@@ -1901,7 +1901,7 @@ void IRBuilder::visitAssign(Assign* expr) {
                 }
             }
         }
-        
+
         currentSeq = merge;
 
         IRNode* phiVal = graph->createValueNode(IROp::Phi);
@@ -1928,7 +1928,7 @@ void IRBuilder::visitAssign(Assign* expr) {
             if (field.isConst && field.upval) fields[fieldName] = field.upval->closed;
         }
     }
-    
+
     // ★ 匿名 class / trait / namespace 一律不继承变量名。
     //   曾在此把赋值目标名写进 Class / BuildNamespace 节点，于是 A = class {}
     //   打印 <class A>、换绑给别的变量就改名（b = a 仍显示 <class a>）——
@@ -1937,11 +1937,11 @@ void IRBuilder::visitAssign(Assign* expr) {
     //   name.empty() → <anonymous class> / <anonymous namespace> 的分支，
     //   与匿名 enum 的既有做法一致。具名形式（class Name {}）由 Parser 显式赋名，
     //   不经过这里。
-    
+
     if (expr->typeHint) {
         expr->typeHint->accept(*this);
         IRNode* typeNode = lastValue;
-        
+
         IRNode* assertNode = graph->createNode(IROp::AssertType);
         link(assertNode);
         assertNode->addData(valNode);
@@ -1949,9 +1949,9 @@ void IRBuilder::visitAssign(Assign* expr) {
         assertNode->name = expr->name.lexeme;
         currentSeq = assertNode;
     }
-    
+
     if (hidden) envStack[hiddenDepth][expr->name.lexeme] = hiddenNode;
-    
+
     writeVariable(expr->name.lexeme, valNode, sym, expr->isLocal, expr->isConst);
     if (expr->isRef && sym.scope == VarScope::Global && currentSeq->op == IROp::SetGlobal) {
         currentSeq->op = IROp::SetGlobalRef;
@@ -2235,7 +2235,7 @@ void IRBuilder::visitBlock(Block* expr) {
                 }
             }
             expr->statements[i]->accept(*this);
-            
+
             bool isTerminal = dynamic_cast<ReturnExpr*>(expr->statements[i].get()) ||
                               dynamic_cast<BreakExpr*>(expr->statements[i].get()) ||
                               dynamic_cast<ContinueExpr*>(expr->statements[i].get()) ||
@@ -2256,7 +2256,7 @@ void IRBuilder::visitUnary(Unary* expr) {
     graph->currentLine = expr->op.line;
     expr->right->accept(*this);
     IRNode* rightVal = lastValue;
-    
+
     IROp op = IROp::Neg;
     switch (expr->op.type) {
         case TokenType::MINUS: op = IROp::Neg; break;
@@ -2265,7 +2265,7 @@ void IRBuilder::visitUnary(Unary* expr) {
         case TokenType::PLUS:  lastValue = rightVal; return; // +x 等价于 x
         default: error("Syntax Error: Unsupported unary operator.");
     }
-    
+
     IRNode* node = graph->createValueNode(op);
     link(node);
     node->addData(rightVal);
@@ -2286,20 +2286,20 @@ void IRBuilder::visitCall(Call* expr) {
     }
     IRNode* calleeNode = readVariable(calleeName, sym);
     if (sym.needsInitCheck) calleeNode = emitUninitCheck(calleeNode, calleeName);
-    
+
     std::vector<IRNode*> argNodes;
     IRCallSignature sig;
-    
+
     int kwArgc = 0;
     for (size_t i = 0; i < expr->arguments.size(); ++i) {
         auto& arg = expr->arguments[i];
         std::string kwName = "";
         Expr* actualArg = arg.get();
-        
+
         if (auto* kwArg = dynamic_cast<KeywordArgExpr*>(arg.get())) {
             kwName = kwArg->name.lexeme;
             actualArg = kwArg->value.get();
-            
+
             IRNode* nameNode = graph->createConstant(Value(kwName));
             link(nameNode);
             argNodes.push_back(nameNode);
@@ -2319,7 +2319,7 @@ void IRBuilder::visitCall(Call* expr) {
                 actualArg = spread->value.get();
             }
         }
-        
+
         if (auto* var = dynamic_cast<Variable*>(actualArg)) {
             std::string name = var->name.lexeme;
             auto argVarIt = exprSymbols->find(var);
@@ -2348,7 +2348,7 @@ void IRBuilder::visitCall(Call* expr) {
                         ResolvedSym rs = varIt != exprSymbols->end() ? varIt->second : ResolvedSym{};
                         upvalIdx = resolveUpvalue(name, rs.scope == VarScope::CapturedState);
                     }
-                    
+
                     if (upvalIdx != -1) {
                         sig.refs.push_back({static_cast<uint8_t>(i), 3, name, upvalIdx, nullptr, kwName, argSym.isConst});
                     } else {
@@ -2360,7 +2360,7 @@ void IRBuilder::visitCall(Call* expr) {
         actualArg->accept(*this);
         argNodes.push_back(lastValue);
     }
-    
+
     if (!sig.refs.empty()) {
         graph->callSignatures.push_back(sig);
         IRNode* passRefsNode = graph->createNode(IROp::PassRefs);
@@ -2371,7 +2371,7 @@ void IRBuilder::visitCall(Call* expr) {
         }
         currentSeq = passRefsNode;
     }
-    
+
     IRNode* callNode = graph->createValueNode(IROp::Call);
     link(callNode);
     callNode->addData(calleeNode);
@@ -2450,7 +2450,7 @@ void IRBuilder::visitIfExpr(IfExpr* expr) {
         for (const auto& name : modifiedVars) {
             IRNode* tNode = thenEnv[i].count(name) ? thenEnv[i].at(name) : baseEnv[i].at(name);
             IRNode* eNode = elseEnv[i].count(name) ? elseEnv[i].at(name) : baseEnv[i].at(name);
-            
+
             if (tNode != eNode) {
                 IRNode* phi = graph->createValueNode(IROp::Phi);
                 phi->setControl(mergeNode);
@@ -2510,7 +2510,7 @@ void IRBuilder::visitSpawnExpr(SpawnExpr* expr) {
     IRNode* node = graph->createValueNode(IROp::Spawn);
     link(node);
     node->addData(closure);
-    node->name = expr->label;
+    node->name = expr->name;
     currentSeq = node;
     lastValue = node;
 }
@@ -2532,9 +2532,9 @@ void IRBuilder::visitReturnExpr(ReturnExpr* expr) {
         retVal = graph->createConstant(Value::none());
         link(retVal);
     }
-    
+
     graph->currentLine = expr->keyword.line;
-    
+
     if (currentReturnTypeHint) {
         IRNode* assertNode = graph->createNode(IROp::AssertReturnType);
         link(assertNode);
@@ -2545,9 +2545,9 @@ void IRBuilder::visitReturnExpr(ReturnExpr* expr) {
     IRNode* retNode = createCFGNode(IROp::Return);
     link(retNode);
     retNode->addData(retVal);
-    
+
     recordExitNode(retNode);
-    
+
     currentSeq = retNode;
     lastValue = retVal;
 }
@@ -2624,10 +2624,10 @@ void IRBuilder::visitListNode(ListNode* expr) {
 
 void IRBuilder::visitWhileExpr(WhileExpr* expr) {
     pushScope(); // ★ 自动创建块级作用域
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::unordered_map<std::string, IRNode*>> loopPhisStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -2640,37 +2640,37 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* breakMerge = createCFGNode(IROp::Merge);
     IRNode* continueMerge = createCFGNode(IROp::Merge);
     loopStack.push_back({loopNode, loopPhisStack, breakMerge, {}, continueMerge, {}, activeTryCount, expr->label, {}, {}});
-    
+
     expr->condition->accept(*this);
     IRNode* condVal = lastValue;
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(condVal);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
-    
+
     auto envBeforeBody = envStack;
-    
+
     currentSeq = ifTrue;
     bool prevDiscardBlockValue = discardBlockValue;
     discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
     discardBlockValue = prevDiscardBlockValue;
-    
+
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);
-    
+
     currentSeq = continueMerge;
-    
+
     auto& continueEnvs = loopStack.back().continueEnvs;
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -2684,7 +2684,7 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
             envStack[i][name] = phi;
         }
     }
-    
+
     loopNode->addData(currentSeq);
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
@@ -2692,12 +2692,12 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
             pair.second->addData(readVariable(pair.first, rs));
         }
     }
-    
+
     breakMerge->addData(ifFalse);
     loopStack.back().breakEnvs.push_back(envBeforeBody);
-    
+
     currentSeq = breakMerge;
-    
+
     auto& breakEnvs = loopStack.back().breakEnvs;
     std::vector<std::unordered_map<std::string, IRNode*>> exitEnvStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
@@ -2712,7 +2712,7 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
             exitEnvStack[i][name] = phi;
         }
     }
-    
+
     {
         auto& finishedLoop = loopStack.back();
         if (!finishedLoop.breakValues.empty()) {
@@ -2737,7 +2737,7 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
     }
 
     loopStack.pop_back();
-    
+
     envStack = exitEnvStack;
     popScope(); // 离开块级作用域
 }
@@ -2745,10 +2745,10 @@ void IRBuilder::visitWhileExpr(WhileExpr* expr) {
 void IRBuilder::visitForExpr(ForExpr* expr) {
     pushScope(); // ★ 自动创建块级作用域
     expr->initializer->accept(*this);
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::unordered_map<std::string, IRNode*>> loopPhisStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -2761,37 +2761,37 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* breakMerge = createCFGNode(IROp::Merge);
     IRNode* continueMerge = createCFGNode(IROp::Merge);
     loopStack.push_back({loopNode, loopPhisStack, breakMerge, {}, continueMerge, {}, activeTryCount, expr->label, {}, {}});
-    
+
     expr->condition->accept(*this);
     IRNode* condVal = lastValue;
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(condVal);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
-    
+
     auto envBeforeBody = envStack;
-    
+
     currentSeq = ifTrue;
     bool prevDiscardBlockValue = discardBlockValue;
     discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
     discardBlockValue = prevDiscardBlockValue;
-    
+
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);
-    
+
     currentSeq = continueMerge;
-    
+
     auto& continueEnvs = loopStack.back().continueEnvs;
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -2805,9 +2805,9 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
             envStack[i][name] = phi;
         }
     }
-    
+
     expr->update->accept(*this);
-    
+
     loopNode->addData(currentSeq);
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
@@ -2815,12 +2815,12 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
             pair.second->addData(readVariable(pair.first, rs));
         }
     }
-    
+
     breakMerge->addData(ifFalse);
     loopStack.back().breakEnvs.push_back(envBeforeBody);
-    
+
     currentSeq = breakMerge;
-    
+
     auto& breakEnvs = loopStack.back().breakEnvs;
     std::vector<std::unordered_map<std::string, IRNode*>> exitEnvStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
@@ -2835,7 +2835,7 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
             exitEnvStack[i][name] = phi;
         }
     }
-    
+
     {
         auto& finishedLoop = loopStack.back();
         if (!finishedLoop.breakValues.empty()) {
@@ -2860,7 +2860,7 @@ void IRBuilder::visitForExpr(ForExpr* expr) {
     }
 
     loopStack.pop_back();
-    
+
     envStack = exitEnvStack;
     popScope(); // 离开块级作用域
 }
@@ -2964,7 +2964,7 @@ void IRBuilder::visitContinueExpr(ContinueExpr* expr) {
 
     currentSeq = createCFGNode(IROp::Merge); // Dead code
 }
-    
+
 void IRBuilder::visitIndexAccess(IndexAccess* expr) {
     expr->object->accept(*this);
     IRNode* objNode = lastValue;
@@ -2974,7 +2974,7 @@ void IRBuilder::visitIndexAccess(IndexAccess* expr) {
         idx->accept(*this);
         indices.push_back(lastValue);
     }
-        
+
     IRNode* node = graph->createValueNode(IROp::IndexGet);
     link(node);
     node->addData(objNode);
@@ -2993,7 +2993,7 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
             dot->object->accept(*this);
             dotParentNode = lastValue;
             dotPropName = dot->field.lexeme;
-            
+
             IRNode* getProp = graph->createValueNode(IROp::GetProperty);
             link(getProp);
             getProp->addData(dotParentNode);
@@ -3032,7 +3032,7 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
             getProp->addData(dotParentNode);
             getProp->name = dotPropName;
             currentSeq = getProp;
-            
+
             IRNode* node = graph->createValueNode(IROp::IndexSet);
             link(node);
             node->addData(getProp);
@@ -3053,7 +3053,7 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
     } else {
         std::vector<IRNode*> chainObjs;
         chainObjs.push_back(rootObjNode);
-        
+
         for (int level = 0; level < depth - 1; ++level) {
             IRNode* getNode = graph->createValueNode(IROp::IndexGet);
             link(getNode);
@@ -3063,7 +3063,7 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
             currentSeq = getNode;
             chainObjs.push_back(getNode);
         }
-        
+
         IRNode* setNode = graph->createValueNode(IROp::IndexSet);
         link(setNode);
         setNode->addData(chainObjs.back());
@@ -3071,7 +3071,7 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
         setNode->addData(valNode);
         setNode->payload1 = static_cast<uint32_t>(indicesTmp[depth - 1].size());
         currentSeq = setNode;
-        
+
         lastValue = valNode;
     }
 
@@ -3087,11 +3087,11 @@ void IRBuilder::visitIndexAssign(IndexAssign* expr) {
         lastValue = valNode;
     }
 }
-    
+
 void IRBuilder::visitLocalDecl(LocalDecl* expr) {
     if (!allowInternalNames && isReservedInternalName(expr->name.lexeme)) error(expr->name.line, "Compile Error: Illegal use of reserved internal name '" + expr->name.lexeme + "'.");
     graph->currentLine = expr->name.line;
-    
+
     // 捕获外层 x（作为初值），外层符号由 Resolver 存入 exprSymbols；无外层时 readVariable 落到 GetGlobal，运行时报 undefined
     IRNode* capturedNode;
     if (expr->name.lexeme == "_") {
@@ -3103,7 +3103,7 @@ void IRBuilder::visitLocalDecl(LocalDecl* expr) {
         capturedNode = readVariable(expr->name.lexeme, outerSym);
     }
     declareVariable(expr->name.lexeme, capturedNode);
-    
+
     if (expr->name.lexeme != "_") {
         if (expr->typeHint) {
             expr->typeHint->accept(*this);
@@ -3139,7 +3139,7 @@ void IRBuilder::visitRefDecl(RefDecl* expr) {
             link(checkNode);
             currentSeq = checkNode;
         }
-        
+
         if (expr->typeHint) {
             IRNode* outerVal = readVariable(expr->name.lexeme, sym);
             expr->typeHint->accept(*this);
@@ -3151,7 +3151,7 @@ void IRBuilder::visitRefDecl(RefDecl* expr) {
             assertNode->name = expr->name.lexeme;
             currentSeq = assertNode;
         }
-        
+
         if (expr->isConst) currentConstVars.insert(expr->name.lexeme);
     }
     lastValue = graph->createConstant(Value::none());
@@ -3162,7 +3162,7 @@ void IRBuilder::visitStateDecl(StateDecl* expr) {
     if (!allowInternalNames && isReservedInternalName(expr->name.lexeme)) error(expr->name.line, "Compile Error: Illegal use of reserved internal name '" + expr->name.lexeme + "'.");
     graph->currentLine = expr->name.line;
     if (isTopLevelCodeContext()) error("Syntax Error: 'state' modifier cannot be used at the top level.");
-    
+
     if (expr->name.lexeme != "_") {
         int upvalIdx = resolveUpvalue(expr->name.lexeme, false);
         if (upvalIdx == -1) {
@@ -3197,7 +3197,7 @@ void IRBuilder::visitStateDecl(StateDecl* expr) {
     lastValue = graph->createConstant(Value::none());
     link(lastValue);
 }
-    
+
 void IRBuilder::visitConstDecl(ConstDecl* expr) {
     if (!allowInternalNames && isReservedInternalName(expr->name.lexeme)) error(expr->name.line, "Compile Error: Illegal use of reserved internal name '" + expr->name.lexeme + "'.");
     graph->currentLine = expr->name.line;
@@ -3248,7 +3248,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
     IRNode* objNode = nullptr;
     std::vector<IRNode*> indices;
     std::string propName;
-    
+
     std::vector<IndexAccess*> chain;
     IRNode* dotParentNode = nullptr;
     std::string dotPropName = "";
@@ -3290,7 +3290,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
         dot->object->accept(*this);
         objNode = lastValue;
         propName = dot->field.lexeme;
-        
+
         IROp getOp = IROp::GetProperty;
         if (!classStack.empty()) {
             bool isSelf = dynamic_cast<SelfExpr*>(dot->object.get()) != nullptr;
@@ -3323,12 +3323,12 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
             }
         }
         std::reverse(chain.begin(), chain.end());
-        
+
         if (auto* chainDot = dynamic_cast<DotAccess*>(chain[0]->object.get())) {
             chainDot->object->accept(*this);
             dotParentNode = lastValue;
             dotPropName = chainDot->field.lexeme;
-            
+
             IROp getOp = IROp::GetProperty;
             if (!classStack.empty()) {
                 bool isSelf = dynamic_cast<SelfExpr*>(chainDot->object.get()) != nullptr;
@@ -3355,7 +3355,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
             chain[0]->object->accept(*this);
             objNode = lastValue;
         }
-        
+
         IRNode* currObj = objNode;
         for (size_t i = 0; i < chain.size(); ++i) {
             std::vector<IRNode*> levelIndices;
@@ -3366,7 +3366,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
             if (i == chain.size() - 1) {
                 indices = levelIndices;
             }
-            
+
             IRNode* getNode = graph->createValueNode(IROp::IndexGet);
             link(getNode);
             getNode->addData(currObj);
@@ -3463,7 +3463,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
         } else {
             std::vector<IRNode*> chainObjs;
             chainObjs.push_back(objNode);
-            
+
             std::vector<std::vector<IRNode*>> allIndices;
             for (size_t i = 0; i < chain.size(); ++i) {
                 std::vector<IRNode*> levelIndices;
@@ -3472,7 +3472,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
                     levelIndices.push_back(lastValue);
                 }
                 allIndices.push_back(levelIndices);
-                
+
                 if (i < chain.size() - 1) {
                     IRNode* getNode = graph->createValueNode(IROp::IndexGet);
                     link(getNode);
@@ -3483,7 +3483,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
                     chainObjs.push_back(getNode);
                 }
             }
-            
+
             IRNode* setNode = graph->createValueNode(IROp::IndexSet);
             link(setNode);
             setNode->addData(chainObjs.back());
@@ -3497,7 +3497,7 @@ void IRBuilder::visitCompoundAssign(CompoundAssign* expr) {
     lastValue = opNode;
 }
 
-void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std::vector<std::shared_ptr<Expr>>& defaultExprs, 
+void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std::vector<std::shared_ptr<Expr>>& defaultExprs,
     const std::string& restName,
     const std::vector<bool>& paramIsRef, const std::vector<bool>& paramIsConst, const std::vector<std::shared_ptr<Expr>>& typeHints,
     const std::vector<Token>& kwargParams, const std::vector<bool>& kwargIsRef, const std::vector<bool>& kwargIsConst,
@@ -3532,7 +3532,7 @@ void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std:
     for (bool isRef : paramIsRef) if (isRef) refCount++;
     for (bool isRef : kwargIsRef) if (isRef) refCount++;
     currentFunction->refCount = refCount;
-    
+
     int refIdx = 0;
     for (size_t i = 0; i < params.size(); ++i) {
         IRNode* paramNode = nullptr;
@@ -3554,24 +3554,24 @@ void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std:
         if (params[i].lexeme != "_" && i < paramIsConst.size() && paramIsConst[i]) {
             currentConstVars.insert(params[i].lexeme);
         }
-        
+
         if (defaultExprs[i]) {
             IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
             link(isUninit);
             isUninit->addData(paramNode);
-            
+
             IRNode* ifNode = createCFGNode(IROp::If);
             link(ifNode);
             ifNode->addData(isUninit);
-            
+
             IRNode* ifTrue = createCFGNode(IROp::IfTrue);
             ifTrue->setControl(ifNode);
-            
+
             IRNode* ifFalse = createCFGNode(IROp::IfFalse);
             ifFalse->setControl(ifNode);
-            
+
             auto baseEnv = envStack;
-            
+
             currentSeq = ifTrue;
             envStack.emplace_back();
             defaultExprs[i]->accept(*this);
@@ -3579,20 +3579,20 @@ void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std:
             IRNode* trueCtrl = currentSeq;
             auto trueEnv = envStack;
             envStack.pop_back();
-            
+
             envStack = baseEnv;
             currentSeq = ifFalse;
             envStack.emplace_back();
             IRNode* falseCtrl = currentSeq;
             auto falseEnv = envStack;
             envStack.pop_back();
-            
+
             envStack = baseEnv;
-            
+
             IRNode* merge = createCFGNode(IROp::Merge);
             merge->addData(trueCtrl);
             merge->addData(falseCtrl);
-            
+
             for (size_t envIdx = 0; envIdx < baseEnv.size(); ++envIdx) {
                 std::unordered_set<std::string> modifiedVars;
                 for (const auto& pair : trueEnv[envIdx]) {
@@ -3615,31 +3615,31 @@ void IRBuilder::buildFunctionParams(const std::vector<Token>& params, const std:
                     }
                 }
             }
-            
+
             IRNode* phi = graph->createValueNode(IROp::Phi);
             phi->setControl(merge);
             phi->addData(defVal);
             phi->addData(paramNode);
             phi->name = params[i].lexeme;
-            
+
             currentSeq = merge;
             ResolvedSym sym;
             sym.scope = paramIsRef[i] ? VarScope::RefParam : VarScope::Local;
             sym.isConst = paramIsConst[i];
             writeVariable(params[i].lexeme, phi, sym, true, paramIsConst[i]);
         }
-        
+
         if (i < typeHints.size() && typeHints[i]) {
             IRNode* assertNode = graph->createNode(IROp::AssertParamType);
             link(assertNode);
             ResolvedSym rs; rs.scope = paramIsRef[i] ? VarScope::RefParam : VarScope::Local;
             assertNode->addData(readVariable(params[i].lexeme, rs));
-            
+
             uint32_t paramNameIdx = currentFunction->chunk.addConstant(Value(params[i].lexeme));
-            
+
             assertNode->payload1 = static_cast<uint32_t>(i);
             assertNode->payload2 = paramNameIdx;
-            
+
             currentSeq = assertNode;
         }
     }
@@ -3774,26 +3774,26 @@ void IRBuilder::visitLambdaExpr(LambdaExpr* expr) {
 
         auto fnDef = std::make_shared<CompiledFunction>();
         fnDef->name = expr->name.empty() ? "lambda" : expr->name;
-        
+
         IRGraph fnGraph;
         IRBuilder fnBuilder(&fnGraph, compiledFunctions, this, fnDef.get(), exprSymbols, patternSymbols, deleteSyms);
         fnBuilder.allowInternalNames = this->allowInternalNames;
         fnBuilder.allowPrivateAccess = this->allowPrivateAccess;
-        
+
         fnBuilder.currentReturnTypeHint = expr->returnType;
         fnBuilder.buildFunctionParams(expr->params, expr->defaultExprs, expr->restName, expr->paramIsRef, expr->paramIsConst, expr->paramTypes,
             expr->kwargParams, expr->kwargIsRef, expr->kwargIsConst, expr->kwargDefaultExprs, expr->kwargTypes, expr->kwargsName);
-        
+
         fnBuilder.build(expr->body.get());
-        
+
         if (g_showIR) fnGraph.print("Lambda Unoptimized");
-        
+
         IROptimizer::optimize(&fnGraph);
         if (g_showIR) fnGraph.print("Lambda Optimized");
-        
+
         RegisterAllocator::allocate(&fnGraph);
         if (g_showIR) fnGraph.print("Lambda Allocated");
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 IRNode* localNode = target.localNode;
@@ -3804,16 +3804,16 @@ void IRBuilder::visitLambdaExpr(LambdaExpr* expr) {
                 });
             }
         }
-        
+
         fnDef->localCount = Emitter::emit(&fnGraph, fnDef->chunk);
-        
+
         compiledFunctions->push_back(fnDef);
         expr->fnIdx = static_cast<int>(compiledFunctions->size()) - 1;
 
         IRNode* closureNode = graph->createValueNode(IROp::Closure);
         link(closureNode);
         closureNode->name = std::to_string(expr->fnIdx);
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 closureNode->addData(target.localNode);
@@ -3833,7 +3833,7 @@ void IRBuilder::visitLambdaExpr(LambdaExpr* expr) {
             childFn->returnTypeReg = retTypeNode ? retTypeNode->getResolved()->physicalReg : -1;
         });
         if (retTypeNode) closureNode->addData(retTypeNode);
-        
+
         lastValue = closureNode;
     } else {
         IRNode* closureNode = graph->createValueNode(IROp::Closure);
@@ -3846,20 +3846,20 @@ void IRBuilder::visitLambdaExpr(LambdaExpr* expr) {
 void IRBuilder::visitInvokeExpr(InvokeExpr* expr) {
     expr->callee->accept(*this);
     IRNode* calleeNode = lastValue;
-        
+
     std::vector<IRNode*> argNodes;
     IRCallSignature sig;
-    
+
     int kwArgc = 0;
     for (size_t i = 0; i < expr->arguments.size(); ++i) {
         auto& arg = expr->arguments[i];
         std::string kwName = "";
         Expr* actualArg = arg.get();
-        
+
         if (auto* kwArg = dynamic_cast<KeywordArgExpr*>(arg.get())) {
             kwName = kwArg->name.lexeme;
             actualArg = kwArg->value.get();
-            
+
             IRNode* nameNode = graph->createConstant(Value(kwName));
             link(nameNode);
             argNodes.push_back(nameNode);
@@ -3879,7 +3879,7 @@ void IRBuilder::visitInvokeExpr(InvokeExpr* expr) {
                 actualArg = spread->value.get();
             }
         }
-        
+
         if (auto* var = dynamic_cast<Variable*>(actualArg)) {
             std::string name = var->name.lexeme;
             auto argVarIt = exprSymbols->find(var);
@@ -3908,7 +3908,7 @@ void IRBuilder::visitInvokeExpr(InvokeExpr* expr) {
                         ResolvedSym rs = varIt != exprSymbols->end() ? varIt->second : ResolvedSym{};
                         upvalIdx = resolveUpvalue(name, rs.scope == VarScope::CapturedState);
                     }
-                    
+
                     if (upvalIdx != -1) {
                         sig.refs.push_back({static_cast<uint8_t>(i), 3, name, upvalIdx, nullptr, kwName, argSym.isConst});
                     } else {
@@ -3920,7 +3920,7 @@ void IRBuilder::visitInvokeExpr(InvokeExpr* expr) {
         actualArg->accept(*this);
         argNodes.push_back(lastValue);
     }
-    
+
     if (!sig.refs.empty()) {
         graph->callSignatures.push_back(sig);
         IRNode* passRefsNode = graph->createNode(IROp::PassRefs);
@@ -3931,14 +3931,14 @@ void IRBuilder::visitInvokeExpr(InvokeExpr* expr) {
         }
         currentSeq = passRefsNode;
     }
-        
+
     IRNode* invokeNode = graph->createValueNode(IROp::Call);
     link(invokeNode);
     invokeNode->addData(calleeNode);
     for (auto* arg : argNodes) invokeNode->addData(arg);
     invokeNode->payload1 = static_cast<uint32_t>(argNodes.size());
     invokeNode->payload2 = static_cast<uint32_t>(kwArgc);
-        
+
     currentSeq = invokeNode;
     lastValue = invokeNode;
 }
@@ -3949,18 +3949,18 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
     IRNode* iterNode = graph->createValueNode(IROp::IterInit);
     link(iterNode);
     iterNode->addData(lastValue);
-    
+
     auto isDestructPattern = [](Pattern* p) {
         while (auto* dp = dynamic_cast<DefaultPattern*>(p)) p = dp->inner.get();
         return dynamic_cast<ListPattern*>(p) != nullptr || dynamic_cast<MatrixPattern*>(p) != nullptr;
     };
     iterNode->payload1 = isDestructPattern(expr->pattern.get()) ? 1 : 0;
-    
+
     currentSeq = iterNode;
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::unordered_map<std::string, IRNode*>> loopPhisStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -3973,48 +3973,48 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* breakMerge = createCFGNode(IROp::Merge);
     IRNode* continueMerge = createCFGNode(IROp::Merge);
     loopStack.push_back({loopNode, loopPhisStack, breakMerge, {}, continueMerge, {}, activeTryCount, expr->label, {}, {}});
-    
+
     IRNode* nextNode = graph->createValueNode(IROp::IterNext);
     link(nextNode);
     nextNode->addData(iterNode);
     currentSeq = nextNode;
-    
+
     IRNode* isUninitNode = graph->createValueNode(IROp::IsUninit);
     link(isUninitNode);
     isUninitNode->addData(nextNode);
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(isUninitNode);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
     breakMerge->addData(ifTrue);
     loopStack.back().breakEnvs.push_back(envStack);
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
     currentSeq = ifFalse;
-    
+
     auto envBeforeBody = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
     ScopeModifier mod = expr->isLocal ? ScopeModifier::Local : ScopeModifier::None;
     buildPatternMatch(expr->pattern.get(), nextNode, failMerge, mod, expr->isConst, true, true);
-    
+
     bool prevDiscardBlockValue = discardBlockValue;
     discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
     expr->body->accept(*this);
     discardBlockValue = prevDiscardBlockValue;
-    
+
     continueMerge->addData(currentSeq);
     loopStack.back().continueEnvs.push_back(envStack);
-    
+
     currentSeq = continueMerge;
-    
+
     auto& continueEnvs = loopStack.back().continueEnvs;
     for (size_t i = 0; i < envStack.size(); ++i) {
         for (const auto& pair : envStack[i]) {
@@ -4028,7 +4028,7 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
             envStack[i][name] = phi;
         }
     }
-    
+
     loopNode->addData(currentSeq);
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
@@ -4036,14 +4036,14 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
             pair.second->addData(readVariable(pair.first, rs));
         }
     }
-    
+
     if (!failMerge->dataInputs.empty()) {
         breakMerge->addData(failMerge);
         loopStack.back().breakEnvs.push_back(envBeforeBody);
     }
-    
+
     currentSeq = breakMerge;
-    
+
     auto& breakEnvs = loopStack.back().breakEnvs;
     std::vector<std::unordered_map<std::string, IRNode*>> exitEnvStack(envStack.size());
     for (size_t i = 0; i < envStack.size(); ++i) {
@@ -4058,7 +4058,7 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
             exitEnvStack[i][name] = phi;
         }
     }
-    
+
     {
         auto& finishedLoop = loopStack.back();
         if (!finishedLoop.breakValues.empty()) {
@@ -4083,7 +4083,7 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
     }
 
     loopStack.pop_back();
-    
+
     envStack = exitEnvStack;
     popScope(); // 离开块级作用域
 }
@@ -4117,7 +4117,7 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
     activeTryCount++;
     expr->tryBody->accept(*this);
     activeTryCount--;
-    
+
     IRNode* tryEnd = createCFGNode(IROp::TryEnd);
     link(tryEnd);
     IRNode* normalControl = tryEnd;
@@ -4126,29 +4126,29 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
 
     // 2. 异常分支（catch 链，复用 match 的分支选择）
     envStack = baseEnv;
-    
+
     IRNode* catchNode = graph->createValueNode(IROp::Catch);
     catchNode->setControl(tryBegin);
     currentSeq = catchNode;
-    
+
     IRNode* errVal = catchNode; // Catch 节点产生异常对象
     IRNode* subjectNode = errVal;
-    
+
     IRNode* endMerge = createCFGNode(IROp::Merge);
     IRNode* catchResultPhi = graph->createValueNode(IROp::Phi);
     catchResultPhi->setControl(endMerge);
-    
+
     IRNode* currentFailControl = currentSeq;
     std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> branchEnvs;
-    
+
     for (auto& branch : expr->catchBranches) {
         currentSeq = currentFailControl;
         envStack = baseEnv;
         pushScope(); // Branch scope
-        
+
         IRNode* branchSuccessMerge = createCFGNode(IROp::Merge);
         IRNode* nextBranchMerge = createCFGNode(IROp::Merge);
-        
+
         std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> patEnvs;
         for (auto& pat : branch.patterns) {
             IRNode* patFailMerge = createCFGNode(IROp::Merge);
@@ -4160,7 +4160,7 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
             envStack = envBefore;
         }
         nextBranchMerge->addData(currentSeq);
-        
+
         if (branch.patterns.size() > 1) {
             size_t branchScope = envStack.size() - 1;
             std::unordered_set<std::string> patVars;
@@ -4179,7 +4179,7 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
         } else if (!patEnvs.empty()) {
             envStack = patEnvs[0];
         }
-        
+
         currentSeq = branchSuccessMerge;
         if (branch.guard) {
             branch.guard->accept(*this);
@@ -4193,16 +4193,16 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
             nextBranchMerge->addData(ifFalse);
             currentSeq = ifTrue;
         }
-        
+
         branch.body->accept(*this);
         endMerge->addData(currentSeq);
         catchResultPhi->addData(lastValue);
-        
+
         popScope();
         branchEnvs.push_back(envStack);
         currentFailControl = nextBranchMerge;
     }
-    
+
     // ★ 所有 catch 分支失败 → Throw errVal（异常向外传播）
     currentSeq = currentFailControl;
     envStack = baseEnv;
@@ -4213,7 +4213,7 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
     recordExitNode(throwNode);
     popScope();
     branchEnvs.push_back(envStack);
-    
+
     // ★ 异常分支内部 env 汇合
     envStack = baseEnv;
     for (size_t i = 0; i < baseEnv.size(); ++i) {
@@ -4235,7 +4235,7 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
             envStack[i][name] = phi;
         }
     }
-    
+
     IRNode* catchControl = endMerge;
     IRNode* catchVal = catchResultPhi;
     auto catchEnv = envStack;
@@ -4309,10 +4309,10 @@ void IRBuilder::visitImportExpr(ImportExpr* expr) {
 
 void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
     graph->currentLine = expr->name.line;
-    
+
     std::unordered_set<std::string> instanceMembers;
     std::unordered_set<std::string> staticMembers;
-    
+
     auto checkRedef = [&](const std::string& name, bool isStatic) {
         if (!allowInternalNames && isReservedInternalName(name)) error("Compile Error: Illegal use of reserved internal name '" + name + "'.");
         if (isStatic) {
@@ -4323,7 +4323,7 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
             instanceMembers.insert(name);
         }
     };
-    
+
     for (auto& p : expr->staticProperties) checkRedef(p.name.lexeme, true);
     for (auto& p : expr->instanceProperties) checkRedef(p.name.lexeme, false);
 
@@ -4363,7 +4363,7 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
     for (auto& p : expr->instanceProperties) {
         if (p.name.lexeme == "init") hasInit = true;
     }
-    
+
     // ★ 字段默认值初始化器：独立于用户 init，用保留名承载。
     // 原因：`<init>` 是按**名字**存进类成员表的，而 trait 组合时成员按名字复制，若字段初始化器
     // 也叫 `<init>`，后组合的 trait（或类自身的 init）会把前一个覆盖掉，导致部分字段默认值
@@ -4409,7 +4409,7 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
     if (!expr->name.lexeme.empty()) classValueNodes[expr->name.lexeme] = classNode;
     classNode->payload1 = expr->isTrait ? 1 : 0;
     currentSeq = classNode;
-        
+
     if (expr->superClassExpr) {
         expr->superClassExpr->accept(*this);
         IRNode* superNode = lastValue;
@@ -4419,7 +4419,7 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
         inheritNode->addData(superNode);
         currentSeq = inheritNode;
     }
-        
+
     pushScope();
     declareVariable("<class>", classNode);
     currentLocalVars.insert("<class>");
@@ -4429,28 +4429,28 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
         currentLocalVars.insert(expr->name.lexeme);
         currentConstVars.insert(expr->name.lexeme);
     }
-        
+
     for (auto& p : expr->instanceProperties) {
         if (auto* lambda = dynamic_cast<LambdaExpr*>(p.value.get())) {
             // 仅 <fieldinit> 负责字段默认值；用户 init 只写用户逻辑（字段此时已就绪）
             bool isInit = (p.name.lexeme == JC2_FIELD_INIT_NAME);
-            
+
             if (isInit) {
                 this->isInitMethod = true;
                 this->instancePropertiesToInit = &fieldsToInit;
             }
-            
+
             bool savedPrivateAccess = allowPrivateAccess;
             allowPrivateAccess = true;
             lambda->accept(*this);
             allowPrivateAccess = savedPrivateAccess;
             IRNode* closureNode = lastValue;
-            
+
             if (isInit) {
                 this->isInitMethod = false;
                 this->instancePropertiesToInit = nullptr;
             }
-            
+
             IROp methodOp = IROp::Method;
             if (p.isLocal && p.isConst) methodOp = IROp::MethodPrivateConst;
             else if (p.isLocal) methodOp = IROp::MethodPrivate;
@@ -4530,7 +4530,7 @@ void IRBuilder::visitClassDefExpr(ClassDefExpr* expr) {
         freezeNode->addData(classNode);
         currentSeq = freezeNode;
     }
-        
+
     popScope();
     classStack.pop_back();
     lastValue = classNode;
@@ -4603,17 +4603,17 @@ static Value evaluateConstantExpr(Expr* expr) {
 
 void IRBuilder::visitEnumDefExpr(EnumDefExpr* expr) {
     graph->currentLine = expr->name.line;
-    
+
     ObjNamespace* ns = GcHeap::get().allocate<ObjNamespace>();
     Value nsVal(ns);
     GcValueGuard nsGuard(nsVal);
-    
+
     ns->name = expr->name.lexeme;
-    
+
     Value currentValue = Value::fromInt32(0);
     GcValueGuard cvGuard(currentValue);
     bool isIntEnum = true;
-    
+
     for (auto& member : expr->members) {
         if (member.second) {
             try {
@@ -4627,24 +4627,24 @@ void IRBuilder::visitEnumDefExpr(EnumDefExpr* expr) {
                 error(member.first.line, "CompileError: Cannot auto-increment enum value after a non-integer value.");
             }
         }
-        
+
         ObjUpVal* upval = GcHeap::get().allocate<ObjUpVal>();
         upval->closed = currentValue;
         upval->location = &upval->closed;
-        
+
         NamespaceField field;
         field.upval = upval;
         field.isConst = true;
-        
+
         ns->fields[member.first.lexeme] = field;
-        
+
         if (isIntEnum) {
             currentValue = currentValue + Value::fromInt32(1);
         }
     }
-    
+
     ns->is_frozen = true;
-    
+
     IRNode* node = graph->createConstant(nsVal);
     link(node);
     lastValue = node;
@@ -4652,7 +4652,7 @@ void IRBuilder::visitEnumDefExpr(EnumDefExpr* expr) {
 
 void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
     graph->currentLine = expr->name.line;
-    
+
     int prevNamespaceDepth = namespaceScopeDepth;
     namespaceScopeDepth = static_cast<int>(envStack.size());
     pushScope();
@@ -4665,7 +4665,7 @@ void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
     currentLocalVars.clear();
     currentConstVars.clear();
     namespaceMemberScopes.emplace_back();
-    
+
     declareVariable("<namespace>", nsBegin);
     currentLocalVars.insert("<namespace>");
     currentConstVars.insert("<namespace>");
@@ -4674,7 +4674,7 @@ void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
         currentLocalVars.insert(expr->name.lexeme);
         currentConstVars.insert(expr->name.lexeme);
     }
-    
+
     if (auto* block = dynamic_cast<Block*>(expr->body.get())) {
         hoistBlock(block);
         for (auto& stmt : block->statements) {
@@ -4683,11 +4683,11 @@ void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
     } else {
         expr->body->accept(*this);
     }
-    
+
     std::vector<std::string> fieldKeys;
     std::vector<IRNode*> fieldNodes;
     std::vector<bool> fieldConsts;
-    
+
     // 1) 普通字段来自当前 namespace 作用域的 env，排除显式 local。
     std::unordered_set<std::string> collected;
     for (const auto& [k, v] : envStack.back()) {
@@ -4729,38 +4729,38 @@ void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
     namespaceMemberScopes.pop_back();
     popScope();
     namespaceScopeDepth = prevNamespaceDepth;
-    
+
     IRNode* nsNode = graph->createValueNode(IROp::BuildNamespace);
     link(nsNode);
     nsNode->name = expr->name.lexeme;
-    
+
     for (size_t i = 0; i < fieldKeys.size(); ++i) {
         IRNode* keyNode = graph->createConstant(Value(fieldKeys[i]));
         link(keyNode);
         nsNode->addData(keyNode);
-        
+
         IRNode* slotNode = graph->createConstant(Value(0.0));
         link(slotNode);
         nsNode->addData(slotNode);
-        
+
         IRNode* targetNode = fieldNodes[i];
         this->graph->postAllocCallbacks.push_back([slotNode, targetNode]() {
             slotNode->constVal = Value(static_cast<double>(targetNode->getResolved()->physicalReg));
         });
-        
+
         IRNode* constNode = graph->createConstant(Value(fieldConsts[i]));
         link(constNode);
         nsNode->addData(constNode);
     }
-    
+
     for (size_t i = 0; i < fieldNodes.size(); ++i) {
         nsNode->addData(fieldNodes[i]);
     }
-    
+
     nsNode->payload1 = static_cast<uint32_t>(fieldKeys.size());
     nsNode->dataInputs.insert(nsNode->dataInputs.begin(), nsBegin);
     currentSeq = nsNode;
-    
+
     lastValue = nsNode;
     if (!namespaceMemberScopes.empty() && !expr->name.lexeme.empty() &&
         !expr->isLocalBinding && expr->bindsVariable) {
@@ -4769,7 +4769,7 @@ void IRBuilder::visitNamespaceDecl(NamespaceDecl* expr) {
     currentLocalVars = std::move(savedLocalVars);
     currentConstVars = std::move(savedConstVars);
 }
-    
+
 void IRBuilder::visitDotAccess(DotAccess* expr) {
     graph->currentLine = expr->field.line;
     if (!allowInternalNames && isReservedInternalName(expr->field.lexeme)) {
@@ -4797,7 +4797,7 @@ void IRBuilder::visitDotAccess(DotAccess* expr) {
 
         IRNode* selfNode = graph->createValueNode(IROp::GetSelf);
         link(selfNode);
-        
+
         IRNode* node = graph->createValueNode(IROp::GetSuper);
         link(node);
         node->addData(selfNode);
@@ -4806,7 +4806,7 @@ void IRBuilder::visitDotAccess(DotAccess* expr) {
         lastValue = node;
         return;
     }
-    
+
     // 顶层 const enum：G.A 直接折成常量，绕开 GetGlobal + GetProperty
     if (auto* gv = dynamic_cast<Variable*>(expr->object.get())) {
         auto sit = exprSymbols->find(gv);
@@ -4837,7 +4837,7 @@ void IRBuilder::visitDotAccess(DotAccess* expr) {
             return;
         }
     }
-        
+
     IROp op = IROp::GetProperty;
     if (!classStack.empty()) {
         bool isSelf = dynamic_cast<SelfExpr*>(expr->object.get()) != nullptr;
@@ -4869,14 +4869,14 @@ void IRBuilder::visitDotAssign(DotAssign* expr) {
     }
     expr->object->accept(*this);
     IRNode* objNode = lastValue;
-        
+
     expr->value->accept(*this);
     IRNode* valNode = lastValue;
-        
+
     if (valNode->op == IROp::Class || valNode->op == IROp::BuildNamespace) {
         if (valNode->name.empty()) valNode->name = expr->field.lexeme;
     }
-        
+
     IROp op = IROp::SetProperty;
     if (!classStack.empty()) {
         bool isSelf = dynamic_cast<SelfExpr*>(expr->object.get()) != nullptr;
@@ -4921,7 +4921,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
     }
     std::string methodName = expr->method.lexeme;
     bool isSuper = dynamic_cast<SuperExpr*>(expr->object.get()) != nullptr;
-    
+
     if (isSuper) {
         if (methodName == "init" || methodName == "finalize") {
             if (!currentFunction || currentFunction->name != methodName) {
@@ -4949,20 +4949,20 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
         expr->object->accept(*this);
         objNode = lastValue;
     }
-        
+
     std::vector<IRNode*> argNodes;
     IRCallSignature sig;
-    
+
     int kwArgc = 0;
     for (size_t i = 0; i < expr->arguments.size(); ++i) {
         auto& arg = expr->arguments[i];
         std::string kwName = "";
         Expr* actualArg = arg.get();
-        
+
         if (auto* kwArg = dynamic_cast<KeywordArgExpr*>(arg.get())) {
             kwName = kwArg->name.lexeme;
             actualArg = kwArg->value.get();
-            
+
             IRNode* nameNode = graph->createConstant(Value(kwName));
             link(nameNode);
             argNodes.push_back(nameNode);
@@ -4982,7 +4982,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
                 actualArg = spread->value.get();
             }
         }
-        
+
         if (auto* var = dynamic_cast<Variable*>(actualArg)) {
             std::string name = var->name.lexeme;
             auto argVarIt = exprSymbols->find(var);
@@ -5011,7 +5011,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
                         ResolvedSym rs = varIt != exprSymbols->end() ? varIt->second : ResolvedSym{};
                         upvalIdx = resolveUpvalue(name, rs.scope == VarScope::CapturedState);
                     }
-                    
+
                     if (upvalIdx != -1) {
                         sig.refs.push_back({static_cast<uint8_t>(i), 3, name, upvalIdx, nullptr, kwName, argSym.isConst});
                     } else {
@@ -5023,7 +5023,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
         actualArg->accept(*this);
         argNodes.push_back(lastValue);
     }
-    
+
     if (!sig.refs.empty()) {
         graph->callSignatures.push_back(sig);
         IRNode* passRefsNode = graph->createNode(IROp::PassRefs);
@@ -5034,10 +5034,10 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
         }
         currentSeq = passRefsNode;
     }
-        
+
     bool hasFallback = false;
     IRNode* fallbackNode = nullptr;
-    
+
     if (!isSuper) {
         std::string name = methodName;
         if (refParams.count(name)) {
@@ -5064,7 +5064,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
                     // Fallback is always a normal upvalue, not a captured state
                     upvalIdx = resolveUpvalue(name, false);
                 }
-                
+
                 if (upvalIdx != -1) {
                     hasFallback = true;
                     ResolvedSym rs; rs.scope = VarScope::Upvalue;
@@ -5108,7 +5108,7 @@ void IRBuilder::visitMethodCallExpr(MethodCallExpr* expr) {
     invokeNode->payload1 = static_cast<uint32_t>(argNodes.size());
     invokeNode->payload2 = static_cast<uint32_t>(kwArgc);
     invokeNode->name = methodName;
-        
+
     currentSeq = invokeNode;
     lastValue = invokeNode;
 }
@@ -5440,7 +5440,7 @@ void IRBuilder::visitFStringExpr(FStringExpr* expr) {
         }
         expr->exprs[i]->accept(*this);
         IRNode* exprVal = lastValue;
-            
+
         if (!expr->formatSpecs[i].empty()) {
             IRNode* specNode = graph->createConstant(Value(expr->formatSpecs[i]));
             link(specNode);
@@ -5463,45 +5463,45 @@ void IRBuilder::visitFStringExpr(FStringExpr* expr) {
         link(litNode);
         parts.push_back(litNode);
     }
-        
+
     IRNode* concatNode = graph->createValueNode(IROp::ConcatStrings);
     link(concatNode);
     for (auto* p : parts) concatNode->addData(p);
     concatNode->payload1 = static_cast<uint32_t>(parts.size());
-        
+
     currentSeq = concatNode;
     lastValue = concatNode;
 }
 
 void IRBuilder::visitMatrixCompExpr(MatrixCompExpr* expr) {
     pushScope(); // Scope for comprehension
-    
+
     IRNode* accNode = graph->createValueNode(IROp::MatrixCompInit);
     link(accNode);
     currentSeq = accNode;
-    
+
     buildCompClause(expr, 0, accNode, IROp::MatrixCompAppend);
-    
+
     IRNode* endNode = graph->createValueNode(IROp::MatrixCompEnd);
     link(endNode);
     endNode->addData(accNode);
     currentSeq = endNode;
     lastValue = endNode;
-    
+
     popScope();
 }
 
 void IRBuilder::visitListCompExpr(ListCompExpr* expr) {
     pushScope(); // Scope for comprehension
-    
+
     IRNode* listNode = graph->createValueNode(IROp::ListInit);
     link(listNode);
     currentSeq = listNode;
-    
+
     buildCompClause(expr, 0, listNode, IROp::ListAppend);
-    
+
     lastValue = listNode;
-    
+
     popScope();
 }
 
@@ -5516,23 +5516,23 @@ void IRBuilder::buildSetCompClause(SetCompExpr* expr, size_t clauseIdx, IRNode* 
         currentSeq = appendNode;
         return;
     }
-    
+
     auto& clause = expr->clauses[clauseIdx];
     clause.iterable->accept(*this);
     IRNode* iterNode = graph->createValueNode(IROp::IterInit);
     link(iterNode);
     iterNode->addData(lastValue);
-    
+
     auto isDestructPattern = [](Pattern* p) {
         while (auto* dp = dynamic_cast<DefaultPattern*>(p)) p = dp->inner.get();
         return dynamic_cast<ListPattern*>(p) != nullptr || dynamic_cast<MatrixPattern*>(p) != nullptr;
     };
     iterNode->payload1 = isDestructPattern(clause.pattern.get()) ? 1 : 0;
     currentSeq = iterNode;
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::tuple<std::string, ScopeModifier, bool, Pattern*>> compVars;
     collectPatternVars(clause.pattern.get(), compVars);
     std::unordered_set<std::string> compShadows;
@@ -5556,35 +5556,35 @@ void IRBuilder::buildSetCompClause(SetCompExpr* expr, size_t clauseIdx, IRNode* 
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* exitControl = createCFGNode(IROp::Merge);
 
     IRNode* nextNode = graph->createValueNode(IROp::IterNext);
     link(nextNode);
     nextNode->addData(iterNode);
     currentSeq = nextNode;
-    
+
     IRNode* isUninitNode = graph->createValueNode(IROp::IsUninit);
     link(isUninitNode);
     isUninitNode->addData(nextNode);
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(isUninitNode);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
     exitControl->addData(ifTrue);
     auto exitEnvStack = envStack;
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
     currentSeq = ifFalse;
-    
+
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
     buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
-    
+
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
     for (auto& cond : clause.conditions) {
@@ -5592,23 +5592,23 @@ void IRBuilder::buildSetCompClause(SetCompExpr* expr, size_t clauseIdx, IRNode* 
         IRNode* condIfNode = createCFGNode(IROp::If);
         link(condIfNode);
         condIfNode->addData(lastValue);
-        
+
         IRNode* condIfTrue = createCFGNode(IROp::IfTrue);
         condIfTrue->setControl(condIfNode);
-        
+
         IRNode* condIfFalse = createCFGNode(IROp::IfFalse);
         condIfFalse->setControl(condIfNode);
         condFailMerge->addData(condIfFalse);
-        
+
         currentSeq = condIfTrue;
     }
-    
+
     buildSetCompClause(expr, clauseIdx + 1, setNode);
-    
+
     loopNode->addData(currentSeq);
     if (!condFailMerge->dataInputs.empty()) loopNode->addData(condFailMerge);
     if (!failMerge->dataInputs.empty()) loopNode->addData(failMerge);
-    
+
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
             if (compShadows.count(pair.first) && i + 1 < loopPhisStack.size()) continue;
@@ -5622,20 +5622,20 @@ void IRBuilder::buildSetCompClause(SetCompExpr* expr, size_t clauseIdx, IRNode* 
             }
         }
     }
-    
+
     envStack = exitEnvStack;
     currentSeq = exitControl;
 }
 
 void IRBuilder::visitSetCompExpr(SetCompExpr* expr) {
     pushScope();
-    
+
     IRNode* setNode = graph->createValueNode(IROp::SetInit);
     link(setNode);
     currentSeq = setNode;
-    
+
     buildSetCompClause(expr, 0, setNode);
-    
+
     lastValue = setNode;
     popScope();
 }
@@ -5654,23 +5654,23 @@ void IRBuilder::buildDictCompClause(DictCompExpr* expr, size_t clauseIdx, IRNode
         currentSeq = appendNode;
         return;
     }
-    
+
     auto& clause = expr->clauses[clauseIdx];
     clause.iterable->accept(*this);
     IRNode* iterNode = graph->createValueNode(IROp::IterInit);
     link(iterNode);
     iterNode->addData(lastValue);
-    
+
     auto isDestructPattern = [](Pattern* p) {
         while (auto* dp = dynamic_cast<DefaultPattern*>(p)) p = dp->inner.get();
         return dynamic_cast<ListPattern*>(p) != nullptr || dynamic_cast<MatrixPattern*>(p) != nullptr;
     };
     iterNode->payload1 = isDestructPattern(clause.pattern.get()) ? 1 : 0;
     currentSeq = iterNode;
-    
+
     IRNode* loopNode = createCFGNode(IROp::Loop);
     loopNode->addData(currentSeq);
-    
+
     std::vector<std::tuple<std::string, ScopeModifier, bool, Pattern*>> compVars;
     collectPatternVars(clause.pattern.get(), compVars);
     std::unordered_set<std::string> compShadows;
@@ -5694,35 +5694,35 @@ void IRBuilder::buildDictCompClause(DictCompExpr* expr, size_t clauseIdx, IRNode
     }
     envStack = loopPhisStack;
     currentSeq = loopNode;
-    
+
     IRNode* exitControl = createCFGNode(IROp::Merge);
 
     IRNode* nextNode = graph->createValueNode(IROp::IterNext);
     link(nextNode);
     nextNode->addData(iterNode);
     currentSeq = nextNode;
-    
+
     IRNode* isUninitNode = graph->createValueNode(IROp::IsUninit);
     link(isUninitNode);
     isUninitNode->addData(nextNode);
-    
+
     IRNode* ifNode = createCFGNode(IROp::If);
     link(ifNode);
     ifNode->addData(isUninitNode);
-    
+
     IRNode* ifTrue = createCFGNode(IROp::IfTrue);
     ifTrue->setControl(ifNode);
     exitControl->addData(ifTrue);
     auto exitEnvStack = envStack;
-    
+
     IRNode* ifFalse = createCFGNode(IROp::IfFalse);
     ifFalse->setControl(ifNode);
     currentSeq = ifFalse;
-    
+
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
     buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
-    
+
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
     for (auto& cond : clause.conditions) {
@@ -5730,23 +5730,23 @@ void IRBuilder::buildDictCompClause(DictCompExpr* expr, size_t clauseIdx, IRNode
         IRNode* condIfNode = createCFGNode(IROp::If);
         link(condIfNode);
         condIfNode->addData(lastValue);
-        
+
         IRNode* condIfTrue = createCFGNode(IROp::IfTrue);
         condIfTrue->setControl(condIfNode);
-        
+
         IRNode* condIfFalse = createCFGNode(IROp::IfFalse);
         condIfFalse->setControl(condIfNode);
         condFailMerge->addData(condIfFalse);
-        
+
         currentSeq = condIfTrue;
     }
-    
+
     buildDictCompClause(expr, clauseIdx + 1, dictNode);
-    
+
     loopNode->addData(currentSeq);
     if (!condFailMerge->dataInputs.empty()) loopNode->addData(condFailMerge);
     if (!failMerge->dataInputs.empty()) loopNode->addData(failMerge);
-    
+
     for (size_t i = 0; i < loopPhisStack.size(); ++i) {
         for (auto& pair : loopPhisStack[i]) {
             if (compShadows.count(pair.first) && i + 1 < loopPhisStack.size()) continue;
@@ -5760,24 +5760,24 @@ void IRBuilder::buildDictCompClause(DictCompExpr* expr, size_t clauseIdx, IRNode
             }
         }
     }
-    
+
     envStack = exitEnvStack;
     currentSeq = exitControl;
 }
 
 void IRBuilder::visitDictCompExpr(DictCompExpr* expr) {
     pushScope();
-    
+
     IRNode* dictNode = graph->createValueNode(IROp::DictInit);
     link(dictNode);
     currentSeq = dictNode;
-    
+
     buildDictCompClause(expr, 0, dictNode);
-    
+
     lastValue = dictNode;
     popScope();
 }
-    
+
 void IRBuilder::visitDictLiteral(DictLiteral* expr) {
     std::vector<IRNode*> keysAndVals;
     for (auto& pair : expr->entries) {
@@ -5859,11 +5859,11 @@ void IRBuilder::visitSliceExpr(SliceExpr* expr) {
     currentSeq = node;
     lastValue = node;
 }
-    
+
 void IRBuilder::visitSequenceExpr(SequenceExpr* expr) {
     for (size_t i = 0; i < expr->expressions.size(); ++i) {
         expr->expressions[i]->accept(*this);
-        
+
         bool isTerminal = dynamic_cast<ReturnExpr*>(expr->expressions[i].get()) ||
                           dynamic_cast<BreakExpr*>(expr->expressions[i].get()) ||
                           dynamic_cast<ContinueExpr*>(expr->expressions[i].get()) ||
@@ -5914,16 +5914,16 @@ void IRBuilder::visitDeferExpr(DeferExpr* expr) {
     if (compiledFunctions) {
         auto fnDef = std::make_shared<CompiledFunction>();
         fnDef->name = "<defer>";
-        
+
         IRGraph fnGraph;
         IRBuilder fnBuilder(&fnGraph, compiledFunctions, this, fnDef.get(), exprSymbols, patternSymbols, deleteSyms);
-        
+
         fnBuilder.buildFunctionParams({}, {}, "", {}, {}, {});
         fnBuilder.build(expr->body.get());
-        
+
         IROptimizer::optimize(&fnGraph);
         RegisterAllocator::allocate(&fnGraph);
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 IRNode* localNode = target.localNode;
@@ -5934,7 +5934,7 @@ void IRBuilder::visitDeferExpr(DeferExpr* expr) {
                 });
             }
         }
-        
+
         fnDef->localCount = Emitter::emit(&fnGraph, fnDef->chunk);
         compiledFunctions->push_back(fnDef);
         int fnIdx = static_cast<int>(compiledFunctions->size()) - 1;
@@ -5942,18 +5942,18 @@ void IRBuilder::visitDeferExpr(DeferExpr* expr) {
         IRNode* closureNode = graph->createValueNode(IROp::Closure);
         link(closureNode);
         closureNode->name = std::to_string(fnIdx);
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 closureNode->addData(target.localNode);
             }
         }
-        
+
         IRNode* deferNode = graph->createNode(IROp::Defer);
         link(deferNode);
         deferNode->addData(closureNode);
         currentSeq = deferNode;
-        
+
         deferCounts.back()++;
         lastValue = graph->createConstant(Value::none());
         link(lastValue);
@@ -5965,37 +5965,37 @@ void IRBuilder::visitDeferExpr(DeferExpr* expr) {
 void IRBuilder::visitMatchExpr(MatchExpr* expr) {
     expr->subject->accept(*this);
     IRNode* subjectNode = lastValue;
-    
+
     IRNode* endMerge = createCFGNode(IROp::Merge);
     IRNode* resultPhi = graph->createValueNode(IROp::Phi);
     resultPhi->setControl(endMerge);
-    
+
     IRNode* currentFailControl = currentSeq;
     auto baseEnv = envStack;
     std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> branchEnvs;
-    
+
     for (auto& branch : expr->branches) {
         currentSeq = currentFailControl;
         envStack = baseEnv;
         pushScope(); // Scope for branch
-        
+
         IRNode* branchSuccessMerge = createCFGNode(IROp::Merge);
         IRNode* nextBranchMerge = createCFGNode(IROp::Merge);
-        
+
         std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> patEnvs;
         for (auto& pat : branch.patterns) {
             IRNode* patFailMerge = createCFGNode(IROp::Merge);
-            
+
             auto envBefore = envStack;
             buildPatternMatch(pat.get(), subjectNode, patFailMerge, ScopeModifier::Local, false, false);
-            
+
             patEnvs.push_back(envStack);
             branchSuccessMerge->addData(currentSeq);
             currentSeq = patFailMerge;
             envStack = envBefore;
         }
         nextBranchMerge->addData(currentSeq);
-        
+
         if (branch.patterns.size() > 1) {
             // 多 pattern（or-pattern）：同名变量的绑定可能来自不同 IR 节点，需 phi 合并
             size_t branchScope = envStack.size() - 1;
@@ -6015,33 +6015,33 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
         } else if (!patEnvs.empty()) {
             envStack = patEnvs[0];
         }
-        
+
         currentSeq = branchSuccessMerge;
         if (branch.guard) {
             branch.guard->accept(*this);
             IRNode* ifNode = createCFGNode(IROp::If);
             link(ifNode);
             ifNode->addData(lastValue);
-            
+
             IRNode* ifTrue = createCFGNode(IROp::IfTrue);
             ifTrue->setControl(ifNode);
-            
+
             IRNode* ifFalse = createCFGNode(IROp::IfFalse);
             ifFalse->setControl(ifNode);
             nextBranchMerge->addData(ifFalse);
-            
+
             currentSeq = ifTrue;
         }
-        
+
         branch.body->accept(*this);
         endMerge->addData(currentSeq);
         resultPhi->addData(lastValue);
-        
+
         popScope();
         branchEnvs.push_back(envStack);
         currentFailControl = nextBranchMerge;
     }
-    
+
     currentSeq = currentFailControl;
     envStack = baseEnv;
     pushScope();
@@ -6050,17 +6050,17 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
     link(strNode);
     strNode->addData(subjectNode);
     currentSeq = strNode;
-    
+
     IRNode* prefixNode = graph->createConstant(Value("match: no branch matched for value "));
     link(prefixNode);
-    
+
     IRNode* concatNode = graph->createValueNode(IROp::ConcatStrings);
     link(concatNode);
     concatNode->addData(prefixNode);
     concatNode->addData(strNode);
     concatNode->payload1 = 2;
     currentSeq = concatNode;
-    
+
     IRNode* throwNode = createCFGNode(IROp::ThrowTyped);
     link(throwNode);
     throwNode->addData(concatNode);
@@ -6070,7 +6070,7 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
     recordExitNode(throwNode);
     popScope();
     branchEnvs.push_back(envStack); // Fallback branch environment
-    
+
     envStack = baseEnv;
     for (size_t i = 0; i < baseEnv.size(); ++i) {
         std::unordered_set<std::string> modifiedVars;
@@ -6091,7 +6091,7 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
             envStack[i][name] = phi;
         }
     }
-    
+
     currentSeq = endMerge;
     lastValue = resultPhi;
 }

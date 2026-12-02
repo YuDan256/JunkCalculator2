@@ -62,9 +62,9 @@ std::string ObjTask::describe() const {
     else if (s->started) status = "SUSPENDED";
 
     std::string out = "<task";
-    if (!s->label.empty()) {
+    if (!s->name.empty()) {
         out += " '";
-        for (char ch : s->label) {
+        for (char ch : s->name) {
             if (ch == '\\' || ch == '\'') out += '\\';
             out += ch;
         }
@@ -94,4 +94,3 @@ extern bool g_enableJit;
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
-

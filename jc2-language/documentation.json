@@ -516,7 +516,7 @@
       "signature": "return [expr]"
     },
     "spawn": {
-      "signature": "spawn [:label] expression"
+      "signature": "spawn { block }  |  spawn 'name' { block }  |  spawn name { block }"
     },
     "yield": {
       "signature": "yield [expression]"
@@ -992,11 +992,11 @@
         "job = spawn { yield 1 }; job.cancel(); job.isAlive()"
       ]
     },
-    "label": {
-      "signature": "v.label()",
-      "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
+    "name": {
+      "signature": "v.name()",
+      "desc": "Returns the spawn name, or an empty string when the task is unnamed.",
       "examples": [
-        "job = spawn :worker { return 1 }; job.label()"
+        "job = spawn 'worker' { return 1 }; job.name()"
       ]
     },
     "status": {

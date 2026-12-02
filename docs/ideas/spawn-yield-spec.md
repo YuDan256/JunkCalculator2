@@ -37,7 +37,7 @@ outer() = {
     return 2
 }
 
-job = spawn outer()
+job = spawn { outer() }
 
 job.resume()   // 1
 job.join()     // 2
@@ -46,46 +46,54 @@ job.join()     // 2
 ## 3. spawn 语法
 
 ```text
-spawn expression
-spawn :label expression
+spawn { block }
+spawn 'name' { block }
+spawn name { block }
 ```
 
 示例：
 
 ```jc2
-job = spawn fetch(url)
-job = spawn :fetcher fetch(url)
+job = spawn { fetch(url) }
+job = spawn 'fetcher' { fetch(url) }
 
-job = spawn {
-    ...
-}
-job = spawn :worker {
-    ...
+spawn worker {
+    yield 1
+    return 2
 }
 ```
 
-### 标签
+### 名称
 
-标签写作 `:identifier`：
+字符串名称只设置任务名称，不创建变量：
 
 ```jc2
-spawn :fetcher fetch(url)
-spawn :worker_io { ... }
+job = spawn 'fetcher' { fetch(url) }
 ```
+
+标识符名称建立同名变量绑定，并同时设置任务名称：
+
+```jc2
+spawn fib { fib_gen() }
+// 等价于：
+fib = spawn 'fib' { fib_gen() }
+```
+
+标识符形式支持 `local`、`ref`、`state`、`const` 修饰符。
 
 不接受：
 
 ```jc2
-spawn 'fetcher' fetch(url)     // 旧字符串标签语法
-spawn : fetch(url)             // 缺少标识符
-spawn :1 fetch(url)            // 不是标识符
+spawn fetch(url)          // 缺少块
+spawn :fetcher { ... }    // 旧冒号形式
+spawn 'fetcher'           // 字符串名称缺少块
 ```
 
-标签规则：
+名称规则：
 
 ```text
-必须是标识符
-不创建变量
+字符串形式：只命名，不绑定
+标识符形式：绑定同名变量，并以该名字作为任务名称
 不进入作用域
 不参与遮蔽
 只作为句柄的调试元数据
@@ -142,7 +150,7 @@ job.resume(value)
 job.join()
 job.cancel()
 job.isAlive()
-job.label()
+job.name()
 ```
 
 ### resume
@@ -183,9 +191,9 @@ DONE / FAILED / CANCELLED     -> false
 ### name
 
 ```text
-返回 spawn 标签
-无标签返回 ""
-标签只读，不进入作用域
+返回 spawn 名称
+无名称返回 ""
+名称只读，不进入作用域
 ```
 
 ### 显示与迭代
@@ -196,7 +204,7 @@ DONE / FAILED / CANCELLED     -> false
 <task 'calc' (DONE)>
 ```
 
-标签只用于显示。`task` 可直接用于 `for-in`：
+名称只用于显示。`task` 可直接用于 `for-in`：
 
 ```jc2
 for (step in spawn hanoi(3)) {
@@ -250,7 +258,7 @@ producer() = {
     return x + 1
 }
 
-job = spawn :producer producer()
+job = spawn { producer() }
 
 job.resume(none)   // 1
 job.resume(10)     // 11
@@ -266,7 +274,7 @@ rangeLike(n) = {
     }
 }
 
-job = spawn rangeLike(3)
+job = spawn { rangeLike(3) }
 job.resume()   // 0
 job.resume()   // 1
 job.resume()   // 2
@@ -278,8 +286,8 @@ job.join()     // none
 已实现：
 
 ```text
-spawn 调用/块
-可选字符串/r 字符串标签
+spawn 块
+可选字符串或标识符名称
 task resume/join/cancel/isAlive
 yield 执行体帧栈
 嵌套调用整体挂起

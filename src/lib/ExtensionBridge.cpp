@@ -679,8 +679,8 @@ static const char* host_task_label(JC2_VMContext, JC2_ValueHandle v, size_t* out
     if (out_len) *out_len = 0;
     TaskState* state = task_state_of(v);
     if (!state) return nullptr;
-    if (out_len) *out_len = state->label.size();
-    return state->label.c_str();
+    if (out_len) *out_len = state->name.size();
+    return state->name.c_str();
 }
 
 static JC2_ValueHandle host_task_result(JC2_VMContext, JC2_ValueHandle v) {

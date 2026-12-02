@@ -83,14 +83,14 @@ public:
     Value makeASTNode(const std::string& type, int line, const std::vector<std::pair<std::string, Value>>& props) {
         auto clsVal = VM::activeVM->getBuiltinValue("ASTNode");
         if (!clsVal.isClass()) JC2_THROW(RuntimeError, "ASTNode class not found");
-        
+
         ObjInstance* inst = GcHeap::get().allocate<ObjInstance>();
         GcObjGuard instGuard(inst);
         inst->classDef = static_cast<ObjClass*>(clsVal.asObj());
-        
+
         inst->properties["type"] = {Value(type), false, false};
         inst->properties["line"] = {Value(line), false, false};
-        
+
         for (const auto& p : props) {
             inst->properties[p.first] = {p.second, false, false};
         }
@@ -322,7 +322,7 @@ public:
     void visitSpawnExpr(SpawnExpr* expr) override {
         expr->body->accept(*this);
         result = makeASTNode("SpawnExpr", expr->keyword.line, {
-            {"body", result}, {"label", Value(expr->label)}
+            {"body", result}, {"name", Value(expr->name)}
         });
     }
     void visitIndexAccess(IndexAccess* expr) override {
@@ -442,11 +442,11 @@ public:
         ObjList* params = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard1(params);
         for (auto& p : expr->params) params->vec.push_back(Value(p.lexeme));
-        
+
         ObjList* paramIsRef = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard2(paramIsRef);
         for (bool b : expr->paramIsRef) paramIsRef->vec.push_back(Value(b));
-        
+
         ObjList* paramIsConst = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard3(paramIsConst);
         for (bool b : expr->paramIsConst) paramIsConst->vec.push_back(Value(b));
@@ -454,7 +454,7 @@ public:
         ObjList* kwargParams = GcHeap::get().allocate<ObjList>();
         GcObjGuard guardKw(kwargParams);
         for (auto& p : expr->kwargParams) kwargParams->vec.push_back(Value(p.lexeme));
-        
+
         Value retTypeVal = Value::none();
         if (expr->returnType) {
             expr->returnType->accept(*this);
@@ -463,7 +463,7 @@ public:
         GcValueGuard retGuard(retTypeVal);
 
         expr->body->accept(*this); Value bodyVal = result;
-        
+
         result = makeASTNode("LambdaExpr", 0, {
             {"name", Value(expr->name)},
             {"params", Value(params)},
@@ -504,13 +504,13 @@ public:
             ObjList* pats = GcHeap::get().allocate<ObjList>();
             GcObjGuard patsGuard(pats);
             for (auto& p : b.patterns) pats->vec.push_back(patternToJC2(p.get()));
-            
+
             Value guardVal = Value::none();
             if (b.guard) { b.guard->accept(*this); guardVal = result; }
             GcValueGuard gGuard(guardVal);
-            
+
             b.body->accept(*this); Value bodyVal = result;
-            
+
             Value branchNode = makeASTNode("MatchBranch", 0, {
                 {"patterns", Value(pats)},
                 {"guard", guardVal},
@@ -528,7 +528,7 @@ public:
         Value sup = Value::none();
         if (expr->superClassExpr) { expr->superClassExpr->accept(*this); sup = result; }
         GcValueGuard supGuard(sup);
-        
+
         auto serializeProps = [&](const std::vector<ClassDefExpr::PropertyDef>& properties) {
             ObjList* list = GcHeap::get().allocate<ObjList>();
             for (auto& p : properties) {
@@ -563,7 +563,7 @@ public:
             t->accept(*this);
             traits->vec.push_back(result);
         }
-        
+
         result = makeASTNode("ClassDefExpr", expr->name.line, {
             {"name", Value(expr->name.lexeme)},
             {"superClassExpr", sup},
@@ -724,13 +724,13 @@ public:
             ObjList* pats = GcHeap::get().allocate<ObjList>();
             GcObjGuard patsGuard(pats);
             for (auto& p : b.patterns) pats->vec.push_back(patternToJC2(p.get()));
-            
+
             Value guardVal = Value::none();
             if (b.guard) { b.guard->accept(*this); guardVal = result; }
             GcValueGuard gGuard(guardVal);
-            
+
             b.body->accept(*this); Value bodyVal = result;
-            
+
             Value branchNode = makeASTNode("MatchBranch", 0, {
                 {"patterns", Value(pats)},
                 {"guard", guardVal},
@@ -748,7 +748,7 @@ public:
         ObjList* params = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(params);
         for (auto& p : expr->params) params->vec.push_back(Value(p.lexeme));
-        
+
         expr->body->accept(*this); Value body = result;
         result = makeASTNode("MacroDefExpr", expr->name.line, {
             {"name", Value(expr->name.lexeme)},
@@ -846,7 +846,7 @@ std::unique_ptr<Pattern> jc2ToPattern(const Value& val, MacroExpandFunc expander
         return Value::none();
     };
     std::string type = getProp("type").asString();
-    
+
     auto toAST = [&](const Value& v) { return JC2_to_AST(v, expander, quoteDepth); };
     auto toPat = [&](const Value& v) { return jc2ToPattern(v, expander, quoteDepth); };
 
@@ -907,7 +907,7 @@ std::unique_ptr<Pattern> jc2ToPattern(const Value& val, MacroExpandFunc expander
 
 std::unique_ptr<Expr> JC2_to_AST(const Value& val, MacroExpandFunc expander, int quoteDepth) {
     if (val.isNone()) return nullptr;
-    
+
     auto toAST = [&](const Value& v) { return JC2_to_AST(v, expander, quoteDepth); };
     auto toPat = [&](const Value& v) { return jc2ToPattern(v, expander, quoteDepth); };
 
@@ -924,12 +924,12 @@ std::unique_ptr<Expr> JC2_to_AST(const Value& val, MacroExpandFunc expander, int
     }
 
     if (!val.isInstance()) JC2_THROW(RuntimeError, "Expected ASTNode instance or List of ASTNodes");
-    
+
     auto inst = val.asInstance();
     if (!inst->classDef || inst->classDef->name != "ASTNode") {
         JC2_THROW(RuntimeError, "Expected ASTNode instance or List of ASTNodes");
     }
-    
+
     auto getProp = [&](const std::string& key) -> Value {
         auto it = inst->properties.find(key);
         if (it != inst->properties.end()) {
@@ -1047,7 +1047,7 @@ std::unique_ptr<Expr> JC2_to_AST(const Value& val, MacroExpandFunc expander, int
             toAST(getProp("value")));
     } else if (type == "SpawnExpr") {
         return std::make_unique<SpawnExpr>(Token(TokenType::SPAWN, "spawn", line), toAST(getProp("body")),
-            getProp("label").isString() ? getProp("label").asString() : std::string());
+            getProp("name").isString() ? getProp("name").asString() : std::string());
     } else if (type == "IndexAccess") {
         return std::make_unique<IndexAccess>(toAST(getProp("object")), getExprList(getProp("indices")));
     } else if (type == "IndexAssign") {

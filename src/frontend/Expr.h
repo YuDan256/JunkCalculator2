@@ -167,7 +167,7 @@ struct IncludeExpr;
         ScopeModifier modifier;
         bool isConst;
         std::shared_ptr<Expr> typeHint;  // ★ 类型断言
-        explicit VariablePattern(Token name, ScopeModifier modifier = ScopeModifier::None, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr) 
+        explicit VariablePattern(Token name, ScopeModifier modifier = ScopeModifier::None, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr)
             : name(std::move(name)), modifier(modifier), isConst(isConst), typeHint(std::move(typeHint)) {}
     };
 
@@ -176,7 +176,7 @@ struct IncludeExpr;
         ScopeModifier modifier;
         bool isConst;
         std::shared_ptr<Expr> typeHint;  // ★ 类型断言
-        explicit RestPattern(Token name, ScopeModifier modifier = ScopeModifier::None, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr) 
+        explicit RestPattern(Token name, ScopeModifier modifier = ScopeModifier::None, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr)
             : name(std::move(name)), modifier(modifier), isConst(isConst), typeHint(std::move(typeHint)) {}
     };
 
@@ -360,7 +360,7 @@ struct IncludeExpr;
         Token name;
         bool isConst;
         std::shared_ptr<Expr> typeHint;  // ★ 类型断言（local x: int）
-        explicit LocalDecl(Token name, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr) 
+        explicit LocalDecl(Token name, bool isConst = false, std::shared_ptr<Expr> typeHint = nullptr)
             : name(std::move(name)), isConst(isConst), typeHint(std::move(typeHint)) {}
         void accept(ExprVisitor& visitor) override { visitor.visitLocalDecl(this); }
     };
@@ -487,10 +487,10 @@ struct IncludeExpr;
 
     struct SpawnExpr : public Expr {
         Token keyword;
-        std::string label;
+        std::string name;
         std::unique_ptr<Expr> body;
-        SpawnExpr(Token keyword, std::unique_ptr<Expr> body, std::string label = "")
-            : keyword(std::move(keyword)), label(std::move(label)), body(std::move(body)) {}
+        SpawnExpr(Token keyword, std::unique_ptr<Expr> body, std::string name = "")
+            : keyword(std::move(keyword)), name(std::move(name)), body(std::move(body)) {}
         void accept(ExprVisitor& visitor) override { visitor.visitSpawnExpr(this); }
     };
 
@@ -575,8 +575,8 @@ struct IncludeExpr;
         std::vector<std::shared_ptr<Expr>> defaultExprs;
         std::string restName;             // ★ rest 参数名（空 = 无）
 
-        std::vector<std::shared_ptr<Expr>> paramTypes; // ★ 新增：参数类型约束   
-        std::shared_ptr<Expr> returnType;              // ★ 新增：返回值约束     
+        std::vector<std::shared_ptr<Expr>> paramTypes; // ★ 新增：参数类型约束
+        std::shared_ptr<Expr> returnType;              // ★ 新增：返回值约束
 
         std::vector<Token> kwargParams;                // ★ 仅关键字参数
         std::vector<bool> kwargIsRef;
@@ -807,7 +807,7 @@ struct IncludeExpr;
         std::unique_ptr<Pattern> pattern;
         std::shared_ptr<Expr> iterable;
         std::vector<std::shared_ptr<Expr>> conditions;
-        
+
         CompClause(std::unique_ptr<Pattern> pat, std::shared_ptr<Expr> iter)
             : pattern(std::move(pat)), iterable(std::move(iter)) {
         }

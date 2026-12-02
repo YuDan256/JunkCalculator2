@@ -15,6 +15,12 @@ test_log() = {
     assert(abs(ln(exp(1.0)) - 1.0) < 1e-12, "ln(x) failed")
 }
 test_log()
+test_solve_poly() = {
+    roots = math.solvePoly(1, 0, -1)
+    assert(roots.rows() == 2, "solvePoly degree two")
+    assert(abs(roots[0, 0] + 1.0) < 1e-9 || abs(roots[1, 0] + 1.0) < 1e-9, "solvePoly root -1")
+}
+test_solve_poly()
 
 
 test_prob_normal() = {

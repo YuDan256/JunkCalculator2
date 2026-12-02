@@ -940,7 +940,7 @@ int jc2_init(jc2::Module& mod) {
     g_tensorClass->bind_method("__gt__", tensor___gt__, 1, {"other"});
     g_tensorClass->bind_method("__ge__", tensor___ge__, 1, {"other"});
     g_tensorClass->bind_method("__getitem__", tensor___getitem__, 1, {}, "dims");
-    g_tensorClass->bind_method("__setitem__", tensor___setitem__, 2, {}, "dims_and_val");
+    g_tensorClass->bind_method("__setitem__", tensor___setitem__, 2, {}, "args");
     g_tensorClass->bind_method("__len__", tensor___len__, 0);
     g_tensorClass->bind_method("__bool__", tensor___bool__, 0);
     g_tensorClass->bind_method("__abs__", tensor___abs__, 0);

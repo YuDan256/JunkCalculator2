@@ -3774,7 +3774,7 @@
       "  ──────────────────────",
       "    assert(cond)                  Throws if cond is falsy",
       "    assert(cond, \"msg\")           Throws custom message if falsy",
-      "    assert(\"name\", got, expected) Throws detailed mismatch error if got != expected"
+      "    assertEq(name, got, expected) Throws detailed mismatch error if got != expected"
     ],
     "import": [
       "═══ Import (Code Reuse & Native Modules) ═══",
@@ -4524,6 +4524,13 @@
       "desc": "Throws an error if the condition is falsy.",
       "examples": [
         "assert(1 > 0, \"Math is broken\")"
+      ]
+    },
+    "assertEq": {
+      "signature": "assertEq(name, got, expected)",
+      "desc": "Throws an error with the name and both values when got != expected.",
+      "examples": [
+        "assertEq(\"sum\", 1 + 1, 2)"
       ]
     },
     "help": {
@@ -7887,10 +7894,17 @@
       ]
     },
     "symconfig": {
-      "signature": "sys.symconfig([dict_or_default])",
-      "desc": "Gets or sets CAS limits. Pass \"default\" to reset.",
+      "signature": "sys.symconfig()",
+      "desc": "Returns the current CAS limits.",
       "examples": [
-        "import sys; sys.symconfig(\"default\")"
+        "import sys; sys.symconfig()"
+      ]
+    },
+    "setSymConfig": {
+      "signature": "sys.setSymConfig(config)",
+      "desc": "Applies CAS limits from a dict, or resets them with \"default\".",
+      "examples": [
+        "import sys; sys.setSymConfig(\"default\")"
       ]
     },
     "setSymLimit": {
@@ -7990,11 +8004,17 @@
       ]
     },
     "solve": {
-      "signature": "math.solve(a, b, [c, d, e]) / math.solve(f, x0)",
-      "desc": "Solves numerically: with polynomial coefficients it returns all complex roots up to degree 4; with a callable and a starting point it runs Newton method for f(x) = 0. If Newton leaves the function domain or fails, it scans outward for a sign change and bisects. For symbolic equations use cas.solve.",
+      "signature": "math.solve(f, x0)",
+      "desc": "Runs Newton's method for f(x) = 0 from x0. If Newton leaves the function domain or fails, it scans outward for a sign change and bisects. For polynomial roots use math.solvePoly.",
       "examples": [
-        "import cas; import math; math.solve(1, 0, -1)",
-        "import cas; import math; math.solve((x) => x^2 - 4, 3)"
+        "import math; math.solve((x) => x^2 - 4, 3)"
+      ]
+    },
+    "solvePoly": {
+      "signature": "math.solvePoly(a, b, [c, d, e])",
+      "desc": "Returns all complex roots of a polynomial up to degree 4, given coefficients from highest to lowest degree.",
+      "examples": [
+        "import math; math.solvePoly(1, 0, -1)"
       ]
     },
     "factorial": {

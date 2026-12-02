@@ -1,6 +1,7 @@
 import cas
 import random
 import tensor
+import sys
 
 test_global_defaults() = {
     assert(ones(2).rows() == 2 && ones(2).cols() == 2, "ones(2) square")
@@ -47,3 +48,10 @@ test_extension_defaults() = {
     assert(t32.dtype() == "float32" && t32.shape()[0] == 4, "tensor(dtype keyword)")
 }
 test_extension_defaults()
+
+test_symconfig_split() = {
+    cfg = sys.symconfig()
+    assert(cfg["maxDepth"] == 6, "symconfig getter")
+    sys.setSymConfig("default")
+}
+test_symconfig_split()

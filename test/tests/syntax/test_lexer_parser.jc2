@@ -13,7 +13,7 @@ test_token_class() = {
     assert(t.lexeme == "foo", "Token lexeme mismatch")
     assert(t.line == 10, "Token line mismatch")
     assert(t.position == 5, "Token position mismatch")
-    
+
     t.lexeme = "bar"
     assert(t.lexeme == "bar", "Token mutability failed")
 }
@@ -25,7 +25,7 @@ test_basic_syntax_macro() = {
         str_val = stream.tokens().map((t) => t.lexeme).join("")
         return ASTNode("Literal", 0, %{value: str_val, isString: true})
     }
-    
+
     res = @concat_tokens { a b c 1 2 3 }
     assert(res == "abc123", "Basic syntax macro failed to collect and process tokens")
 }
@@ -43,7 +43,7 @@ test_parse_single() = {
         // 重新解析为 AST
         return stream.parse()
     }
-    
+
     res = @change_plus_to_mul { 3 + 4 }
     assert(res == 12, "parse or token manipulation failed")
 }
@@ -71,7 +71,7 @@ test_parse_multi() = {
     syntax inject_two(stream) = {
         return stream.parse()
     }
-    
+
     a = 0
     b = 0
     {
@@ -88,7 +88,7 @@ test_lexer_error_tolerance() = {
         err_count = stream.tokens().countIf((t) => t.type == "ERROR")
         return ASTNode("Literal", 0, %{value: str(err_count), isString: false})
     }
-    
+
     // 反引号 ` 在 JC2 中是非法字符，正常情况下 Lexer 会直接抛出异常。
     // 但在 Token 宏的 {} 内部，它应该被宽容地收集为 ERROR token。
     res = @count_errors { ` }
@@ -112,7 +112,7 @@ test_syntax_macro_errors() = {
         msg = str(e.message)
         assert("Expect expression" in msg || "Parser Error" in msg || "Syntax Error" in msg || "Lexer Error" in msg || "Token Macro Execution Error" in msg, "Wrong error for invalid parse input: " + msg)
     }
-    
+
     try {
         eval("syntax multi_arg(a, b) = { return quote { none } }")
         assert(false, "Should throw when syntax macro has more than one parameter")
@@ -127,7 +127,7 @@ test_fstring() = {
     x = 10
     s = f"Value: {x * 2}"
     assert(s == "Value: 20", "f-string basic failed")
-    
+
     pi_str = f"PI: {math.pi()::.2f}"
     assert(pi_str == "PI: 3.14", "f-string formatting failed")
 }
@@ -136,7 +136,7 @@ test_fstring()
 test_rstring() = {
     s = r"C:\new\folder"
     assert(len(s) == 13, "r-string length failed (should not escape)")
-    
+
     s2 = r"TAG(nested \n \t)TAG"
     assert(len(s2) == 12, "r-string custom delimiter failed")
 }
@@ -154,7 +154,7 @@ test_string_methods()
 test_string_split_join() = {
     parts = "a,b,c".split(",")
     assert(parts == @["a", "b", "c"], "split() failed")
-    
+
     joined = parts.join("-")
     assert(joined == "a-b-c", "join() failed")
 }
@@ -235,7 +235,7 @@ test_try_catch() = {
         1
     }
     assert(res == 1, "try/catch expression failed")
-    
+
     res2 = try {
         42
     } catch (e) {
@@ -290,12 +290,12 @@ test_error_model() = {
 
     caught = false
     try {
-        assert("eq", 1, 2)
+        assertEq("eq", 1, 2)
     } catch (e) {
         caught = true
-        assert(e.type == "RuntimeError", "three-arg assert type")
-        assert("[eq]" in e.message, "three-arg assert label")
-        assert("Expected" in e.message && "Got" in e.message, "three-arg assert detail")
+        assert(e.type == "RuntimeError", "assertEq type")
+        assert("[eq]" in e.message, "assertEq label")
+        assert("Expected" in e.message && "Got" in e.message, "assertEq detail")
     }
     assert(caught, "three-arg assert throws")
 }

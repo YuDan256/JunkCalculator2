@@ -495,9 +495,9 @@ void BuiltinRegistry::registerPolySolver() {
         return safeCallValue(f, { Value(x) }).asFloat();
     };
 
-    regModuleDefault(math_ns, "solve", {"a_or_f", "b_or_x0", "c", "d", "e"}, 3, [evalFunc](const std::vector<Value>& args) -> Value {
-        if (isCallableValue(args[0])) {
-            if (!args[2].isUninit() || !args[3].isUninit() || !args[4].isUninit()) JC2_THROW(MathError, "solve(f, x0) expects exactly 2 arguments.");
+    regModuleDefault(math_ns, "solve", {"f", "x0"}, 0, [evalFunc](const std::vector<Value>& args) -> Value {
+        if (!isCallableValue(args[0])) JC2_THROW(TypeError, "solve() expects a callable f.");
+        {
             Value f = args[0];
             const double x0 = args[1].asFloat();
             double x = x0;
@@ -587,6 +587,9 @@ void BuiltinRegistry::registerPolySolver() {
             if (bracketRoot(root)) return Value(root);
             JC2_THROW(MathError, "Equation solver did not converge.");
         }
+    });
+
+    regModuleDefault(math_ns, "solvePoly", {"a", "b", "c", "d", "e"}, 3, [](const std::vector<Value>& args) -> Value {
         std::vector<Complex> roots;
         if (args[2].isUninit()) roots = Complex::solveDegreeOne(args[0].asComplex(), args[1].asComplex());
         else if (args[3].isUninit()) roots = Complex::solveDegreeTwo(args[0].asComplex(), args[1].asComplex(), args[2].asComplex());

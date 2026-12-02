@@ -63,22 +63,22 @@ using namespace helpers;
 // =================================================================
 void BuiltinRegistry::registerErrorHandling() {
 
-    regDefault("assert", {"cond_or_name", "msg_or_got", "expected"}, 2, [](const std::vector<Value>& args) -> Value {
-        if (args[2].isUninit()) {
-            if (args[1].isUninit()) {
-                if (!args[0].truthy()) JC2_THROW(RuntimeError, "Assertion Failed.");
-                return Value(true);
-            }
-            if (!args[0].truthy()) {
-                std::string msg = "Assertion Failed";
-                if (args[1].isString())
-                    msg += ": " + args[1].asString();
-                else { std::ostringstream oss; oss << args[1]; msg += ": " + oss.str(); }
-                JC2_THROW(RuntimeError, msg);
-            }
+    regDefault("assert", {"condition", "message"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (args[1].isUninit()) {
+            if (!args[0].truthy()) JC2_THROW(RuntimeError, "Assertion Failed.");
             return Value(true);
         }
-        // assert(name, got, expected)
+        if (!args[0].truthy()) {
+            std::string msg = "Assertion Failed";
+            if (args[1].isString())
+                msg += ": " + args[1].asString();
+            else { std::ostringstream oss; oss << args[1]; msg += ": " + oss.str(); }
+            JC2_THROW(RuntimeError, msg);
+        }
+        return Value(true);
+        });
+
+    regDefault("assertEq", {"name", "got", "expected"}, 0, [](const std::vector<Value>& args) -> Value {
         std::string name;
         if (args[0].isString()) name = args[0].asString();
         else { std::ostringstream oss; oss << args[0]; name = oss.str(); }

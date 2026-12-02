@@ -291,22 +291,23 @@ void BuiltinRegistry::registerSystemUtils() {
         return deepCopyExact(args[0]);
         }, "", {}, "", 0, {}, {}, TypeSig::sameAs(0));
 
-    regModuleDefault(sys_ns, "symconfig", {"dict_or_default"}, 1, [](const std::vector<Value>& args) -> Value {
-        if (args[0].isUninit()) {
-            ObjDict* d = GcHeap::get().allocate<ObjDict>();
-            GcObjGuard guard(d);
-            auto setField = [&](const std::string& k, Value v) {
-                Value key(k);
-                d->set(key, v);
-            };
-            setField("maxExpandTerms", Value(BigInt(SymConfig::maxExpandTerms)));
-            setField("maxAstNodes", Value::fromInt32(SymConfig::maxAstNodes));
-            setField("maxIterations", Value::fromInt32(SymConfig::maxIterations));
-            setField("maxDepth", Value::fromInt32(SymConfig::maxDepth));
-            setField("maxEigvecDim", Value::fromInt32(SymConfig::maxEigvecDim));
-            setField("debugIntegration", Value(SymConfig::debugIntegration));
-            return Value(d);
-        }
+    regModule(sys_ns, "symconfig", { 0 }, [](const std::vector<Value>&) -> Value {
+        ObjDict* d = GcHeap::get().allocate<ObjDict>();
+        GcObjGuard guard(d);
+        auto setField = [&](const std::string& k, Value v) {
+            Value key(k);
+            d->set(key, v);
+        };
+        setField("maxExpandTerms", Value(BigInt(SymConfig::maxExpandTerms)));
+        setField("maxAstNodes", Value::fromInt32(SymConfig::maxAstNodes));
+        setField("maxIterations", Value::fromInt32(SymConfig::maxIterations));
+        setField("maxDepth", Value::fromInt32(SymConfig::maxDepth));
+        setField("maxEigvecDim", Value::fromInt32(SymConfig::maxEigvecDim));
+        setField("debugIntegration", Value(SymConfig::debugIntegration));
+        return Value(d);
+        }, {});
+
+    regModuleDefault(sys_ns, "setSymConfig", {"config"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isString() && args[0].asString() == "default") {
             SymConfig::maxExpandTerms = 2000;
             SymConfig::maxAstNodes = 30000;
@@ -317,7 +318,7 @@ void BuiltinRegistry::registerSystemUtils() {
             return Value::none();
         }
         if (!args[0].isObjType(ObjType::DICT)) {
-            JC2_THROW(TypeError, "symconfig() expects a Dict or \"default\".");
+            JC2_THROW(TypeError, "setSymConfig() expects a Dict or \"default\".");
         }
         auto d = static_cast<ObjDict*>(args[0].asObj());
         auto getField = [&](const std::string& k) -> Value* {

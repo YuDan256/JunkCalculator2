@@ -198,6 +198,9 @@
     "assert": {
       "signature": "assert(cond, [msg])"
     },
+    "assertEq": {
+      "signature": "assertEq(name, got, expected)"
+    },
     "help": {
       "signature": "help([topic]) -> string"
     },
@@ -1560,7 +1563,10 @@
       "signature": "sys.sysinfo()"
     },
     "symconfig": {
-      "signature": "sys.symconfig([dict_or_default])"
+      "signature": "sys.symconfig()"
+    },
+    "setSymConfig": {
+      "signature": "sys.setSymConfig(config)"
     },
     "setSymLimit": {
       "signature": "sys.setSymLimit(key, val)"
@@ -1601,7 +1607,10 @@
       "signature": "math.factor(n)"
     },
     "solve": {
-      "signature": "math.solve(a, b, [c, d, e]) / math.solve(f, x0)"
+      "signature": "math.solve(f, x0)"
+    },
+    "solvePoly": {
+      "signature": "math.solvePoly(a, b, [c, d, e])"
     },
     "factorial": {
       "signature": "math.factorial(n)"

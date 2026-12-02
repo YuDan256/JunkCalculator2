@@ -146,6 +146,7 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
 }
 
 void VM::profileFrameStart(CallFrame* frame) {
+    profiler.frameStart(frame);
     if (frame->function) {
         CompiledFunction* fn = const_cast<CompiledFunction*>(frame->function);
         fn->callCount++;
@@ -236,114 +237,6 @@ void VM::profileFrameStart(CallFrame* frame) {
             }
         }
     }
-
-    if (!g_profile) return;
-    frame->startTime = std::chrono::steady_clock::now();
-    frame->childTimeMs = 0.0;
-    frame->instructionCount = 0;
-    frame->profileAccumMs = 0.0;
-}
-
-void VM::profilePauseTaskFrames() {
-    if (!g_profile) return;
-    auto now = std::chrono::steady_clock::now();
-    for (int i = taskRootDepth; i < frameCount; ++i) {
-        CallFrame& f = frames[i];
-        if (!f.function) continue;
-        f.profileAccumMs += std::chrono::duration<double, std::milli>(now - f.startTime).count();
-        f.startTime = now;
-    }
-}
-
-void VM::profileResumeTaskFrames() {
-    if (!g_profile) return;
-    auto now = std::chrono::steady_clock::now();
-    for (int i = taskRootDepth; i < frameCount; ++i) {
-        frames[i].startTime = now;
-    }
-}
-
-void VM::profileDroppedTaskFrames(TaskState* state) {
-    if (!g_profile || !state || state->frames.empty()) return;
-    auto& snapshots = state->frames;
-    // 挂起时每帧已暂停，父帧的 childTimeMs 还未包含子帧活跃时间。
-    for (size_t i = 1; i < snapshots.size(); ++i) {
-        if (snapshots[i].function) {
-            snapshots[i - 1].childTimeMs += snapshots[i].profileAccumMs;
-        }
-    }
-    for (size_t i = 0; i < snapshots.size(); ++i) {
-        auto& snap = snapshots[i];
-        if (!snap.function) continue;
-        std::string fnName = snap.function->name;
-        if (i == 0 && !state->name.empty()) fnName = state->name;
-        double elapsed = snap.profileAccumMs;
-        auto& record = profileData[fnName];
-        record.callCount++;
-        record.totalTimeMs += elapsed;
-        record.selfTimeMs += elapsed - snap.childTimeMs;
-        record.instructionCount += snap.instructionCount;
-    }
-}
-
-void VM::profileBeginRun() {
-    if (!g_profile) return;
-    profileWallStart = std::chrono::steady_clock::now();
-    profileWallStarted = true;
-}
-
-void VM::profileFrameEnd(CallFrame* frame) {
-    if (!g_profile) return;
-    auto endTime = std::chrono::steady_clock::now();
-    double elapsed = frame->profileAccumMs +
-        std::chrono::duration<double, std::milli>(endTime - frame->startTime).count();
-    frame->profileAccumMs = 0.0;
-    std::string fnName = frame->function ? frame->function->name : "<unknown>";
-    if (runningTask && taskRootDepth >= 0 && frame == &frames[taskRootDepth]) {
-        auto* taskState = static_cast<TaskState*>(runningTask->state);
-        if (taskState && !taskState->name.empty()) fnName = taskState->name;
-    }
-    auto& record = profileData[fnName];
-    record.callCount++;
-    record.totalTimeMs += elapsed;
-    record.selfTimeMs += (elapsed - frame->childTimeMs);
-    record.instructionCount += frame->instructionCount;
-    if (frame > &frames[taskRootDepth]) {
-        (frame - 1)->childTimeMs += elapsed;
-    }
-}
-
-void VM::printProfileInfo() {
-    if (!g_profile || (profileData.empty() && !profileWallStarted)) return;
-    std::cout << "\n" << jc::col(jc::Ansi::BRIGHT_CYAN) << "=== Profiler Results ===" << jc::col(jc::Ansi::RESET) << "\n";
-    if (profileWallStarted) {
-        double wallMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - profileWallStart).count();
-        std::cout << "Total wall time: " << std::fixed << std::setprecision(3)
-                  << (wallMs / 1000.0) << " s (" << wallMs << " ms)\n";
-    }
-    std::cout << std::left << std::setw(30) << "Function"
-              << std::right << std::setw(10) << "Calls"
-              << std::setw(15) << "Insts"
-              << std::setw(15) << "Total(ms)"
-              << std::setw(15) << "Self(ms)" << "\n";
-    std::cout << std::string(85, '-') << "\n";
-
-    std::vector<std::pair<std::string, ProfileRecord>> sortedData(profileData.begin(), profileData.end());
-    std::sort(sortedData.begin(), sortedData.end(), [](const auto& a, const auto& b) {
-        return a.second.selfTimeMs > b.second.selfTimeMs;
-    });
-
-    for (const auto& [name, record] : sortedData) {
-        std::string dispName = name;
-        if (dispName.length() > 28) dispName = dispName.substr(0, 25) + "...";
-        std::cout << std::left << std::setw(30) << dispName
-                  << std::right << std::setw(10) << record.callCount
-                  << std::setw(15) << record.instructionCount
-                  << std::setw(15) << std::fixed << std::setprecision(3) << record.totalTimeMs
-                  << std::setw(15) << std::fixed << std::setprecision(3) << record.selfTimeMs << "\n";
-    }
-    std::cout << std::string(85, '-') << "\n";
 }
 
 VM::VM() {

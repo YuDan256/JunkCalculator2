@@ -695,6 +695,7 @@ Value VM::run(int targetFrameDepth) {
                 }
                 if (g_profile) frame->instructionCount++;
                 int op_ip = ip; // ★ 记录当前指令的真实偏移量，用于 Profiling
+                if (g_profile) profiler.onInstruction(frame->function, op_ip);
                 Instruction instruction = code[ip++];
                 OpCode op = static_cast<OpCode>(instruction & 0xFF);
 
@@ -4753,6 +4754,7 @@ Value VM::run(int targetFrameDepth) {
                 }
                 if (runningTask && frameCount > taskRootDepth) {
                     frame->ip = ip;
+                    if (g_profile) profiler.taskYield();
                     suspendTask(runningTask, yielded, a);
                     return yielded;
                 }
@@ -4769,6 +4771,7 @@ Value VM::run(int targetFrameDepth) {
                 auto* task = GcHeap::get().allocate<ObjTask>();
                 auto* state = new TaskState();
                 state->closure = callee.asFunction();
+                if (g_profile) profiler.taskCreated();
                 for (int i = 0; i < state->closure->upvalueCount; ++i) {
                     ObjUpVal* uv = state->closure->upvalues[i];
                     if (uv && uv->isRefBinding && uv->isStackRef) {

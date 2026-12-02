@@ -3,6 +3,8 @@
 #include "vm/internal/VmInternal.h"
 #include "memory/GcHeap.h"
 
+extern bool g_profile;
+
 namespace jc {
 
 void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
@@ -12,6 +14,7 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     }
     auto* state = static_cast<TaskState*>(task->state);
     if (!state) return;
+    auto profileStart = std::chrono::steady_clock::now();
     int root = taskRootDepth;
     int rootBase = frames[root].registerBase;
     profilePauseTaskFrames();
@@ -67,11 +70,16 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     }
     taskYieldValue = yielded;
     taskYielded = true;
+    if (g_profile) {
+        profiler.addSnapshotTime(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - profileStart).count());
+    }
 }
 
 void VM::restoreTaskFrames(ObjTask* task) {
     auto* state = static_cast<TaskState*>(task->state);
     if (!state) return;
+    auto profileStart = std::chrono::steady_clock::now();
     int rootBase = 0;
     if (frameCount > 0) {
         CallFrame* current = &frames[frameCount - 1];
@@ -138,6 +146,10 @@ void VM::restoreTaskFrames(ObjTask* task) {
         else openUpvalues = uv;
     }
     state->refBindings.clear();
+    if (g_profile) {
+        profiler.addRestoreTime(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - profileStart).count());
+    }
     profileResumeTaskFrames();
 }
 
@@ -223,24 +235,28 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     } catch (const ValueException& ex) {
         state->failed = true;
         state->done = true;
+        if (g_profile) profiler.taskFailed();
         state->refBindings.clear();
         state->error = ex.val;
         state->frames.clear();
     } catch (const Jc2Error& ex) {
         state->failed = true;
         state->done = true;
+        if (g_profile) profiler.taskFailed();
         state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
     } catch (const std::exception& ex) {
         state->failed = true;
         state->done = true;
+        if (g_profile) profiler.taskFailed();
         state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
     } catch (...) {
         state->failed = true;
         state->done = true;
+        if (g_profile) profiler.taskFailed();
         state->refBindings.clear();
         state->error = Value("Unknown VM Error");
         state->frames.clear();
@@ -268,6 +284,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         return result;
     }
     state->done = true;
+    if (g_profile && task != mainTaskRef) profiler.taskDone();
     state->result = outcome;
     state->frames.clear();
     state->refBindings.clear();
@@ -280,6 +297,7 @@ void VM::suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int 
     auto* state = static_cast<TaskState*>(task->state);
     auto* targetState = static_cast<TaskState*>(target->state);
     if (!state || !targetState) JC2_THROW(RuntimeError, "Invalid task state.");
+    if (g_profile) profiler.taskSwitch();
     suspendTask(task, Value::none(), -1);
     taskYielded = false;
     taskYieldValue = Value::none();
@@ -305,6 +323,7 @@ Value VM::requestTaskResume(ObjTask* task, Value value) {
     if (state->done) JC2_THROW(RuntimeError, "task has already finished.");
     if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "resume requires a script call site.");
+    if (g_profile) profiler.taskResume();
     suspendTaskForSwitch(runningTask, task, 1, currentCallDest, value);
 }
 
@@ -317,6 +336,7 @@ Value VM::requestTaskJoin(ObjTask* task) {
     if (state->done) return state->result;
     if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "join requires a script call site.");
+    if (g_profile) profiler.taskJoin();
     suspendTaskForSwitch(runningTask, task, 2, currentCallDest, Value::none());
 }
 
@@ -328,6 +348,7 @@ Value VM::requestTaskIterator(ObjTask* task) {
     if (state->done || state->cancelled) return Value::uninit();
     if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "iteration requires a script call site.");
+    if (g_profile) profiler.taskResume();
     suspendTaskForSwitch(runningTask, task, 3, currentCallDest, Value::none());
 }
 
@@ -455,6 +476,7 @@ void VM::cancelTask(ObjTask* task) {
         cs->cancelled = true;
         cs->done = true;
         cs->closure = nullptr;
+        if (g_profile) profiler.taskCancelled();
         profileDroppedTaskFrames(cs);
         cs->frames.clear();
         cs->refBindings.clear();

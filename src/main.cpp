@@ -387,6 +387,7 @@ static void processDirectives(const std::vector<jc::Directive>& directives, cons
 
 // ★ 执行一段任意多行/单行代码的统一接口
 jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool isFile = false) {
+    auto profileCompileStart = std::chrono::steady_clock::now();
     jc::Lexer lexer(code, sourceFile);                       // ★
     auto tokens = lexer.tokenize();
     processDirectives(lexer.directives, sourceFile);
@@ -414,6 +415,11 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
 
     jc::Chunk chunk;
     int localCount = jc::Emitter::emit(&graph, chunk);
+    if (g_profile) {
+        vm.profileAddParseCompile(
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - profileCompileStart).count());
+    }
 
     if (g_showDisasm) {
         for (size_t i = currentFnsSize; i < fns.size(); ++i) {

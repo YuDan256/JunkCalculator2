@@ -5,11 +5,13 @@
 #include "../memory/Value.h"
 #include "VmException.h"
 #include "BuiltinRegistry.h"
+#include "runtime/Profiler.h"
 #include "../frontend/Token.h"
 #include "../jit/backend/ExecutableMemory.h"
 #include <vector>
 #include <deque>
 #include <unordered_map>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -351,15 +353,7 @@ private:
         }
     };
 
-    struct ProfileRecord {
-        int callCount = 0;
-        double totalTimeMs = 0.0;
-        double selfTimeMs = 0.0;
-        uint64_t instructionCount = 0;
-    };
-    std::unordered_map<std::string, ProfileRecord> profileData;
-    std::chrono::time_point<std::chrono::steady_clock> profileWallStart;
-    bool profileWallStarted = false;
+    Profiler profiler;
     void profileFrameStart(CallFrame* frame);
     void profileFrameEnd(CallFrame* frame);
     void profilePauseTaskFrames();
@@ -826,9 +820,11 @@ public:
     CallFrame* getCurrentFrame() { return frameCount > 0 ? &frames[frameCount - 1] : nullptr; }
     Value* getRegisters() { return registers; }
 
-    void printProfileInfo();
-    void profileBeginRun();
-    void clearProfileData() { profileData.clear(); profileWallStarted = false; }
+    void printProfileInfo() { profiler.print(); }
+    void profileBeginRun() { profiler.beginRun(); }
+    void profileAddParseCompile(double ms) { profiler.addParseCompile(ms); }
+    Profiler& profile() { return profiler; }
+    void clearProfileData() { profiler.clear(); }
 
     struct WatchPoint {
         int reg = -1;

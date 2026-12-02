@@ -18,10 +18,13 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     int root = taskRootDepth;
     int rootBase = frames[root].registerBase;
     profilePauseTaskFrames();
-    state->frames.clear();
+    int snapshotCount = frameCount - root;
+    if (static_cast<int>(state->frames.size()) < snapshotCount) {
+        state->frames.resize(snapshotCount);
+    }
     for (int i = root; i < frameCount; ++i) {
         CallFrame* f = &frames[i];
-        TaskFrameSnapshot snap;
+        TaskFrameSnapshot& snap = state->frames[i - root];
         snap.function = f->function;
         snap.chunk = f->chunk;
         snap.ip = f->ip;
@@ -44,11 +47,14 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         int count = f->function->localCount + f->function->refCount + 64;
         snap.registers.resize(count);
         for (int k = 0; k < count; ++k) snap.registers[k] = registers[f->registerBase + k];
+        snap.handlers.clear();
         for (const auto& h : exceptionHandlers) {
             if (h.frameIndex == i) snap.handlers.push_back({h.ip, h.errReg, h.deferBase, h.silent, h.includeStackDepth});
         }
         snap.yieldRegister = (i == frameCount - 1) ? yieldRegister : -1;
-        state->frames.push_back(std::move(snap));
+    }
+    if (static_cast<int>(state->frames.size()) > snapshotCount) {
+        state->frames.resize(snapshotCount);
     }
     state->refBindings.clear();
     for (ObjUpVal* uv = openUpvalues; uv != nullptr; uv = uv->nextOpen) {

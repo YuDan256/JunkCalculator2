@@ -1958,6 +1958,8 @@
       "      When calling `addOne(val)`, the outer variable `val` is modified directly.",
       "      If a literal or temporary value is passed (e.g., `addOne(5)`), the call raises TypeError.",
       "      A const variable also raises RuntimeError.",
+      "    • Tasks: ref bindings survive yield/resume in the same task.",
+      "      A ref to a stack local cannot cross a spawn/sched.spawn boundary; use state or a global.",
       "",
       "  Closures & State Semantics (state)",
       "  ──────────────────────",

@@ -329,6 +329,9 @@ VM::VM() {
                 for (auto& v : frame.registers) GcHeap::get().markValue(v);
             }
             for (ObjClosure* closure : state->defers) GcHeap::get().markObj(closure);
+            for (auto& ref : state->refBindings) {
+                if (ref.upval) GcHeap::get().markObj(ref.upval);
+            }
             GcHeap::get().markValue(state->result);
             GcHeap::get().markValue(state->error);
             if (state->waitTarget) GcHeap::get().markObj(state->waitTarget);

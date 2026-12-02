@@ -436,6 +436,64 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertEq(running.join(), "RUNNING", "T22.running")
 }
 
+// T23: ref bindings survive same-task suspension, but not task boundaries
+{
+    direct = spawn {
+        local y = 1
+        modify(ref z) = { yield; z = 20 }
+        modify(y)
+        return y
+    }
+    assertEq(direct.resume(), none, "T23.ref_direct_yield")
+    assertEq(direct.resume(), 20, "T23.ref_direct_writeback")
+
+    indirect = spawn {
+        local y = 1
+        helper() = { yield }
+        modify(ref z) = { helper(); z = 20 }
+        modify(y)
+        return y
+    }
+    assertEq(indirect.resume(), none, "T23.ref_indirect_yield")
+    assertEq(indirect.resume(), 20, "T23.ref_indirect_writeback")
+
+    modifier = spawn {
+        local x = 0
+        bump() = ref x += 1
+        yield
+        bump()
+        return x
+    }
+    assertEq(modifier.resume(), none, "T23.ref_modifier_yield")
+    assertEq(modifier.resume(), 1, "T23.ref_modifier_writeback")
+
+    byValue = spawn {
+        local x = 0
+        g = () => { x += 1 }
+        yield
+        g()
+        return x
+    }
+    assertEq(byValue.resume(), none, "T23.value_capture_yield")
+    assertEq(byValue.resume(), 0, "T23.value_capture_isolated")
+
+    counter = 0
+    globalJob = spawn {
+        ref counter += 1
+        yield
+        ref counter += 1
+        return counter
+    }
+    assertEq(globalJob.resume(), none, "T23.global_ref_yield")
+    assertEq(globalJob.resume(), 2, "T23.global_ref_writeback")
+}
+
+{
+    boundary() = {
+        local x = 0
+        spawn { ref x += 1 }
+    }
+    assertThrows(() => boundary(), "T23.stack_ref_task_boundary")
+}
+
 print("ALL TASK TESTS PASSED!")
-
-

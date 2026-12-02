@@ -47,6 +47,12 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         snap.yieldRegister = (i == frameCount - 1) ? yieldRegister : -1;
         state->frames.push_back(std::move(snap));
     }
+    state->refBindings.clear();
+    for (ObjUpVal* uv = openUpvalues; uv != nullptr; uv = uv->nextOpen) {
+        if (uv->isRefBinding && uv->isStackRef && uv->stackIndex >= rootBase) {
+            state->refBindings.push_back({ uv, uv->stackIndex - rootBase });
+        }
+    }
     closeUpvalues(rootBase);
     for (int i = frameCount - 1; i >= root; --i) {
         CallFrame* f = &frames[i];
@@ -81,7 +87,8 @@ void VM::restoreTaskFrames(ObjTask* task) {
         f.registerBase = rootBase;
         f.returnRegister = snap.returnRegister;
         f.closure = snap.closure;
-        f.refParamsBase = -1;
+        f.refParamsBase = f.function->refCount > 0
+            ? f.registerBase + f.function->localCount : -1;
         f.deferBase = snap.deferBase;
         f.selfContext = snap.selfContext;
         f.classContext = snap.classContext;
@@ -112,6 +119,25 @@ void VM::restoreTaskFrames(ObjTask* task) {
         rootBase = f.registerBase + f.function->localCount + f.function->refCount;
         frameCount++;
     }
+    int taskBase = frames[taskRootDepth].registerBase;
+    for (auto& ref : state->refBindings) {
+        ObjUpVal* uv = ref.upval;
+        if (!uv || uv->location != &uv->closed) continue;
+        int newIndex = taskBase + ref.relativeReg;
+        uv->location = &registers[newIndex];
+        uv->stackIndex = newIndex;
+        ObjUpVal* prev = nullptr;
+        ObjUpVal* cur = openUpvalues;
+        while (cur != nullptr && cur->stackIndex > newIndex) {
+            prev = cur;
+            cur = cur->nextOpen;
+        }
+        if (cur == uv) continue;
+        uv->nextOpen = cur;
+        if (prev) prev->nextOpen = uv;
+        else openUpvalues = uv;
+    }
+    state->refBindings.clear();
     profileResumeTaskFrames();
 }
 
@@ -197,21 +223,25 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     } catch (const ValueException& ex) {
         state->failed = true;
         state->done = true;
+        state->refBindings.clear();
         state->error = ex.val;
         state->frames.clear();
     } catch (const Jc2Error& ex) {
         state->failed = true;
         state->done = true;
+        state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
     } catch (const std::exception& ex) {
         state->failed = true;
         state->done = true;
+        state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
     } catch (...) {
         state->failed = true;
         state->done = true;
+        state->refBindings.clear();
         state->error = Value("Unknown VM Error");
         state->frames.clear();
     }
@@ -240,6 +270,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     state->done = true;
     state->result = outcome;
     state->frames.clear();
+    state->refBindings.clear();
     result.kind = TaskSliceOutcome::Kind::Done;
     result.value = outcome;
     return result;
@@ -425,6 +456,7 @@ void VM::cancelTask(ObjTask* task) {
         cs->done = true;
         cs->closure = nullptr;
         cs->frames.clear();
+        cs->refBindings.clear();
         cs->result = Value::none();
     }
     cancelingTask = false;
@@ -475,4 +507,3 @@ Value VM::makeIteratorState(const Value& iterObj) {
 
 
 }  // namespace jc
-

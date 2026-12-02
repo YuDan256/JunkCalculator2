@@ -4,7 +4,7 @@
 
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable: 4702) 
+#pragma warning(disable: 4702)
 #endif
 
 #include <any>
@@ -18,7 +18,7 @@
 #include <sstream>
 #include <iomanip>
 #include <bit>
-#include <numeric> 
+#include <numeric>
 #include <map>
 #include <unordered_map>
 #include <functional>
@@ -33,7 +33,7 @@
 #include "../math/Tolerance.h"
 #include "GcHeap.h"
 #include "Exceptions.h"
-#include "../cas/Symbolic.h" 
+#include "../cas/Symbolic.h"
 #include "../cas/SymMatrix.h"
 #include "SipHash.h"
 
@@ -115,9 +115,9 @@ namespace jc {
         size_t hash;
         size_t charLength;
         bool isAscii;
-        ObjString(std::string s) : str(std::move(s)) { 
+        ObjString(std::string s) : str(std::move(s)) {
             hash = sipHash24String(str);
-            type = ObjType::STRING; 
+            type = ObjType::STRING;
             charLength = 0;
             isAscii = true;
             for (size_t i = 0; i < str.length(); ++i) {
@@ -228,12 +228,12 @@ namespace jc {
         bool isUninit() const { return as_bits == (QNAN | TAG_UNINIT); }
         bool isBool() const { return as_bits == (QNAN | TAG_FALSE) || as_bits == (QNAN | TAG_TRUE); }
         bool asBool() const { return as_bits == (QNAN | TAG_TRUE); }
-        
+
         int32_t asInt32() const { return static_cast<int32_t>(as_bits & 0xFFFFFFFFULL); }
-        double asNumber() const { 
+        double asNumber() const {
             if (isInt32()) return static_cast<double>(asInt32());
             if (isBool()) return asBool() ? 1.0 : 0.0;
-            return asFloatRaw(); 
+            return asFloatRaw();
         }
 
         Obj* asObj() const { return reinterpret_cast<Obj*>(as_bits & ~(SIGN_BIT | QNAN)); }
@@ -296,8 +296,8 @@ namespace jc {
         Value(double val) : as_bits(QNAN | TAG_NONE) { *this = fromFloat(val); }
         Value(int val) : as_bits(INT32_MASK | static_cast<uint32_t>(val)) {}
         Value(bool val) : as_bits(val ? (QNAN | TAG_TRUE) : (QNAN | TAG_FALSE)) {}
-        Value(Obj* obj) : as_bits(obj ? (SIGN_BIT | QNAN | reinterpret_cast<uint64_t>(obj)) : (QNAN | TAG_NONE)) { 
-            if (obj) obj->refCount++; 
+        Value(Obj* obj) : as_bits(obj ? (SIGN_BIT | QNAN | reinterpret_cast<uint64_t>(obj)) : (QNAN | TAG_NONE)) {
+            if (obj) obj->refCount++;
         }
 
         Value(const Value& other) : as_bits(other.as_bits) {
@@ -336,7 +336,7 @@ namespace jc {
                 if (--obj->refCount == 0) GcHeap::get().freeObj(obj);
             }
         }
-        
+
         Value(std::string val) : as_bits(QNAN | TAG_NONE) { *this = fromObj(internString(val)); }
         Value(const char* val) : as_bits(QNAN | TAG_NONE) { *this = fromObj(internString(std::string(val))); }
         Value(Complex val) : as_bits(QNAN | TAG_NONE) { *this = fromObj(GcHeap::get().allocate<ObjComplex>(std::move(val))); }
@@ -364,7 +364,7 @@ namespace jc {
             *this = fromObj(GcHeap::get().allocate<ObjSymMatrix>(std::move(val)));
         }
         Value(SymExpr val);
-        
+
         bool isInstance() const { return isObjType(ObjType::INSTANCE); }
         bool isClass() const { return isObjType(ObjType::CLASS); }
         bool isComplex() const { return isObjType(ObjType::COMPLEX); }
@@ -646,10 +646,10 @@ namespace jc {
             return it == slotIndex.end() ? -1 : it->second;
         }
         std::function<Value(const std::vector<Value>&)> native_allocator;
-        ObjClass() { 
+        ObjClass() {
             static uint64_t nextId = 1;
             classId = nextId++;
-            type = ObjType::CLASS; 
+            type = ObjType::CLASS;
         }
         // ★ 回收前的统一清理：漏掉任何一张持有 Value 的表，那些 Value 就会拖到对象内存
         //   真正释放时才 releaseObj，而那时被引用的对象可能已经被回收（sweep 之后再触碰
@@ -762,7 +762,7 @@ namespace jc {
             }
             return res;
         }
-        
+
         void normalize() {
             std::sort(types.begin(), types.end(), [](const auto& a, const auto& b) {
                 if (a.index() != b.index()) return a.index() < b.index();
@@ -826,13 +826,13 @@ namespace jc {
             return std::get<ObjClass*>(a) < std::get<ObjClass*>(b);
         });
         types.erase(std::unique(types.begin(), types.end()), types.end());
-        
+
         std::string key = ObjTypeDef::computeIdentityKey(types);
         auto it = g_internedTypes.find(key);
         if (it != g_internedTypes.end()) {
             return it->second;
         }
-        
+
         ObjTypeDef* td = GcHeap::get().allocate<ObjTypeDef>();
         td->types = std::move(types);
         td->identity_key = key;
@@ -852,7 +852,7 @@ namespace jc {
 
     struct ObjInstance : public Obj {
         ObjClass* classDef = nullptr;
-        
+
         std::any nativeData;
         void* c_nativeData = nullptr;
         void (*c_nativeDtor)(void*) = nullptr;
@@ -1334,11 +1334,11 @@ namespace jc {
             } else {
                 val64 = static_cast<int64_t>(std::round(asFloat()));
             }
-            
+
             if (val64 > 2147483647LL || val64 < -2147483647LL) {
                 errIndexAbsTooLarge();
             }
-            
+
             int i = static_cast<int>(val64);
             if (i < 0) i += dimSize;
             if (i < 0 || i >= dimSize) {
@@ -1359,7 +1359,7 @@ namespace jc {
     // toString / toRepr 的实现在文件后部（与 operator<< 一起，依赖 printValue 核心函数）
 
     inline void ObjInstance::clearTotal() {
-        nativeData.reset(); 
+        nativeData.reset();
         if (c_nativeDtor && c_nativeData) {
             c_nativeDtor(c_nativeData);
         }
@@ -1380,6 +1380,8 @@ namespace jc {
         Value closed;
         int stackIndex = -1;
         ObjUpVal* nextOpen = nullptr;
+        bool isRefBinding = false; // true: explicit ref alias; false: value capture / state cell
+        bool isStackRef = false;   // true: ref originally targeted a register stack slot
         bool isGlobalRef = false;
         uint32_t globalSlot = 0;
         ObjUpVal() { type = ObjType::UPVALUE; }
@@ -1831,15 +1833,15 @@ namespace jc {
             return Value(BigInt(prod));
         }
         if (lhs.isNumber() && rhs.isNumber()) return Value(lhs.asNumber() * rhs.asNumber());
-        
+
         if (lhs.isObjType(ObjType::SYM_MATRIX) || rhs.isObjType(ObjType::SYM_MATRIX)) {
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX) || lhs.isObjType(ObjType::SYM_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX) || rhs.isObjType(ObjType::SYM_MATRIX);
             if (lhsIsMat && rhsIsMat) return Value(lhs.asSymMatrix() * rhs.asSymMatrix());
-            
+
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex() || lhs.isSymbolic();
             bool rhsIsScalar = rhs.isNumber() || rhs.isBigInt() || rhs.isObjType(ObjType::FRACTION) || rhs.isComplex() || rhs.isSymbolic();
-            
+
             if (lhsIsMat && rhsIsScalar) return Value(lhs.asSymMatrix() * rhs.asSymbolic());
             if (lhsIsScalar && rhsIsMat) return Value(lhs.asSymbolic() * rhs.asSymMatrix());
         }
@@ -1848,7 +1850,7 @@ namespace jc {
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(lhs.asObj())->mat * static_cast<ObjComplexMatrix*>(rhs.asObj())->mat);
             if (lhs.isObjType(ObjType::REAL_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(lhs.asComplexMatrix() * rhs.asComplexMatrix());
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::REAL_MATRIX)) return Value(lhs.asComplexMatrix() * rhs.asComplexMatrix());
-            
+
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex();
@@ -1862,7 +1864,7 @@ namespace jc {
                 if (rhs.isObjType(ObjType::REAL_MATRIX) && !rhs.isComplex()) return Value(static_cast<ObjRealMatrix*>(rhs.asObj())->mat * lhs.asFloat());
                 return Value(rhs.asComplexMatrix() * rhs.asComplex());
             }
-            
+
             if (lhs.isObjType(ObjType::STRING) && (rhs.isNumber() || rhs.isObjType(ObjType::BIGINT))) {
                 int n = static_cast<int>(rhs.asFloat());
                 if (n < 0) errStrRepeatNeg();
@@ -1905,16 +1907,16 @@ namespace jc {
 
 
             if (lhs.isObjType(ObjType::COMPLEX) || rhs.isObjType(ObjType::COMPLEX)) return Value(lhs.asComplex() * rhs.asComplex());
-            
+
             bool lhsIsExactInt = lhs.isBigInt() || lhs.isInt32();
             bool rhsIsExactInt = rhs.isBigInt() || rhs.isInt32();
             if (lhsIsExactInt && rhsIsExactInt) return Value(lhs.asBigInt() * rhs.asBigInt());
             if (lhs.isObjType(ObjType::FRACTION) && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac * static_cast<ObjFraction*>(rhs.asObj())->frac);
             if (lhs.isObjType(ObjType::FRACTION) && rhsIsExactInt) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac * Fraction(rhs.asBigInt()));
             if (lhsIsExactInt && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(Fraction(lhs.asBigInt()) * static_cast<ObjFraction*>(rhs.asObj())->frac);
-            
+
             if (lhs.isFloat() || rhs.isFloat()) return Value(lhs.asFloat() * rhs.asFloat());
-        
+
         JC2_THROW(TypeError, "Cannot multiply '" + lhs.typeName() + "' and '" + rhs.typeName() + "'.");
     }
 
@@ -1936,7 +1938,7 @@ namespace jc {
             if (b == 0.0) errDivByZero();
             return Value(lhs.asNumber() / b);
         }
-        
+
         if (rhs.isObjType(ObjType::SYM_MATRIX)) {
                 return lhs * Value(rhs.asSymMatrix().inverse());
             }
@@ -1994,13 +1996,13 @@ namespace jc {
                 if (b == 0.0) errDivByZero();
                 return Value(lhs.asFloat() / b);
             }
-        
+
         JC2_THROW(TypeError, "Cannot divide '" + lhs.typeName() + "' by '" + rhs.typeName() + "'.");
     }
 
     inline Value operator^(const Value& lhs, const Value& rhs) {
         if (lhs.isSymbolic() || rhs.isSymbolic()) return Value(lhs.asSymbolic() ^ rhs.asSymbolic());
-        
+
         if (lhs.isObjType(ObjType::COMPLEX) || rhs.isObjType(ObjType::COMPLEX)) return Value(lhs.asComplex() ^ rhs.asComplex());
 
             if (lhs.isObjType(ObjType::SYM_MATRIX)) {
@@ -2082,13 +2084,13 @@ namespace jc {
                     Fraction b = static_cast<ObjFraction*>(rhs.asObj())->frac;
                     BigInt aNum = lhs.isObjType(ObjType::FRACTION) ? static_cast<ObjFraction*>(lhs.asObj())->frac.getNum() : lhs.asBigInt();
                     BigInt aDen = lhs.isObjType(ObjType::FRACTION) ? static_cast<ObjFraction*>(lhs.asObj())->frac.getDen() : BigInt(1);
-                    
+
                     int64_t p = b.getNum().toInt64(), q = b.getDen().toInt64();
                     if (q < 0) { p = -p; q = -q; }
-                    
+
                     auto [ok, val] = Value::tryExactRationalPow(aNum, aDen, p, q);
                     if (ok) return val;
-                    
+
                     if (q > 0) {
                         int64_t k = p / q, r = p % q;
                         if (r < 0) { r += q; k -= 1; }
@@ -2180,7 +2182,7 @@ namespace jc {
             if (b == 0.0) errModByZero();
             return Value(std::fmod(lhs.asNumber(), b));
         }
-        
+
         bool rhsIsRealScalar = rhs.isNumber() || rhs.isBigInt() || rhs.isObjType(ObjType::FRACTION);
             if (lhs.isObjType(ObjType::REAL_MATRIX) && rhsIsRealScalar) {
                 double b = rhs.asFloat();
@@ -2210,7 +2212,7 @@ namespace jc {
             if (lhs.isObjType(ObjType::FRACTION) && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac % static_cast<ObjFraction*>(rhs.asObj())->frac);
             if (lhs.isObjType(ObjType::FRACTION) && rhsIsExactInt) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac % Fraction(rhs.asBigInt()));
             if (lhsIsExactInt && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(Fraction(lhs.asBigInt()) % static_cast<ObjFraction*>(rhs.asObj())->frac);
-        
+
         JC2_THROW(TypeError, "Modulo not supported for '" + lhs.typeName() + "' and '" + rhs.typeName() + "'.");
     }
 
@@ -2245,9 +2247,9 @@ namespace jc {
             }
             return Value(res);
         }
-        
+
         if (lhs.isInt32() && rhs.isInt32()) return Value::fromInt32(lhs.asInt32() & rhs.asInt32());
-        
+
         bool lhsIsInt = lhs.isInt32() || lhs.isBigInt() || lhs.isBool();
         bool rhsIsInt = rhs.isInt32() || rhs.isBigInt() || rhs.isBool();
         if (lhsIsInt && rhsIsInt) {
@@ -2325,9 +2327,9 @@ namespace jc {
             for (size_t _i = 0; _i < s2->storageSize(); ++_i) { if (!s2->isAlive(_i)) continue; const Value& val = s2->keyAt(_i); res->add(val); }
             return Value(res);
         }
-        
+
         if (lhs.isInt32() && rhs.isInt32()) return Value::fromInt32(lhs.asInt32() | rhs.asInt32());
-        
+
         bool lhsIsInt = lhs.isInt32() || lhs.isBigInt() || lhs.isBool();
         bool rhsIsInt = rhs.isInt32() || rhs.isBigInt() || rhs.isBool();
         if (lhsIsInt && rhsIsInt) {
@@ -2341,7 +2343,7 @@ namespace jc {
 
     inline Value bitXor(const Value& lhs, const Value& rhs) {
         if (lhs.isInt32() && rhs.isInt32()) return Value::fromInt32(lhs.asInt32() ^ rhs.asInt32());
-        
+
         if (lhs.isObjType(ObjType::SET) && rhs.isObjType(ObjType::SET)) {
             ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
             ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
@@ -2358,7 +2360,7 @@ namespace jc {
             }
             return Value(res);
         }
-        
+
         bool lhsIsInt = lhs.isInt32() || lhs.isBigInt() || lhs.isBool();
         bool rhsIsInt = rhs.isInt32() || rhs.isBigInt() || rhs.isBool();
         if (lhsIsInt && rhsIsInt) {
@@ -2398,7 +2400,7 @@ namespace jc {
             if (b == 0.0) errDivByZero();
             return Value(std::trunc(lhs.asNumber() / b));
         }
-        
+
         bool lhsIsExactInt = lhs.isBigInt() || lhs.isInt32();
         bool rhsIsExactInt = rhs.isBigInt() || rhs.isInt32();
         if (lhsIsExactInt && rhsIsExactInt) {
@@ -2407,13 +2409,13 @@ namespace jc {
             if (b.isZero()) errDivByZero();
             return Value(a / b);
         }
-        
+
         if (lhs.isFloat() || rhs.isFloat() || lhs.isObjType(ObjType::FRACTION) || rhs.isObjType(ObjType::FRACTION)) {
             double b = rhs.asFloat();
             if (b == 0.0) errDivByZero();
             return Value(std::trunc(lhs.asFloat() / b));
         }
-        
+
         JC2_THROW(TypeError, "Cannot integer divide '" + lhs.typeName() + "' by '" + rhs.typeName() + "'.");
     }
 
@@ -2423,7 +2425,7 @@ namespace jc {
         std::vector<bool> isConst;             // ★ 位置参数 const
         std::string rawBody;
         std::shared_ptr<Expr> body;
-        
+
         // ★ 扁平化存储上值，彻底抛弃 std::vector 和 std::shared_ptr
         ObjUpVal** upvalues = nullptr;
         int upvalueCount = 0;
@@ -2453,7 +2455,7 @@ namespace jc {
             count -= static_cast<int>(defaultValues.size());
             return count < 0 ? 0 : count;
         }
-        int maxArgs() const { 
+        int maxArgs() const {
             int count = static_cast<int>(paramNames.size());
             return count;
         }
@@ -2871,11 +2873,11 @@ inline bool Value::truthy() const {
                         // ★ 私有属性也参与判等（与公开属性同一口径），否则"仅私有状态不同"
                         //   的两个冻结实例会被误判相等。
                         if (inst1->privateSize() != inst2->privateSize()) return false;
-                        
+
                         auto pair = lobj < robj ? std::make_pair((const void*)lobj, (const void*)robj) : std::make_pair((const void*)robj, (const void*)lobj);
                         if (std::find(comparingPairs.begin(), comparingPairs.end(), pair) != comparingPairs.end()) return true;
                         CompGuard guard(comparingPairs, pair);
-                        
+
                         bool same = true;
                         inst1->ownForEach([&](const std::string& k, const PropertyDescriptor& prop1) {
                             if (!same) return;
@@ -3123,15 +3125,15 @@ inline bool Value::truthy() const {
             }
             return Value(res);
         }
-        
+
         if (lhs.isObjType(ObjType::SYM_MATRIX) || rhs.isObjType(ObjType::SYM_MATRIX)) {
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX) || lhs.isObjType(ObjType::SYM_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX) || rhs.isObjType(ObjType::SYM_MATRIX);
             if (lhsIsMat && rhsIsMat) return Value(lhs.asSymMatrix() + rhs.asSymMatrix());
-            
+
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex() || lhs.isSymbolic();
             bool rhsIsScalar = rhs.isNumber() || rhs.isBigInt() || rhs.isObjType(ObjType::FRACTION) || rhs.isComplex() || rhs.isSymbolic();
-            
+
             if (lhsIsMat && rhsIsScalar) return Value(lhs.asSymMatrix() + rhs.asSymbolic());
             if (lhsIsScalar && rhsIsMat) return Value(lhs.asSymbolic() + rhs.asSymMatrix());
         }
@@ -3140,7 +3142,7 @@ inline bool Value::truthy() const {
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(lhs.asObj())->mat + static_cast<ObjComplexMatrix*>(rhs.asObj())->mat);
             if (lhs.isObjType(ObjType::REAL_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(lhs.asComplexMatrix() + rhs.asComplexMatrix());
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::REAL_MATRIX)) return Value(lhs.asComplexMatrix() + rhs.asComplexMatrix());
-            
+
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex();
@@ -3174,22 +3176,22 @@ inline bool Value::truthy() const {
                 for (int i = 0; i < m.getRows(); ++i) m(i, i) = m(i, i) + c;
                 return Value(m);
             }
-            
+
 
             if (lhs.isSymbolic() || rhs.isSymbolic()) return Value(lhs.asSymbolic() + rhs.asSymbolic());
 
 
             if (lhs.isObjType(ObjType::COMPLEX) || rhs.isObjType(ObjType::COMPLEX)) return Value(lhs.asComplex() + rhs.asComplex());
-            
+
             bool lhsIsExactInt = lhs.isBigInt() || lhs.isInt32();
             bool rhsIsExactInt = rhs.isBigInt() || rhs.isInt32();
             if (lhsIsExactInt && rhsIsExactInt) return Value(lhs.asBigInt() + rhs.asBigInt());
             if (lhs.isObjType(ObjType::FRACTION) && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac + static_cast<ObjFraction*>(rhs.asObj())->frac);
             if (lhs.isObjType(ObjType::FRACTION) && rhsIsExactInt) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac + Fraction(rhs.asBigInt()));
             if (lhsIsExactInt && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(Fraction(lhs.asBigInt()) + static_cast<ObjFraction*>(rhs.asObj())->frac);
-            
+
             if (lhs.isFloat() || rhs.isFloat()) return Value(lhs.asFloat() + rhs.asFloat());
-        
+
         JC2_THROW(TypeError, "Cannot add '" + lhs.typeName() + "' and '" + rhs.typeName() + "'.");
     }
 
@@ -3204,12 +3206,12 @@ inline bool Value::truthy() const {
             return Value(BigInt(diff));
         }
         if (lhs.isNumber() && rhs.isNumber()) return Value(lhs.asNumber() - rhs.asNumber());
-        
+
         if (lhs.isObjType(ObjType::DICT)) {
             if (rhs.isObjType(ObjType::SET) || rhs.isObjType(ObjType::LIST) || rhs.isObjType(ObjType::DICT)) {
                 ObjDict* d1 = static_cast<ObjDict*>(lhs.asObj());
                 ObjDict* res = GcHeap::get().allocate<ObjDict>();
-                
+
                 if (rhs.isObjType(ObjType::SET)) {
                     ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
                     for (size_t _i = 0; _i < d1->storageSize(); ++_i) { if (!d1->isAlive(_i)) continue; const Value& k = d1->keyAt(_i); const Value& v = d1->values[_i];
@@ -3237,10 +3239,10 @@ inline bool Value::truthy() const {
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX) || lhs.isObjType(ObjType::SYM_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX) || rhs.isObjType(ObjType::SYM_MATRIX);
             if (lhsIsMat && rhsIsMat) return Value(lhs.asSymMatrix() - rhs.asSymMatrix());
-            
+
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex() || lhs.isSymbolic();
             bool rhsIsScalar = rhs.isNumber() || rhs.isBigInt() || rhs.isObjType(ObjType::FRACTION) || rhs.isComplex() || rhs.isSymbolic();
-            
+
             if (lhsIsMat && rhsIsScalar) return Value(lhs.asSymMatrix() - rhs.asSymbolic());
             if (lhsIsScalar && rhsIsMat) return Value(lhs.asSymbolic() - rhs.asSymMatrix());
         }
@@ -3249,7 +3251,7 @@ inline bool Value::truthy() const {
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(lhs.asObj())->mat - static_cast<ObjComplexMatrix*>(rhs.asObj())->mat);
             if (lhs.isObjType(ObjType::REAL_MATRIX) && rhs.isObjType(ObjType::COMPLEX_MATRIX)) return Value(lhs.asComplexMatrix() - rhs.asComplexMatrix());
             if (lhs.isObjType(ObjType::COMPLEX_MATRIX) && rhs.isObjType(ObjType::REAL_MATRIX)) return Value(lhs.asComplexMatrix() - rhs.asComplexMatrix());
-            
+
             bool lhsIsMat = lhs.isObjType(ObjType::REAL_MATRIX) || lhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool rhsIsMat = rhs.isObjType(ObjType::REAL_MATRIX) || rhs.isObjType(ObjType::COMPLEX_MATRIX);
             bool lhsIsScalar = lhs.isNumber() || lhs.isBigInt() || lhs.isObjType(ObjType::FRACTION) || lhs.isComplex();
@@ -3293,7 +3295,7 @@ inline bool Value::truthy() const {
                 }
                 return Value(res);
             }
-            
+
             if (lhs.isObjType(ObjType::SET) && rhs.isObjType(ObjType::SET)) {
                 ObjSet* s1 = static_cast<ObjSet*>(lhs.asObj());
                 ObjSet* s2 = static_cast<ObjSet*>(rhs.asObj());
@@ -3310,16 +3312,16 @@ inline bool Value::truthy() const {
 
 
             if (lhs.isObjType(ObjType::COMPLEX) || rhs.isObjType(ObjType::COMPLEX)) return Value(lhs.asComplex() - rhs.asComplex());
-            
+
             bool lhsIsExactInt = lhs.isBigInt() || lhs.isInt32();
             bool rhsIsExactInt = rhs.isBigInt() || rhs.isInt32();
             if (lhsIsExactInt && rhsIsExactInt) return Value(lhs.asBigInt() - rhs.asBigInt());
             if (lhs.isObjType(ObjType::FRACTION) && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac - static_cast<ObjFraction*>(rhs.asObj())->frac);
             if (lhs.isObjType(ObjType::FRACTION) && rhsIsExactInt) return Value::fromFraction(static_cast<ObjFraction*>(lhs.asObj())->frac - Fraction(rhs.asBigInt()));
             if (lhsIsExactInt && rhs.isObjType(ObjType::FRACTION)) return Value::fromFraction(Fraction(lhs.asBigInt()) - static_cast<ObjFraction*>(rhs.asObj())->frac);
-            
+
             if (lhs.isFloat() || rhs.isFloat()) return Value(lhs.asFloat() - rhs.asFloat());
-        
+
         JC2_THROW(TypeError, "Cannot subtract '" + rhs.typeName() + "' from '" + lhs.typeName() + "'.");
     }
 
@@ -3494,7 +3496,7 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
                     }
                 }
             } catch (...) {}
-                
+
 
             os << "<" << prefix << " {";
                 bool first = true;
@@ -3508,7 +3510,7 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
                 for (const auto& [k, prop] : shownProps) {
                     if (!first) os << ", ";
                     if (prop.is_const) os << "const ";
-                    
+
                     os << k << ": ";
                     try { printNested(prop.val); } catch (...) { os << "?"; }
                     first = false;
@@ -3651,7 +3653,7 @@ inline size_t ValueHasher::operator()(const Value& v) const {
         const uint64_t tag = 0x554E494E49540002ULL;
         return sipHash24(&tag, sizeof(tag));
     }
-    
+
     Obj* obj = v.asObj();
     switch (obj->type) {
         case ObjType::STRING: return static_cast<ObjString*>(obj)->hash; // ★ O(1) 哈希
@@ -3868,7 +3870,7 @@ inline bool ValueEqual::operator()(const Value& lhs, const Value& rhs) const {
 inline void GcHeap::markObj(Obj* obj) {
     if (!obj || obj->isMarked) return;
     obj->isMarked = true;
-    
+
     switch (obj->type) {
         case ObjType::LIST: {
             for (auto& v : static_cast<ObjList*>(obj)->vec) markValue(v);
@@ -3992,7 +3994,7 @@ inline int GcHeap::collectGarbage() {
     gc_locked_ = true;
 
     if (markCallback) markCallback();
-        
+
     for (Obj* obj : tempObjRoots_) markObj(obj);
     for (Value* val : tempValueRoots_) {
         if (val) markValue(*val);
@@ -4154,4 +4156,3 @@ inline std::string applyFormatSpec(const Value& val, const std::string& spec) {
 #pragma warning(pop)
 #endif
 #endif // JC2_VALUE_H
-

@@ -96,10 +96,16 @@ struct TaskFrameSnapshot {
     uint64_t instructionCount = 0;
 };
 
+struct TaskRefSnapshot {
+    ObjUpVal* upval = nullptr;
+    int relativeReg = -1;
+};
+
 struct TaskState {
     ObjClosure* closure = nullptr;
     std::string label;
     std::vector<TaskFrameSnapshot> frames;
+    std::vector<TaskRefSnapshot> refBindings;
     std::vector<ObjClosure*> defers;
     bool started = false;
     bool running = false;

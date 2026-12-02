@@ -16,7 +16,7 @@ uint64_t jc2_jit_closure(uint64_t* values, uint32_t fnIdx, uint32_t registerOffs
     CallFrame* frame = vm->getCurrentFrame();
     Value* regs = vm->getRegisters();
     int base = frame->registerBase;
-    
+
     if (fnIdx >= vm->getCompiledFunctions().size())
         JC2_THROW(InternalError, "Invalid function index.");
     auto& fn = vm->getCompiledFunctions()[fnIdx];
@@ -86,8 +86,14 @@ uint64_t jc2_jit_closure(uint64_t* values, uint32_t fnIdx, uint32_t registerOffs
                 closure->upvalues[i] = dummy;
             }
         }
+        for (int i = 0; i < closure->upvalueCount; ++i) {
+            if (!fn->upvalues[i].isRef || !closure->upvalues[i]) continue;
+            ObjUpVal* uv = closure->upvalues[i];
+            uv->isRefBinding = true;
+            if (!uv->isGlobalRef && uv->location != &uv->closed) uv->isStackRef = true;
+        }
     }
-            
+
     int capturedFnIdx = fnIdx;
     Value currentSelf = frame->selfContext;
     Value currentClass = frame->classContext;
@@ -113,7 +119,7 @@ uint64_t jc2_jit_closure(uint64_t* values, uint32_t fnIdx, uint32_t registerOffs
     closure->kwargHasDefault = fn->kwargHasDefault;
     closure->kwargsName = fn->kwargsName;
     closure->owner_class = frame->closure ? frame->closure->owner_class : nullptr;
-    
+
     // ★ 参数类型 / 返回类型从 values[] 取，不回读帧槽。
     //   values[] 布局见 BytecodeToHIR 的 CLOSURE：先每个参数的类型、再返回类型，
     //   之后才是 upvalue 的保活值。现代 JIT callout 不做全量写回（只按 StackMap
@@ -126,7 +132,7 @@ uint64_t jc2_jit_closure(uint64_t* values, uint32_t fnIdx, uint32_t registerOffs
         }
     }
     closure->returnType = Value::fromRawBits(values[paramTypeCount]);
-    
+
     frame->jitReturnSlot = res;
     return res.as_bits;
     JIT_CALLOUT_CATCH
@@ -727,4 +733,3 @@ uint64_t jc2_jit_match_shape(uint64_t b_bits, uint32_t shapeIdx, const Chunk* ch
 
 
 }  // namespace jc
-

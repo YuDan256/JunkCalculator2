@@ -19,6 +19,8 @@ ObjUpVal* VM::captureUpvalue(int regIndex) {
 
     ObjUpVal* createdUpval = GcHeap::get().allocate<ObjUpVal>();
     createdUpval->location = &registers[regIndex];
+    createdUpval->isRefBinding = true;
+    createdUpval->isStackRef = true;
     createdUpval->stackIndex = regIndex;
     createdUpval->nextOpen = upval;
 
@@ -50,7 +52,7 @@ void VM::populateRefParams(CallFrame& newFrame, const CompiledFunction* fn) {
 
     // 在寄存器窗口末尾分配引用参数槽
     newFrame.refParamsBase = newFrame.registerBase + fn->localCount;
-    
+
     int refIdx = 0;
     for (int i = 0; i < fn->maxArity; ++i) {
         if (i < static_cast<int>(fn->paramIsRef.size()) && fn->paramIsRef[i]) {
@@ -88,4 +90,3 @@ void VM::populateRefParams(CallFrame& newFrame, const CompiledFunction* fn) {
 
 
 }  // namespace jc
-

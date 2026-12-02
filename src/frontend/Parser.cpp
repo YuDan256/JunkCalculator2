@@ -117,7 +117,7 @@ namespace jc {
             int startPos = expr->startPos;
             Token op = previous();
             while (match({ TokenType::NEWLINE })) {}
-            
+
             if (match({ TokenType::DOT })) {
                 Token field(TokenType::ERROR, "");
                 if (match({ TokenType::DOLLAR })) {
@@ -322,7 +322,7 @@ namespace jc {
             while (!isAtEnd()) {
                 while (match({ TokenType::SEMICOLON, TokenType::NEWLINE })) {}  // ★
                 if (isAtEnd()) break;
-                
+
                 try {
                     auto expr = expression();
                     if (auto* seq = dynamic_cast<SequenceExpr*>(expr.get())) {
@@ -330,7 +330,7 @@ namespace jc {
                     } else {
                         stmts.push_back(std::move(expr));
                     }
-                    
+
                     if (!isAtEnd() && check(TokenType::ERROR)) {
                         advance();  // 触发 "Lexer Error"（如 Unexpected character）
                     }
@@ -391,7 +391,7 @@ namespace jc {
                 }
             }
             std::string msg = e.what();
-            if (msg.find("[") != 0) { 
+            if (msg.find("[") != 0) {
                 int errLine = 0;
                 if (peek().type == TokenType::END_OF_FILE || peek().type == TokenType::NEWLINE) {
                     errLine = previous().line;
@@ -643,15 +643,7 @@ namespace jc {
                     int bodyYieldCount = functionYieldCounts.back();
                     functionYieldCounts.pop_back();
                     yieldAllowedDepth--;
-                    if (bodyYieldCount > 0) {
-                        bool hasRefParam = false;
-                        for (bool r : paramIsRef) hasRefParam = hasRefParam || r;
-                        for (bool r : kwargIsRef) hasRefParam = hasRefParam || r;
-                        if (hasRefParam) {
-                            JC2_THROW(SyntaxError,
-                                "Parser Error: a function with ref parameters cannot yield.");
-                        }
-                    }
+                    (void)bodyYieldCount;
                     activeLabels = std::move(savedLabels);
                     int bodyEnd = current;
 
@@ -892,7 +884,7 @@ namespace jc {
                     TokenType::IN, TokenType::IS, TokenType::SUBSET })) {
             Token op = previous();
             auto right = bitwiseOr();
-            
+
             if (check(TokenType::EQUAL) || check(TokenType::BANG_EQUAL) ||
                 check(TokenType::LESS) || check(TokenType::LESS_EQUAL) ||
                 check(TokenType::GREATER) || check(TokenType::GREATER_EQUAL) ||
@@ -901,17 +893,17 @@ namespace jc {
                 if (op.type == TokenType::CMP) {
                     JC2_THROW(ParserError, "'<=>' cannot be part of a chained comparison; add parentheses.");
                 }
-                
+
                 // 连续比较，为每个中间节点生成独立的临时变量
                 int chainIdx = 0;
                 std::string tmpName = "<chain>_" + std::to_string(current) + "_" + std::to_string(chainIdx++);
                 Token tmpTok(TokenType::IDENTIFIER, tmpName, op.position, op.line);
-                
+
                 int startPos = expr->startPos;
                 int rightEndPos = right->endPos;
                 auto assign = withPos(std::make_unique<Assign>(tmpTok, std::move(right)), tmpTok.position, rightEndPos);
                 auto comp = withPos(std::make_unique<Binary>(std::move(expr), op, std::move(assign)), startPos, rightEndPos);
-                
+
                 Token prevTmpTok = tmpTok;
 
                 while (match({ TokenType::EQUAL, TokenType::BANG_EQUAL,
@@ -924,13 +916,13 @@ namespace jc {
                         JC2_THROW(ParserError, "'<=>' cannot be part of a chained comparison; add parentheses.");
                     }
                     auto nextRight = bitwiseOr();
-                    
+
                     if (check(TokenType::EQUAL) || check(TokenType::BANG_EQUAL) ||
                         check(TokenType::LESS) || check(TokenType::LESS_EQUAL) ||
                         check(TokenType::GREATER) || check(TokenType::GREATER_EQUAL) ||
                         check(TokenType::CMP) ||
                         check(TokenType::IN) || check(TokenType::IS) || check(TokenType::SUBSET)) {
-                        
+
                         std::string nextTmpName = "<chain>_" + std::to_string(current) + "_" + std::to_string(chainIdx++);
                         Token nextTmpTok(TokenType::IDENTIFIER, nextTmpName, nextOp.position, nextOp.line);
 
@@ -938,7 +930,7 @@ namespace jc {
                         auto nextAssign = withPos(std::make_unique<Assign>(nextTmpTok, std::move(nextRight)), nextTmpTok.position, nextRightEndPos);
                         auto leftVar = withPos(std::make_unique<Variable>(prevTmpTok), prevTmpTok.position, prevTmpTok.position + static_cast<int>(prevTmpTok.lexeme.length()));
                         auto nextComp = withPos(std::make_unique<Binary>(std::move(leftVar), nextOp, std::move(nextAssign)), prevTmpTok.position, nextRightEndPos);
-                        
+
                         Token andOp(TokenType::AND_AND, "&&", nextOp.position, nextOp.line);
                         int compStartPos = comp->startPos;
                         comp = withPos(std::make_unique<Binary>(std::move(comp), andOp, std::move(nextComp)), compStartPos, nextRightEndPos);
@@ -948,7 +940,7 @@ namespace jc {
                         int nextRightEndPos = nextRight->endPos;
                         auto leftVar = withPos(std::make_unique<Variable>(prevTmpTok), prevTmpTok.position, prevTmpTok.position + static_cast<int>(prevTmpTok.lexeme.length()));
                         auto nextComp = withPos(std::make_unique<Binary>(std::move(leftVar), nextOp, std::move(nextRight)), prevTmpTok.position, nextRightEndPos);
-                        
+
                         Token andOp(TokenType::AND_AND, "&&", nextOp.position, nextOp.line);
                         int compStartPos = comp->startPos;
                         comp = withPos(std::make_unique<Binary>(std::move(comp), andOp, std::move(nextComp)), compStartPos, nextRightEndPos);
@@ -1326,7 +1318,7 @@ namespace jc {
         while (!check(TokenType::RBRACE) && !isAtEnd()) {
             while (match({ TokenType::SEMICOLON, TokenType::NEWLINE })) {}  // ★
             if (check(TokenType::RBRACE)) break;
-            
+
             try {
                 auto expr = expression();
                 if (auto* seq = dynamic_cast<SequenceExpr*>(expr.get())) {
@@ -1334,7 +1326,7 @@ namespace jc {
                 } else {
                     stmts.push_back(std::move(expr));
                 }
-                
+
                 if (!check(TokenType::RBRACE) && !isAtEnd() && !check(TokenType::SEMICOLON) && !check(TokenType::NEWLINE)) {
                     JC2_THROW(ParserError, "Expect newline or ';' after statement.");
                 }
@@ -1405,11 +1397,11 @@ namespace jc {
         consume(TokenType::RPAREN, "Parser Error: Expect ')' after if condition.");
 
         auto thenBranch = parseStatementOrBlock();
-        
+
         // ★ 核心修复：安全地向前探测 else，如果不是 else 则回退，避免误吞换行符导致表达式被意外拼接
         int savedPos = current;
         while (match({ TokenType::SEMICOLON, TokenType::NEWLINE })) {}
-        
+
         std::unique_ptr<Expr> elseBranch = nullptr;
         if (match({ TokenType::ELSE })) {
             while (match({ TokenType::NEWLINE })) {}
@@ -1423,7 +1415,7 @@ namespace jc {
         } else {
             current = savedPos; // 回退，把换行符还给外部上下文
         }
-        
+
         int endPos = elseBranch ? elseBranch->endPos : thenBranch->endPos;
         return withPos(std::make_unique<IfExpr>(std::move(condition), std::move(thenBranch), std::move(elseBranch)), startPos, endPos);
     }
@@ -1510,7 +1502,7 @@ namespace jc {
             activeLabels.resize(labelDepth);
             return withPos(std::make_unique<ForInExpr>(std::move(forInPattern), std::move(iterable), std::move(body), isLocal, isConst, std::move(label)), startPos, endPos);
         }
-        
+
         // 不是 for-in，回退到 '(' 之后，让 expression() 正常解析 init
         current = savedPos;
 
@@ -1975,7 +1967,7 @@ namespace jc {
                                 break;
                             }
                         }
-                        
+
                         Token paramTok(TokenType::IDENTIFIER, "", 0, 0);
                         bool isRest = false;
                         bool isDestruct = false;
@@ -2135,7 +2127,7 @@ namespace jc {
             }
             if (check(TokenType::IDENTIFIER)) {
                 Token macroName = advance();
-            
+
                 if (disableMacroExpansion) {
                     if (match({ TokenType::LPAREN })) {
                         int depth = 1;
@@ -2165,9 +2157,9 @@ namespace jc {
                 if (macroVal.isNone() || !macroVal.isFunctionClosure()) {
                     JC2_THROW(ParserError, "Macro '" + macroName.lexeme + "' is not defined or not a function.");
                 }
-            
+
                 ObjClosure* macroFn = macroVal.asFunction();
-                
+
                 if (macroFn->isTokenMacro) {
                     consume(TokenType::LBRACE, "Parser Error: Expect '{' after token macro name.");
                     std::vector<Token> macroTokens;
@@ -2176,20 +2168,20 @@ namespace jc {
                         Token t = tokens[current++];
                         if (t.type == TokenType::LBRACE) depth++;
                         else if (t.type == TokenType::RBRACE) depth--;
-                        
+
                         if (depth > 0) {
                             macroTokens.push_back(t);
                         }
                     }
                     if (depth != 0) JC2_THROW(ParserError, "Unterminated '{' in token macro.");
-                    
+
                     std::vector<Value> callArgs;
                     ObjList* tokenList = GcHeap::get().allocate<ObjList>();
                     GcObjGuard tlGuard(tokenList);
                     for (const auto& t : macroTokens) {
                         tokenList->vec.push_back(VM::activeVM->makeTokenInstance(t));
                     }
-                    
+
                     Value streamClassVal = VM::activeVM->getBuiltinValue("TokenStream");
                     ObjInstance* streamInst = GcHeap::get().allocate<ObjInstance>();
                     streamInst->classDef = static_cast<ObjClass*>(streamClassVal.asObj());
@@ -2197,7 +2189,7 @@ namespace jc {
                     streamInst->properties["cursor"] = {Value::fromInt32(0), false, false};
 
                     callArgs.push_back(Value(streamInst));
-                    
+
                     Value resultVal;
                     try {
                         // ★ 边界：宏在编译期展开，此时不存在任务/可挂起的执行上下文，
@@ -2216,19 +2208,19 @@ namespace jc {
                         JC2_THROW(RuntimeError, "" + errStr);
                     }
                     GcValueGuard resultGuard(resultVal);
-                    
+
                     auto expander = [this](const std::string& mName, std::vector<std::unique_ptr<Expr>>& mArgs) -> std::unique_ptr<Expr> {
                         return this->expandMacro(mName, mArgs);
                     };
-                    
+
                     auto expandedAst = JC2_to_AST(resultVal, expander, 0);
                     if (!expandedAst) JC2_THROW(ParserError, "Token Macro '" + macroName.lexeme + "' did not return a valid ASTNode.");
-                    
+
                     return expandedAst;
                 }
-                
+
                 std::vector<std::unique_ptr<Expr>> args;
-                
+
                 if (match({ TokenType::LPAREN })) {
                     if (!check(TokenType::RPAREN)) {
                         do {
@@ -2241,7 +2233,7 @@ namespace jc {
                     }
                     consume(TokenType::RPAREN, "Parser Error: Expect ')' after macro arguments.");
                 }
-                
+
                 bool shouldProbe = false;
                 if (!macroFn->restName.empty()) {
                     shouldProbe = true;
@@ -2258,27 +2250,27 @@ namespace jc {
                         shouldProbe = false;
                     }
                 }
-                
+
                 if (shouldProbe) {
                     int peekPos = current;
                     while (peekPos < static_cast<int>(tokens.size()) && tokens[peekPos].type == TokenType::NEWLINE) {
                         peekPos++;
                     }
-                    
+
                     if (peekPos < static_cast<int>(tokens.size()) && tokens[peekPos].type == TokenType::LBRACE) {
                         args.push_back(parseBlock());
                     }
                 }
-                
+
                 if (static_cast<int>(args.size()) < macroFn->minArgs() || (macroFn->restName.empty() && static_cast<int>(args.size()) > macroFn->maxArgs())) {
                     JC2_THROW(ParserError, "Macro '" + macroName.lexeme + "' expects " + std::to_string(macroFn->minArgs()) + (!macroFn->restName.empty() ? " or more" : (macroFn->minArgs() == macroFn->maxArgs() ? "" : " to " + std::to_string(macroFn->maxArgs()))) + " arguments, got " + std::to_string(args.size()) + ".");
                 }
-                
+
                 int endPos = previous().position + static_cast<int>(previous().lexeme.length());
                 if (quoteDepth > 0) {
                     return withPos(std::make_unique<MacroCallExpr>(macroName, std::move(args)), macroName.position - 1, endPos);
                 }
-                
+
                 auto expanded = expandMacro(macroName.lexeme, args);
                 if (expanded) {
                     expanded->startPos = macroName.position - 1;
@@ -2373,7 +2365,7 @@ namespace jc {
             callArgs.push_back(AST_to_JC2(a.get()));
             guards.push_back(std::make_unique<GcValueGuard>(callArgs.back()));
         }
-        
+
         Value resultVal;
         try {
             resultVal = VM::activeVM->callVMFunction(macroFn->compiledFnIndex, callArgs, macroFn);
@@ -2390,14 +2382,14 @@ namespace jc {
             JC2_THROW(RuntimeError, "" + errStr);
         }
         GcValueGuard resultGuard(resultVal);
-        
+
         auto expander = [this](const std::string& mName, std::vector<std::unique_ptr<Expr>>& mArgs) -> std::unique_ptr<Expr> {
             return this->expandMacro(mName, mArgs);
         };
-        
+
         auto expandedAst = JC2_to_AST(resultVal, expander, 0);
         if (!expandedAst) JC2_THROW(ParserError, "Macro '" + name + "' did not return a valid ASTNode.");
-        
+
         return expandedAst;
     }
 
@@ -2411,10 +2403,10 @@ namespace jc {
             name = consume(TokenType::IDENTIFIER, isTokenMacro ? "Parser Error: Expect syntax macro name." : "Parser Error: Expect macro name.");
         }
         consume(TokenType::LPAREN, "Parser Error: Expect '(' after macro name.");
-        
+
         std::vector<Token> params;
         std::string restName = "";
-        
+
         if (!check(TokenType::RPAREN)) {
             do {
                 if (!restName.empty()) JC2_THROW(ParserError, "Rest parameter must be last.");
@@ -2437,13 +2429,13 @@ namespace jc {
             } while (match({ TokenType::COMMA }));
         }
         consume(TokenType::RPAREN, "Parser Error: Expect ')' after macro parameters.");
-        
+
         if (isTokenMacro && params.size() != 1) {
             JC2_THROW(ParserError, "Token macro must have exactly one parameter.");
         }
 
         consume(TokenType::ASSIGN, "Parser Error: Expect '=' after macro signature.");
-        
+
         if (disableMacroExpansion) {
             auto body = parseStatementOrBlock();
             int endPos = body->endPos;
@@ -2468,7 +2460,7 @@ namespace jc {
         auto body = parseStatementOrBlock();
         activeLabels = std::move(savedLabels);
         int endPos = body->endPos;
-        
+
         std::vector<bool> paramIsRef(params.size(), false);
         std::vector<bool> paramIsConst(params.size(), false);
         std::vector<std::shared_ptr<Expr>> defaultExprs(params.size(), nullptr);
@@ -2494,7 +2486,7 @@ namespace jc {
 
         IROptimizer::optimize(&fnGraph);
         RegisterAllocator::allocate(&fnGraph);
-        
+
         Chunk chunk;
         int localCount = Emitter::emit(&fnGraph, chunk);
 
@@ -2514,21 +2506,21 @@ namespace jc {
 
     std::unique_ptr<Expr> Parser::transformQuote(Expr* expr) {
         if (!expr) return std::make_unique<Literal>("none", false, false, true);
-        
+
         if (auto* unquote = dynamic_cast<UnquoteExpr*>(expr)) {
             return std::move(unquote->expr);
         }
-        
+
         auto makeGetNameExpr = [&](const std::string& varName, int line) -> std::unique_ptr<Expr> {
             auto varExpr1 = std::make_unique<Variable>(Token(TokenType::IDENTIFIER, varName, line));
             auto varExpr2 = std::make_unique<Variable>(Token(TokenType::IDENTIFIER, varName, line));
             auto varExpr3 = std::make_unique<Variable>(Token(TokenType::IDENTIFIER, varName, line));
-            
+
             auto strLit = std::make_unique<Variable>(Token(TokenType::IDENTIFIER, "string", line));
             auto cond = std::make_unique<Binary>(std::move(varExpr1), Token(TokenType::IN, "in", line), std::move(strLit));
-            
+
             auto nameAccess = std::make_unique<DotAccess>(std::move(varExpr3), Token(TokenType::IDENTIFIER, "name", line));
-            
+
             return std::make_unique<IfExpr>(std::move(cond), std::move(varExpr2), std::move(nameAccess));
         };
 
@@ -2541,12 +2533,12 @@ namespace jc {
                 });
             }
             auto dictExpr = std::make_unique<DictLiteral>(std::move(dictEntries));
-            
+
             std::vector<std::unique_ptr<Expr>> args;
             args.push_back(std::make_unique<Literal>(type, true));
             args.push_back(std::make_unique<Literal>(std::to_string(line)));
             args.push_back(std::move(dictExpr));
-            
+
             return std::make_unique<Call>(Token(TokenType::IDENTIFIER, "ASTNode", 0, line), std::move(args));
         };
 
@@ -2600,32 +2592,32 @@ namespace jc {
         }
         if (auto* exprAssign = dynamic_cast<ExprAssign*>(expr)) {
             std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
-            
+
             auto tmpParam = Token(TokenType::IDENTIFIER, "<tmp_name>", 0);
             auto varExpr1 = std::make_unique<Variable>(tmpParam);
             auto varExpr2 = std::make_unique<Variable>(tmpParam);
             auto varExpr3 = std::make_unique<Variable>(tmpParam);
-            
+
             auto strLit = std::make_unique<Variable>(Token(TokenType::IDENTIFIER, "string", 0));
             auto cond = std::make_unique<Binary>(std::move(varExpr1), Token(TokenType::IN, "in", 0), std::move(strLit));
             auto nameAccess = std::make_unique<DotAccess>(std::move(varExpr3), Token(TokenType::IDENTIFIER, "name", 0));
             auto ternary = std::make_unique<IfExpr>(std::move(cond), std::move(varExpr2), std::move(nameAccess));
-            
+
             std::vector<Token> params = { tmpParam };
             std::vector<bool> paramIsRef = { false };
             std::vector<bool> paramIsConst = { false };
             std::vector<std::shared_ptr<Expr>> defaultExprs = { nullptr };
             std::vector<std::shared_ptr<Expr>> paramTypes = { nullptr };
-            
+
             auto lambda = std::make_unique<LambdaExpr>(
                 "<name_resolver>", params, paramIsRef, paramIsConst, defaultExprs, "",
                 paramTypes, nullptr, "", std::move(ternary)
             );
-            
+
             std::vector<std::unique_ptr<Expr>> callArgs;
             callArgs.push_back(transformQuote(exprAssign->target.get()));
             auto iife = std::make_unique<InvokeExpr>(std::move(lambda), std::move(callArgs));
-            
+
             props.push_back({"name", std::move(iife)});
             props.push_back({"value", transformQuote(exprAssign->value.get())});
             props.push_back({"isRef", std::make_unique<Literal>(exprAssign->isRef ? "true" : "false", false, false, true)});
@@ -2803,14 +2795,14 @@ namespace jc {
             std::vector<std::pair<std::string, std::unique_ptr<Expr>>> props;
             props.push_back({"name", std::make_unique<Literal>(idxAssign->name.lexeme, true)});
             props.push_back({"objectExpr", transformQuote(idxAssign->objectExpr.get())});
-            
+
             std::vector<std::unique_ptr<Expr>> chainListArgs;
             for (const auto& level : idxAssign->indexChain) {
                 chainListArgs.push_back(makeExprList(level));
             }
             auto chainList = std::make_unique<Call>(Token(TokenType::IDENTIFIER, "list", 0, 0), std::move(chainListArgs));
             props.push_back({"indexChain", std::move(chainList)});
-            
+
             props.push_back({"value", transformQuote(idxAssign->value.get())});
             props.push_back({"typeHint", idxAssign->typeHint ? transformQuote(idxAssign->typeHint.get()) : std::make_unique<Literal>("none", false, false, true)});
             return makeASTNodeCall("IndexAssign", idxAssign->name.line, std::move(props));
@@ -3036,7 +3028,7 @@ namespace jc {
                 props.push_back({"name", std::make_unique<Literal>(cls->name.lexeme, true)});
             }
             props.push_back({"superClassExpr", transformQuote(cls->superClassExpr.get())});
-            
+
             auto serializeProps = [&](const std::vector<ClassDefExpr::PropertyDef>& properties) {
                 std::vector<std::unique_ptr<Expr>> args;
                 for (const auto& p : properties) {
@@ -3055,10 +3047,10 @@ namespace jc {
                 }
                 return std::make_unique<Call>(Token(TokenType::IDENTIFIER, "list", 0, 0), std::move(args));
             };
-            
+
             props.push_back({"staticProperties", serializeProps(cls->staticProperties)});
             props.push_back({"instanceProperties", serializeProps(cls->instanceProperties)});
-            
+
             return makeASTNodeCall("ClassDefExpr", cls->name.line, std::move(props));
         }
         if (auto* ns = dynamic_cast<NamespaceDecl*>(expr)) {
@@ -3241,7 +3233,7 @@ namespace jc {
             props.push_back({"value", transformQuote(kw->value.get())});
             return makeASTNodeCall("KeywordArgExpr", kw->name.line, std::move(props));
         }
-        
+
         JC2_THROW(ParserError, "Unsupported AST node in quote block.");
     }
 
@@ -3292,7 +3284,7 @@ namespace jc {
             int endPos = typeHint ? typeHint->endPos : name.position + static_cast<int>(name.lexeme.length());
             return withPosPat(std::make_unique<RestPattern>(name, mod, isConst, std::move(typeHint)), startPos, endPos);
         }
-        
+
         if (hasMod) {
             Token name(TokenType::ERROR, "");
             if (match({TokenType::DOLLAR})) {
@@ -3392,11 +3384,11 @@ namespace jc {
                         else if (match({TokenType::CONST})) elemConst = true;
                         else break;
                     }
-                    
+
                     if (match({TokenType::ELLIPSIS})) {
                         Token name = consume(TokenType::IDENTIFIER, "Parser Error: Expect variable name or '_' after '...'.");
                         auto typeHint = parseOptionalTypeHint();
-                        
+
                         bool hasRest = false;
                         for (const auto& pat : currentRow) {
                             if (dynamic_cast<RestPattern*>(pat.get())) {
@@ -3427,9 +3419,9 @@ namespace jc {
                         current = savedPos;
                     }
                 }
-                
+
                 currentRow.push_back(parsePattern());
-                
+
                 if (!match({TokenType::COMMA})) {
                     if (check(TokenType::SEMICOLON) || check(TokenType::RBRACKET)) {
                         // fine
@@ -3462,7 +3454,7 @@ namespace jc {
         if (isDictPattern) {
             std::vector<std::pair<std::string, std::unique_ptr<Pattern>>> entries;
             std::unique_ptr<RestPattern> rest = nullptr;
-            
+
             while (!check(TokenType::RBRACE) && !isAtEnd()) {
                 while (match({TokenType::NEWLINE})) {}
                 if (check(TokenType::RBRACE)) break;
@@ -3477,14 +3469,14 @@ namespace jc {
                     else if (match({TokenType::CONST})) { elemConst = true; elemHasMod = true; }
                     else break;
                 }
-                
+
                 if (match({TokenType::ELLIPSIS})) {
                     Token name = consume(TokenType::IDENTIFIER, "Parser Error: Expect variable name or '_' after '...'.");
                     auto typeHint = parseOptionalTypeHint();
                     rest = std::make_unique<RestPattern>(name, elemMod, elemConst, std::move(typeHint));
                     break; // Rest must be last
                 }
-                
+
                 std::string keyStr;
                 Token keyTok = peek();
                 if (match({TokenType::IDENTIFIER})) {
@@ -3494,7 +3486,7 @@ namespace jc {
                 } else {
                     JC2_THROW(ParserError, "Expect identifier or string as dict pattern key.");
                 }
-                
+
                 if (!elemHasMod && match({TokenType::COLON})) {
                     entries.push_back({keyStr, parsePattern()});
                 } else {
@@ -3516,7 +3508,7 @@ namespace jc {
             int endPos = previous().position + static_cast<int>(previous().lexeme.length());
             return withPosPat(std::make_unique<DictPattern>(std::move(entries), std::move(rest)), startPos, endPos);
         }
-        
+
         auto expr = call();
         if (auto* var = dynamic_cast<Variable*>(expr.get())) {
             auto typeHint = parseOptionalTypeHint();
@@ -3594,7 +3586,7 @@ namespace jc {
             if (check(TokenType::RBRACE)) break;
 
             MatchBranch branch;
-            
+
             do {
                 branch.patterns.push_back(parsePattern());
             } while (match({TokenType::COMMA}));
@@ -3608,7 +3600,7 @@ namespace jc {
             consume(TokenType::ARROW, "Parser Error: Expect '=>' after match pattern.");
 
             branch.body = parseMatchBody();
-            
+
             branches.push_back(std::move(branch));
 
             match({TokenType::COMMA});
@@ -3648,14 +3640,14 @@ namespace jc {
         while (!check(TokenType::RBRACE) && !isAtEnd()) {
             while (match({ TokenType::SEMICOLON, TokenType::NEWLINE })) {}
             if (check(TokenType::RBRACE)) break;
-            
+
             auto expr = expression();
             if (auto* seq = dynamic_cast<SequenceExpr*>(expr.get())) {
                 for (auto& e : seq->expressions) stmts.push_back(std::move(e));
             } else {
                 stmts.push_back(std::move(expr));
             }
-            
+
             if (!check(TokenType::RBRACE) && !isAtEnd() && !check(TokenType::SEMICOLON) && !check(TokenType::NEWLINE)) {
                 JC2_THROW(ParserError, "Expect newline or ';' after statement.");
             }
@@ -4276,10 +4268,10 @@ namespace jc {
 
             // 1. 尝试将第一个元素当成可能的标识符或常数提取出来
             int savedPos = current;
-            
+
             bool isSimpleId = check(TokenType::IDENTIFIER);
             Token maybeIdTok = peek(); // 暂存这个可能的名字
-            
+
             bool isRest = false;
             if (match({TokenType::ELLIPSIS})) {
                 isRest = true;
@@ -4293,7 +4285,7 @@ namespace jc {
                     advance(); // 吞掉这个标识符
                     int tempPos = current;
                     while (tempPos < static_cast<int>(tokens.size()) && tokens[tempPos].type == TokenType::NEWLINE) tempPos++;
-                    if (tempPos < static_cast<int>(tokens.size()) && 
+                    if (tempPos < static_cast<int>(tokens.size()) &&
                         (tokens[tempPos].type == TokenType::COLON || tokens[tempPos].type == TokenType::COMMA || tokens[tempPos].type == TokenType::RBRACE)) {
                         // 确实是简写或普通标识符 key
                     } else {
@@ -4301,7 +4293,7 @@ namespace jc {
                         current = savedPos; // 回退
                     }
                 }
-                
+
                 if (!isSimpleId) {
                     key = ternary(); // 它不是简单的标识符，按常规表达式读取
                 }

@@ -925,7 +925,14 @@ Value VM::run(int targetFrameDepth) {
                     }
                 }
 
-                int capturedFnIdx = fnIdx;
+                    for (int i = 0; i < closure->upvalueCount; ++i) {
+                        if (!fn->upvalues[i].isRef || !closure->upvalues[i]) continue;
+                        ObjUpVal* uv = closure->upvalues[i];
+                        uv->isRefBinding = true;
+                        if (!uv->isGlobalRef && uv->location != &uv->closed) uv->isStackRef = true;
+                    }
+
+                    int capturedFnIdx = fnIdx;
                 VM* vm = this;
                 Value currentSelf = frame->selfContext;
                 Value currentClass = frame->classContext;
@@ -1118,7 +1125,12 @@ Value VM::run(int targetFrameDepth) {
                             break;
                         }
                     }
-                    if (upval) pendingCallRefs.push_back({ argIndex, upval, ref.isConst });
+                    if (upval) {
+                        upval->isRefBinding = true;
+                        if (sourceType != 1 && !upval->isGlobalRef && upval->location != &upval->closed)
+                            upval->isStackRef = true;
+                        pendingCallRefs.push_back({ argIndex, upval, ref.isConst });
+                    }
                 }
                 break;
             }
@@ -4757,6 +4769,14 @@ Value VM::run(int targetFrameDepth) {
                 auto* task = GcHeap::get().allocate<ObjTask>();
                 auto* state = new TaskState();
                 state->closure = callee.asFunction();
+                for (int i = 0; i < state->closure->upvalueCount; ++i) {
+                    ObjUpVal* uv = state->closure->upvalues[i];
+                    if (uv && uv->isRefBinding && uv->isStackRef) {
+                        delete state;
+                        JC2_THROW(RuntimeError,
+                            "Cannot capture a ref to a stack local across a task boundary; use state or a global.");
+                    }
+                }
                 if (c > 0 && c < static_cast<int>(chunk->constants.size())) {
                     Value label = chunk->constants.data()[c];
                     if (label.isString()) state->label = label.asString();

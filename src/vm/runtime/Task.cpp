@@ -22,6 +22,12 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     if (static_cast<int>(state->frames.size()) < snapshotCount) {
         state->frames.resize(snapshotCount);
     }
+    int totalRegisters = 0;
+    for (int i = root; i < frameCount; ++i) {
+        totalRegisters += frames[i].function->localCount + frames[i].function->refCount;
+    }
+    state->registerBlock.resize(totalRegisters);
+    int blockOffset = 0;
     for (int i = root; i < frameCount; ++i) {
         CallFrame* f = &frames[i];
         TaskFrameSnapshot& snap = state->frames[i - root];
@@ -44,9 +50,12 @@ void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
         snap.profileAccumMs = f->profileAccumMs;
         snap.childTimeMs = f->childTimeMs;
         snap.instructionCount = f->instructionCount;
-        int count = f->function->localCount + f->function->refCount + 64;
-        snap.registers.resize(count);
-        for (int k = 0; k < count; ++k) snap.registers[k] = registers[f->registerBase + k];
+        snap.registerOffset = blockOffset;
+        snap.registerCount = f->function->localCount + f->function->refCount;
+        for (int k = 0; k < snap.registerCount; ++k) {
+            state->registerBlock[snap.registerOffset + k] = registers[f->registerBase + k];
+        }
+        blockOffset += snap.registerCount;
         snap.handlers.clear();
         for (const auto& h : exceptionHandlers) {
             if (h.frameIndex == i) snap.handlers.push_back({h.ip, h.errReg, h.deferBase, h.silent, h.includeStackDepth});
@@ -117,8 +126,10 @@ void VM::restoreTaskFrames(ObjTask* task) {
         f.profileAccumMs = snap.profileAccumMs;
         f.childTimeMs = snap.childTimeMs;
         f.instructionCount = snap.instructionCount;
-        int count = static_cast<int>(snap.registers.size());
-        for (int k = 0; k < count; ++k) registers[rootBase + k] = snap.registers[k];
+        int count = snap.registerCount;
+        for (int k = 0; k < count; ++k) {
+            registers[rootBase + k] = state->registerBlock[snap.registerOffset + k];
+        }
         for (const auto& saved : snap.handlers) {
             ExceptionHandler h;
             h.frameIndex = frameCount;
@@ -275,6 +286,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         state->refBindings.clear();
         state->error = ex.val;
         state->frames.clear();
+        state->registerBlock.clear();
     } catch (const Jc2Error& ex) {
         state->failed = true;
         state->done = true;
@@ -282,6 +294,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
+        state->registerBlock.clear();
     } catch (const std::exception& ex) {
         state->failed = true;
         state->done = true;
@@ -289,6 +302,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         state->refBindings.clear();
         state->error = Value(ex.what());
         state->frames.clear();
+        state->registerBlock.clear();
     } catch (...) {
         state->failed = true;
         state->done = true;
@@ -296,6 +310,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         state->refBindings.clear();
         state->error = Value("Unknown VM Error");
         state->frames.clear();
+        state->registerBlock.clear();
     }
 
     state->defers.assign(deferStack.begin(), deferStack.end());
@@ -323,6 +338,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     if (g_profile && task != mainTaskRef) profiler.taskDone();
     state->result = outcome;
     state->frames.clear();
+        state->registerBlock.clear();
     state->refBindings.clear();
     result.kind = TaskSliceOutcome::Kind::Done;
     result.value = outcome;
@@ -535,6 +551,7 @@ void VM::cancelTask(ObjTask* task) {
         if (g_profile) profiler.taskCancelled();
         profileDroppedTaskFrames(cs);
         cs->frames.clear();
+        cs->registerBlock.clear();
         cs->refBindings.clear();
         cs->result = Value::none();
     }

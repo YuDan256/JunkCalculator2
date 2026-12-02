@@ -258,8 +258,8 @@ VM::VM() {
                 GcHeap::get().markValue(frame.classContext);
                 GcHeap::get().markValue(frame.jitReturnSlot);
                 if (frame.operation && frame.operation->mark) frame.operation->mark();
-                for (auto& v : frame.registers) GcHeap::get().markValue(v);
             }
+            for (auto& v : state->registerBlock) GcHeap::get().markValue(v);
             for (ObjClosure* closure : state->defers) GcHeap::get().markObj(closure);
             for (auto& ref : state->refBindings) {
                 if (ref.upval) GcHeap::get().markObj(ref.upval);

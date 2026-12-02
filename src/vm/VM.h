@@ -82,7 +82,8 @@ struct TaskFrameSnapshot {
     Value selfContext = Value::none();
     Value classContext = Value::none();
     Value jitReturnSlot = Value::none();
-    std::vector<Value> registers;
+    int registerOffset = 0;
+    int registerCount = 0;
     std::vector<TaskExceptionHandler> handlers;
     int yieldRegister = -1;
     Value pendingReturnValue = Value::none();
@@ -107,6 +108,7 @@ struct TaskState {
     ObjClosure* closure = nullptr;
     std::string name;
     std::vector<TaskFrameSnapshot> frames;
+    std::vector<Value> registerBlock;
     std::vector<TaskRefSnapshot> refBindings;
     std::vector<ObjClosure*> defers;
     bool started = false;

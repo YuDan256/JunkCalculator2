@@ -1268,10 +1268,18 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
     // 3. Binary Emission
     int lastLine = 0;
     for (const auto& inst : insts) {
+        int prevLine = lastLine;
         if (inst.node && inst.node->line > 0) lastLine = inst.node->line;
         for (size_t i = 0; i < inst.words.size(); ++i) {
-            int line = (i < inst.wordLines.size() && inst.wordLines[i] > 0)
-                ? inst.wordLines[i] : lastLine;
+            int line;
+            if (i < inst.wordLines.size()) {
+                // Synthetic preWords: use their own line, else the previous
+                // stable instruction line; never the loop body line.
+                line = inst.wordLines[i] > 0 ? inst.wordLines[i]
+                    : (prevLine > 0 ? prevLine : lastLine);
+            } else {
+                line = lastLine;
+            }
             chunk.write(inst.words[i], line);
         }
     }

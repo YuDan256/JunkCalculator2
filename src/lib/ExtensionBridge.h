@@ -15,7 +15,7 @@ extern thread_local std::vector<Value> nativeTempRefs;
 struct ModuleLoadContext {
     std::unordered_map<std::string, Value>* env;
     std::unordered_map<std::string, std::function<Value(const std::vector<Value>&)>>* builtins;
-    std::unordered_map<std::string, std::set<int>>* arity;
+    std::unordered_map<std::string, int>* requiredCount;
     std::unordered_map<std::string, std::vector<std::string>>* paramNames;
     std::unordered_map<std::string, std::string>* restName;
     std::unordered_map<std::string, std::vector<std::string>>* kwargNames;

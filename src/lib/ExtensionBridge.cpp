@@ -265,14 +265,7 @@ static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const ch
 
     (*mctx->builtins)[name] = callable;
 
-    std::set<int> aritySet;
-    if (!rest_name || !rest_name[0]) {
-        int max_arity = param_count > 0 ? param_count : required_count;
-        for (int i = required_count; i <= max_arity; ++i) {
-            aritySet.insert(i);
-        }
-    }
-    (*mctx->arity)[name] = aritySet;
+    (*mctx->requiredCount)[name] = required_count;
 
     if (param_count > 0) {
         std::vector<std::string> pnames;

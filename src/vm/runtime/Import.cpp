@@ -188,7 +188,7 @@ Value VM::execImport(std::string name, bool packagePath) {
     ns->name = displayName;
 
     std::string resolved = "";
-    
+
 #if defined(_WIN32)
     std::string nativeExt = ".dll";
 #else
@@ -273,14 +273,14 @@ Value VM::execImport(std::string name, bool packagePath) {
 
         std::unordered_map<std::string, Value> tempGlobals;
         std::unordered_map<std::string, NativeCallable> tempNatives;
-        std::unordered_map<std::string, std::set<int>> tempArity;
+        std::unordered_map<std::string, int> tempRequiredCount;
         std::unordered_map<std::string, std::vector<std::string>> tempParamNames;
         std::unordered_map<std::string, std::string> tempRestName;
         std::unordered_map<std::string, std::vector<std::string>> tempKwargNames;
         std::unordered_map<std::string, std::string> tempKwargsName;
         std::unordered_map<std::string, int> tempKwargDefaultCount;
 
-        ModuleLoadContext mctx = { &tempGlobals, &tempNatives, &tempArity, &tempParamNames, &tempRestName, &tempKwargNames, &tempKwargsName, &tempKwargDefaultCount };
+        ModuleLoadContext mctx = { &tempGlobals, &tempNatives, &tempRequiredCount, &tempParamNames, &tempRestName, &tempKwargNames, &tempKwargsName, &tempKwargDefaultCount };
 
         size_t old_size = jc::nativeTempRefs.size();
         int res = init_fn(reinterpret_cast<JC2_VMContext>(this), &mctx, get_host_api());
@@ -303,14 +303,14 @@ Value VM::execImport(std::string name, bool packagePath) {
             );
             GcObjGuard closureGuard(closure);
             closure->nativeFn = std::make_any<NativeCallable>(kv.second);
-            
-            auto ait = tempArity.find(kv.first);
+
+            auto ait = tempRequiredCount.find(kv.first);
             auto pit = tempParamNames.find(kv.first);
             auto rit = tempRestName.find(kv.first);
             auto kwit = tempKwargNames.find(kv.first);
             auto kwnit = tempKwargsName.find(kv.first);
             auto kwdcit = tempKwargDefaultCount.find(kv.first);
-            
+
             if (pit != tempParamNames.end()) {
                 closure->paramNames = pit->second;
                 for (size_t j = 0; j < closure->paramNames.size(); ++j) {
@@ -321,16 +321,14 @@ Value VM::execImport(std::string name, bool packagePath) {
             if (kwit != tempKwargNames.end()) closure->kwargNames = kwit->second;
             if (kwnit != tempKwargsName.end()) closure->kwargsName = kwnit->second;
             if (kwdcit != tempKwargDefaultCount.end()) closure->setKwargDefaultsFromCount(kwdcit->second);
-            if (ait != tempArity.end() && !ait->second.empty()) {
-                int minA = *ait->second.begin();
-                int maxA = *ait->second.rbegin();
-                if (closure->paramNames.empty()) {
-                    for (int j = 0; j < maxA; ++j) {
-                        closure->paramNames.push_back("_" + std::to_string(j));
-                        closure->isRef.push_back(false);
-                    }
+            if (ait != tempRequiredCount.end()) {
+                int required = ait->second;
+                while (static_cast<int>(closure->paramNames.size()) < required) {
+                    closure->paramNames.push_back("_" + std::to_string(closure->paramNames.size()));
+                    closure->isRef.push_back(false);
                 }
-                for (int j = minA; j < maxA; ++j) {
+                int maxA = static_cast<int>(closure->paramNames.size());
+                for (int j = required; j < maxA; ++j) {
                     closure->defaultValues.push_back(Value::uninit());
                 }
             }
@@ -428,7 +426,7 @@ Value VM::execImport(std::string name, bool packagePath) {
     newFrame.function = modFn.get();
     newFrame.chunk = &modFn->chunk;
     newFrame.ip = 0;
-    
+
     CallFrame* currentFrame = &frames[frameCount - 1];
     int newBase = currentFrame->registerBase + currentFrame->function->localCount + currentFrame->function->refCount;
     int newTotalCount = modFn->localCount + modFn->refCount;
@@ -440,13 +438,13 @@ Value VM::execImport(std::string name, bool packagePath) {
     newFrame.closure = nullptr;
     newFrame.selfContext = Value::none();
     newFrame.classContext = Value::none();
-    
+
     for (int i = 0; i < modFn->localCount; ++i) {
         registers[newFrame.registerBase + i] = Value::none();
     }
-    
+
     populateRefParams(newFrame, modFn.get());
-    
+
     if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
     int targetDepth = frameCount;
     profileFrameStart(&newFrame);
@@ -545,7 +543,7 @@ void VM::execCompileTimeImport(const std::string& name) {
     }
 
     std::string resolved = "";
-    
+
     resolved = helpers::safeResolveImportPath(name);
     if (isPackageDir(to_path(resolved))) {
         resolved = packagePathString(to_path(resolved) / "init.jc2");
@@ -606,7 +604,7 @@ void VM::execCompileTimeImport(const std::string& name) {
     newFrame.function = modFn.get();
     newFrame.chunk = &modFn->chunk;
     newFrame.ip = 0;
-    
+
     int newBase = 0;
     if (frameCount > 0) {
         CallFrame* prev = &frames[frameCount - 1];
@@ -621,15 +619,15 @@ void VM::execCompileTimeImport(const std::string& name) {
     newFrame.closure = nullptr;
     newFrame.selfContext = Value::none();
     newFrame.classContext = Value::none();
-    
+
     for (int i = 0; i < modFn->localCount; ++i) {
         registers[newFrame.registerBase + i] = Value::none();
     }
-    
+
     populateRefParams(newFrame, modFn.get());
-    
+
     if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
-    
+
     int targetDepth = frameCount;
     profileFrameStart(&newFrame);
     frames[frameCount++] = newFrame;
@@ -698,7 +696,7 @@ void VM::execCompileTimeImport(const std::string& name) {
         JC2_THROW(RuntimeError, "Compile-time module script must not use top-level 'return'.");
     }
     ObjNamespace* ns = static_cast<ObjNamespace*>(nsVal.asObj());
-    
+
     for (const auto& [k, field] : ns->fields) {
         auto it = globalNames.find(k);
         if (it == globalNames.end()) {
@@ -711,11 +709,10 @@ void VM::execCompileTimeImport(const std::string& name) {
             globals[it->second] = *(field.upval->location);
         }
     }
-    
+
     loadedModules[name] = Value(ns);
     importedModules.insert(name);
 }
 
 
 }  // namespace jc
-

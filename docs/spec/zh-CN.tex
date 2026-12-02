@@ -1593,22 +1593,22 @@ job.join()      // 2
 \subsection{spawn}
 
 \begin{lstlisting}
-spawn call
-spawn label call
-spawn { body }
-spawn label { body }
+spawn expression
+spawn :label expression
 \end{lstlisting}
 
-\jc{label} 只接受普通字符串或 r 字符串，并且必须非空：
+\jc{label} 是 \jc{:} 后跟标识符；标签是句柄的调试元数据，不创建变量、
+不进入作用域、不参与遮蔽。
 
 \begin{lstlisting}
 job = spawn fetch(url)
-job = spawn 'fetcher' fetch(url)
-worker = spawn r'worker\io' { ... }
+job = spawn :fetcher fetch(url)
+worker = spawn :worker_io { ... }
 \end{lstlisting}
 
-标签是句柄的调试元数据，不创建变量、不进入作用域、不参与遮蔽。
-f-string、变量和空字符串不能作为标签。
+\jc{spawn} 的 body 是隐式零参数闭包：创建任务时只做闭包捕获，不执行 body；
+body 在第一次 \jc{resume} 或 \jc{join} 时求值。自由变量按值捕获，需要共享
+写回时必须显式使用 \jc{ref} 或 \jc{state}。
 
 \jc{spawn} 返回 \jc{task} 值。任务在创建时处于 PENDING 状态；第一次
 \jc{resume} 或 \jc{join} 才开始执行。
@@ -2808,4 +2808,3 @@ namespace 与模块 & 第 11 节 & 字段导出、include、导入解析、packa
 \end{center}
 
 \end{document}
-

@@ -516,7 +516,7 @@
       "signature": "return [expr]"
     },
     "spawn": {
-      "signature": "spawn [label] call  |  spawn [label] { body }"
+      "signature": "spawn [:label] expression"
     },
     "yield": {
       "signature": "yield [expression]"
@@ -996,7 +996,7 @@
       "signature": "v.name()",
       "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
       "examples": [
-        "job = spawn 'worker' { return 1 }; job.name()"
+        "job = spawn :worker { return 1 }; job.name()"
       ]
     },
     "status": {

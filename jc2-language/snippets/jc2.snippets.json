@@ -165,7 +165,7 @@
     "Spawn Task": {
         "prefix": "spawn",
         "body": [
-            "${1:job} = spawn ${2:'worker'} {",
+            "${1:job} = spawn :${2:worker} {",
             "\t$0",
             "}"
         ],

@@ -1530,21 +1530,16 @@ namespace jc {
         if (match({ TokenType::SPAWN })) {
             Token spawnTok = previous();
             std::string label;
-            if (check(TokenType::FSTRING)) {
-                JC2_THROW(SyntaxError, "Parser Error: spawn labels cannot be f-strings.");
-            }
-            if (check(TokenType::STRING) || check(TokenType::RSTRING)) {
-                Token labelTok = advance();
+            if (match({ TokenType::COLON })) {
+                Token labelTok = consume(TokenType::IDENTIFIER,
+                    "Parser Error: Expect label after ':' in spawn.");
                 label = labelTok.lexeme;
-                if (label.empty()) {
-                    JC2_THROW(SyntaxError, "Parser Error: spawn label must not be empty.");
-                }
             }
             std::unique_ptr<Expr> body;
             if (check(TokenType::LBRACE)) {
                 body = parseBlock();
             } else {
-                body = call();
+                body = expression();
             }
             int endPos = body->endPos;
             return withPos(std::make_unique<SpawnExpr>(spawnTok, std::move(body), std::move(label)),

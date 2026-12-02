@@ -46,49 +46,45 @@ job.join()     // 2
 ## 3. spawn 语法
 
 ```text
-spawn 调用
-spawn 调用标签 调用
-spawn 块
-spawn 调用标签 块
+spawn expression
+spawn :label expression
 ```
 
 示例：
 
 ```jc2
 job = spawn fetch(url)
-job = spawn 'fetcher' fetch(url)
+job = spawn :fetcher fetch(url)
 
 job = spawn {
     ...
 }
-job = spawn 'worker' {
+job = spawn :worker {
     ...
 }
 ```
 
 ### 标签
 
-只接受普通字符串或 r 字符串：
+标签写作 `:identifier`：
 
 ```jc2
-spawn 'fetcher' fetch(url)
-spawn "fetcher" fetch(url)
-spawn r'worker\io' fetch(url)
+spawn :fetcher fetch(url)
+spawn :worker_io { ... }
 ```
 
 不接受：
 
 ```jc2
-spawn f'{name}' fetch(url)
-spawn nameVar fetch(url)
-spawn '' fetch(url)
+spawn 'fetcher' fetch(url)     // 旧字符串标签语法
+spawn : fetch(url)             // 缺少标识符
+spawn :1 fetch(url)            // 不是标识符
 ```
 
 标签规则：
 
 ```text
-必须是字符串字面量
-必须非空
+必须是标识符
 不创建变量
 不进入作用域
 不参与遮蔽
@@ -254,7 +250,7 @@ producer() = {
     return x + 1
 }
 
-job = spawn 'producer' producer()
+job = spawn :producer producer()
 
 job.resume(none)   // 1
 job.resume(10)     // 11

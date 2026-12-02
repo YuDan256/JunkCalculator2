@@ -5376,22 +5376,22 @@
       ]
     },
     "spawn": {
-      "signature": "spawn [label] call  |  spawn [label] { body }",
+      "signature": "spawn [:label] expression",
       "desc": [
         "Creates a new task body and returns a task handle.",
         "",
-        "• The optional label must be a non-empty STRING or RSTRING literal.",
+        "• The optional label is an identifier written as :name.",
         "• The label is debug metadata only and does not create a variable.",
-        "• An f-string, variable, or empty string is rejected as a label.",
-        "• A task is lazy, so its body starts on the first resume() or join().",
+        "• The body is an implicit zero-argument closure; it starts on the first resume() or join().",
+        "• Free variables are captured by value; use ref or state for shared writes.",
         "• A yield inside any nested call suspends the whole task body.",
-        "• The handle offers resume, join, cancel, isAlive, and name.",
+        "• The handle offers resume, join, cancel, isAlive, name, and status.",
         "See also: /help yield, /help task"
       ],
       "examples": [
         "job = spawn fetch(url)",
-        "job = spawn 'fetcher' fetch(url)",
-        "job = spawn 'worker' { yield 1; return 2 }"
+        "job = spawn :fetcher fetch(url)",
+        "job = spawn :worker { yield 1; return 2 }"
       ]
     },
     "yield": {
@@ -6723,7 +6723,7 @@
       "signature": "v.name()",
       "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
       "examples": [
-        "job = spawn 'worker' { return 1 }; job.name()"
+        "job = spawn :worker { return 1 }; job.name()"
       ]
     },
     "status": {

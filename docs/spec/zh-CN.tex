@@ -840,6 +840,9 @@ match 分支变量与 comprehension 变量保持局部。
 \jc{ref x = expr} 先求值 \jc{expr}，再写入外层 \jc{x}。
 \jc{ref x += expr} 在外层变量上执行读改写。
 函数参数 \jc{ref x} 要求调用实参为 lvalue；字面量与临时值产生 \jc{TypeError}。
+\jc{ref} 绑定在任务挂起/恢复后保持有效：恢复时重新绑定到恢复后的外层 \jc{local}。
+指向栈 \jc{local} 的 \jc{ref} 不得跨 \jc{spawn} 边界；指向全局绑定或 \jc{state} 的
+\jc{ref} 可以跨任务，但属于共享可变状态。
 
 \subsubsection{state 绑定}
 
@@ -1610,6 +1613,10 @@ f-string、变量和空字符串不能作为标签。
 \jc{spawn} 返回 \jc{task} 值。任务在创建时处于 PENDING 状态；第一次
 \jc{resume} 或 \jc{join} 才开始执行。
 
+任务创建时检查闭包捕获的 \jc{ref}：指向栈 \jc{local} 的 \jc{ref} 产生
+\jc{RuntimeError}；指向全局绑定或 \jc{state} 的 \jc{ref} 允许。按值捕获的
+\jc{local} 保持独立副本，不因任务挂起而变为共享。
+
 \subsection{task 句柄}
 
 \begin{lstlisting}
@@ -1652,6 +1659,9 @@ local x = yield expression
 \jc{yield} 表达式的结果是 \jc{resume(value)} 传入的值，没有传值时是
 \jc{none}。\jc{yield} 可以在普通函数、块、\jc{defer}、\jc{catch} 和顶层
 出现。
+
+带 \jc{ref} 参数的函数可以 \jc{yield}；同一任务内恢复后，\jc{ref} 参数仍绑定
+同一 lvalue。任务挂起/恢复不改变按值捕获的副本。
 
 任务语法不包含 \jc{await}、\jc{async} 或 \jc{yield} 委托形式。
 

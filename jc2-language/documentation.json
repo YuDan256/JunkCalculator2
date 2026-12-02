@@ -992,11 +992,11 @@
         "job = spawn { yield 1 }; job.cancel(); job.isAlive()"
       ]
     },
-    "name": {
-      "signature": "v.name()",
+    "label": {
+      "signature": "v.label()",
       "desc": "Returns the spawn label, or an empty string when the task is unnamed.",
       "examples": [
-        "job = spawn :worker { return 1 }; job.name()"
+        "job = spawn :worker { return 1 }; job.label()"
       ]
     },
     "status": {

@@ -112,7 +112,7 @@ void BuiltinRegistry::registerArrayFunctions() {
         VM::activeVM->cancelTask(static_cast<ObjTask*>(self.asObj()));
         return Value::none();
     };
-    auto taskNameFn = [](const std::vector<Value>&) -> Value {
+    auto taskLabelFn = [](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
         auto* state = static_cast<TaskState*>(static_cast<ObjTask*>(self.asObj())->state);
         return Value(state ? state->label : std::string{});
@@ -148,7 +148,7 @@ void BuiltinRegistry::registerArrayFunctions() {
     regMethod(VM::activeVM->taskProto, "join", {}, taskJoinFn);
     regMethod(VM::activeVM->taskProto, "isAlive", {}, taskAliveFn);
     regMethod(VM::activeVM->taskProto, "cancel", {}, taskCancelFn);
-    regMethod(VM::activeVM->taskProto, "name", {}, taskNameFn);
+    regMethod(VM::activeVM->taskProto, "label", {}, taskLabelFn);
     regMethod(VM::activeVM->taskProto, "status", {}, taskStatusFn);
     regMethod(VM::activeVM->taskProto, "__iter__", {}, taskIterFn);
     regMethod(VM::activeVM->taskProto, "__next__", {}, taskNextFn);
@@ -508,7 +508,7 @@ void BuiltinRegistry::registerArrayFunctions() {
             ObjList* result = GcHeap::get().allocate<ObjList>();
             GcObjGuard guard(result);
             if (l->vec.empty()) return Value(result);
-            Value acc = l->vec[0]; 
+            Value acc = l->vec[0];
             GcValueGuard accGuard(acc);
             result->vec.push_back(acc);
             for (size_t i = 1; i < l->vec.size(); ++i) { acc = opBody(acc, l->vec[i]); result->vec.push_back(acc); }
@@ -669,7 +669,7 @@ void BuiltinRegistry::registerListConversion() {
     reg("toList", { 1 }, [](const std::vector<Value>& args) -> Value {
         Value arg = args[0];
         if (arg.isObjType(ObjType::LIST)) return arg;
-        
+
 
         if (arg.isObjType(ObjType::REAL_MATRIX)) {
             const auto& m = static_cast<ObjRealMatrix*>(arg.asObj())->mat;
@@ -868,7 +868,7 @@ void BuiltinRegistry::registerListConversion() {
         int start = !args[0].isUninit() ? static_cast<int>(std::round(args[0].asFloat())) : 0;
         ObjList* result = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(result);
-        
+
         int idx = start;
         if (helpers::iterateIterable(self, [&](const Value& nextVal) {
             ObjList* pair = GcHeap::get().allocate<ObjList>();
@@ -880,7 +880,7 @@ void BuiltinRegistry::registerListConversion() {
         })) {
             return Value(result);
         }
-        
+
         if (self.isObjType(ObjType::SET)) {
             for (const auto& e : static_cast<ObjSet*>(self.asObj())->entries()) {
                 ObjList* pair = GcHeap::get().allocate<ObjList>();
@@ -946,10 +946,10 @@ void BuiltinRegistry::registerListConversion() {
 
     auto groupByCore = [this](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "groupBy() requires a single-parameter function.");
-        
+
         ObjDict* result = GcHeap::get().allocate<ObjDict>();
         GcObjGuard guard(result);
-        
+
         auto processElement = [&](const Value& val) {
             jc::checkInterrupt();
             Value key = safeCallValue(f, { val });
@@ -969,7 +969,7 @@ void BuiltinRegistry::registerListConversion() {
         })) {
             return Value(result);
         }
-        
+
         if (argList.isObjType(ObjType::SET)) {
             for (const auto& e : static_cast<ObjSet*>(argList.asObj())->entries()) processElement(e);
         } else if (argList.isObjType(ObjType::LIST)) {
@@ -1048,4 +1048,3 @@ void BuiltinRegistry::registerListConversion() {
 // =================================================================
 
 }  // namespace jc
-

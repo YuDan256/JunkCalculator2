@@ -178,7 +178,7 @@ assertThrows(fn, tag) = {
     assertThrows(() => sys.compileCode("spawn 'x' { return 1 }"), "T8.old_label_syntax")
     assertEq((spawn 1).resume(), 1, "T8.expression_body_int")
     assertEq((spawn "x").resume(), "x", "T8.expression_body_string")
-    assertEq((spawn :named 5).name(), "named", "T8.colon_label")
+    assertEq((spawn :named 5).label(), "named", "T8.colon_label")
 }
 
 local topRes = yield "top_ping"
@@ -293,14 +293,14 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertEq(count, 0, "T15.cancelled_stops_quietly")
 }
 
-// T16: task name reads the debug label only
+// T16: task label is debug metadata only
 {
     named = spawn :calc { return 1 }
     anonymous = spawn { return 2 }
     raw = spawn :raw_name { return 3 }
-    assertEq(named.name(), "calc", "T16.named")
-    assertEq(anonymous.name(), "", "T16.anonymous")
-    assertEq(raw.name(), "raw_name", "T16.raw")
+    assertEq(named.label(), "calc", "T16.named")
+    assertEq(anonymous.label(), "", "T16.anonymous")
+    assertEq(raw.label(), "raw_name", "T16.raw")
 }
 
 // T17: cancel inside a defer must still unwind the nested task's defers

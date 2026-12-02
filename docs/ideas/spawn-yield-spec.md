@@ -142,7 +142,7 @@ job.resume(value)
 job.join()
 job.cancel()
 job.isAlive()
-job.name()
+job.label()
 ```
 
 ### resume

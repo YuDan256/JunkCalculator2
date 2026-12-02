@@ -67,6 +67,7 @@ static std::pair<jc::DType, bool> parseTensorOptions(int argc, JC2_ValueHandle* 
     bool req_grad = defaultRequiresGrad;
     for (size_t i = start; i < (size_t)argc; ++i) {
         jc2::Value arg(argv[i]);
+        if (arg.is_none()) continue;
         if (arg.is_string()) {
             dt = jc::stringToDType(arg.as_string());
         } else {
@@ -708,7 +709,7 @@ static void parseNestedList(const jc2::Value& val, std::vector<double>& out_data
     if (val.is_list()) {
         jc2::List list(val.get_handle());
         int size = static_cast<int>(list.size());
-        
+
         if (current_depth == static_cast<int>(out_shape.size())) {
             out_shape.push_back(size);
         } else if (current_depth < static_cast<int>(out_shape.size())) {
@@ -716,7 +717,7 @@ static void parseNestedList(const jc2::Value& val, std::vector<double>& out_data
                 throwTensorError("Inconsistent sequence length in nested list.");
             }
         }
-        
+
         for (size_t i = 0; i < static_cast<size_t>(size); ++i) {
             parseNestedList(list.get(i), out_data, out_shape, current_depth + 1);
         }
@@ -739,7 +740,8 @@ FUNC(tensor) {
     bool rg = false;
 
     jc2::Value shape_val = (argc >= 2) ? jc2::Value(argv[1]) : jc2::Value::none();
-    
+
+
     if (shape_val.is_list()) {
         data = listToDoubles(arg0);
         shape = listToShape(shape_val);
@@ -875,7 +877,7 @@ FUNC(from_matrix) {
     if (!matVal.is_real_matrix()) jc2::throw_error(jc2::ErrorType::TypeError, "from_matrix expects a RealMatrix.");
     jc2::RealMatrix mat(matVal.get_handle());
     bool rg = (argc >= 2) ? jc2::Value(argv[1]).as_bool() : false;
-    
+
     int rows = mat.rows();
     int cols = mat.cols();
     jc::Tensor t({rows, cols}, jc::DType::Float64, rg);
@@ -1265,4 +1267,3 @@ int jc2_init(jc2::Module& mod) {
 }
 
 JC2_EXTENSION_INIT
-

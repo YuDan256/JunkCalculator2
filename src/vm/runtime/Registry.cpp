@@ -10,7 +10,7 @@ namespace jc {
 Value VM::makeTokenInstance(const Token& t) {
     Value tokenClassVal = getBuiltinValue("Token");
     if (!tokenClassVal.isClass()) return Value::none();
-    
+
     ObjInstance* inst = GcHeap::get().allocate<ObjInstance>();
     inst->classDef = static_cast<ObjClass*>(tokenClassVal.asObj());
     std::string typeStr = tokenTypeToString(t.type);
@@ -18,16 +18,16 @@ Value VM::makeTokenInstance(const Token& t) {
     if (paren != std::string::npos) {
         typeStr = typeStr.substr(0, paren);
     }
-    
+
     inst->ownPut("type", Value(typeStr), false, false);
     inst->ownPut("lexeme", Value(t.lexeme), false, false);
     inst->ownPut("line", Value::fromInt32(t.line), false, false);
     inst->ownPut("position", Value::fromInt32(t.position), false, false);
-    
+
     return Value(inst);
 }
 
-void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
+void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType, int defaultCount) {
     nativeBuiltins[name] = fn;
     builtinArity[name] = arity;
     builtinParamNames[name] = paramNames;
@@ -38,6 +38,7 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<in
     builtinKwargDefaultValueTexts[name] = std::move(kwargDefaultValueTexts);
     builtinParamTypes[name] = std::move(paramTypes);
     builtinReturnType[name] = std::move(returnType);
+    builtinDefaultCount[name] = defaultCount;
     if (name == "len" || name == "str" || name == "print") {
         ProtocolKind kind = name == "len" ? ProtocolKind::Len
                           : (name == "str" ? ProtocolKind::Str : ProtocolKind::Print);
@@ -161,6 +162,7 @@ Value VM::getBuiltinClosure(const std::string& name) {
                 closure->defaultValues.push_back(Value::uninit());
             }
         }
+        closure->padOptionals = builtinDefaultCount[name] > 0;
         auto nameFactoryIt = nameOperationFactories.find(name);
         if (nameFactoryIt != nameOperationFactories.end()) {
             if (name == "print") {
@@ -208,4 +210,3 @@ Value VM::getGlobalChecked(const std::string& name) {
 
 
 }  // namespace jc
-

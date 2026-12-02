@@ -160,9 +160,9 @@ void BuiltinRegistry::registerTypeChecks() {
         return Value(false);
         }, {"x"});
 
-    regModule(math_ns, "isapprox", { 2, 3, 4 }, [](const std::vector<Value>& args) -> Value {
-        double rtol = (args.size() >= 3 && !args[2].isUninit()) ? args[2].asFloat() : 1e-9;
-        double atol = (args.size() == 4 && !args[3].isUninit()) ? args[3].asFloat() : 0.0;
+    regModuleDefault(math_ns, "isapprox", {"a", "b", "rtol", "atol"}, 2, [](const std::vector<Value>& args) -> Value {
+        double rtol = !args[2].isUninit() ? args[2].asFloat() : 1e-9;
+        double atol = !args[3].isUninit() ? args[3].asFloat() : 0.0;
 
         // ★ 矩阵路径：同形状逐元素套用与标量相同的容差规则；形状不同返回 false。
         //   取值一律走 (r,c) 访问器（矩阵本版为列主序，直接碰 flat 会踩转置坑）。
@@ -216,7 +216,7 @@ void BuiltinRegistry::registerTypeChecks() {
             double tol = std::max(atol, rtol * std::max(std::abs(a), std::abs(b)));
             return Value(diff <= tol);
         }
-        }, {"a", "b", "rtol", "atol"});
+        });
 }
 
 // =================================================================
@@ -224,4 +224,3 @@ void BuiltinRegistry::registerTypeChecks() {
 // =================================================================
 
 }  // namespace jc
-

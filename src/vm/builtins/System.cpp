@@ -90,27 +90,27 @@ void BuiltinRegistry::registerSystemUtils() {
         return v.asInt32();
     };
 
-    regModule(ast_ns, "toNode", { 1, 2, 3 }, [astPosArg](const std::vector<Value>& args) -> Value {
+    regModuleDefault(ast_ns, "toNode", {"value", "line", "position"}, 2, [astPosArg](const std::vector<Value>& args) -> Value {
         int line = 0, position = 0;
-        if (args.size() >= 2) line = astPosArg(args[1], "toNode line");
-        if (args.size() >= 3) position = astPosArg(args[2], "toNode position");
+        if (!args[1].isUninit()) line = astPosArg(args[1], "toNode line");
+        if (!args[2].isUninit()) position = astPosArg(args[2], "toNode position");
         return ASTLiteralFromValue(args[0], line, position);
-    }, {"value", "line", "position"});
+    });
 
     regModule(ast_ns, "toValue", { 1 }, [](const std::vector<Value>& args) -> Value {
         return ASTLiteralToValue(args[0]);
     }, {"node"});
 
-    regModule(ast_ns, "gensym", { 0, 1, 2, 3 }, [astPosArg](const std::vector<Value>& args) -> Value {
+    regModuleDefault(ast_ns, "gensym", {"prefix", "line", "position"}, 3, [astPosArg](const std::vector<Value>& args) -> Value {
         static uint64_t counter = 0;
         std::string prefix = "gensym";
         int line = 0, position = 0;
-        if (args.size() >= 1) {
+        if (!args[0].isUninit()) {
             if (!args[0].isString()) JC2_THROW(TypeError, "ast.gensym expects a string prefix");
             prefix = args[0].asString();
         }
-        if (args.size() >= 2) line = astPosArg(args[1], "gensym line");
-        if (args.size() >= 3) position = astPosArg(args[2], "gensym position");
+        if (!args[1].isUninit()) line = astPosArg(args[1], "gensym line");
+        if (!args[2].isUninit()) position = astPosArg(args[2], "gensym position");
         std::string uniqueName = prefix + "#" + std::to_string(counter++);
 
         auto clsVal = VM::activeVM->getBuiltinValue("ASTNode");
@@ -124,7 +124,7 @@ void BuiltinRegistry::registerSystemUtils() {
         inst->ownPut("position", Value::fromInt32(position), false, false);
         inst->ownPut("name", Value(uniqueName), false, false);
         return Value(inst);
-    }, {"prefix", "line", "position"});
+    });
     regModule(sys_ns, "gc", { 0 }, [](const std::vector<Value>&) -> Value {
         // 1. 清理符号表达式的弱引用池
         jc::SymExpr::cleanupPool();
@@ -185,10 +185,10 @@ void BuiltinRegistry::registerSystemUtils() {
         return Value(BigInt(static_cast<int64_t>(h)));
         }, {"x"});
 
-    reg("copy", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
+    regDefault("copy", {"obj", "freeze"}, 1, [](const std::vector<Value>& args) -> Value {
         // freeze 三态：none = 保留原冻结状态（默认），true = 强制冻结，false = 强制不冻结
         int freezeMode = 0; // 0 = none, 1 = freeze, 2 = unfreeze
-        if (args.size() >= 2 && args[1].isBool()) {
+        if (!args[1].isUninit() && args[1].isBool()) {
             freezeMode = args[1].truthy() ? 1 : 2;
         }
         auto setFrozen = [&](bool& frozen, bool srcFrozen) {
@@ -289,10 +289,10 @@ void BuiltinRegistry::registerSystemUtils() {
             return v;
         };
         return deepCopyExact(args[0]);
-        }, {"obj", "freeze"}, "", {}, "", 0, {}, {}, TypeSig::sameAs(0));
+        }, "", {}, "", 0, {}, {}, TypeSig::sameAs(0));
 
-    regModule(sys_ns, "symconfig", { 0, 1 }, [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) {
+    regModuleDefault(sys_ns, "symconfig", {"dict_or_default"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (args[0].isUninit()) {
             ObjDict* d = GcHeap::get().allocate<ObjDict>();
             GcObjGuard guard(d);
             auto setField = [&](const std::string& k, Value v) {
@@ -335,14 +335,14 @@ void BuiltinRegistry::registerSystemUtils() {
             SymConfig::debugIntegration = v->asBool();
         }
         return Value::none();
-        }, {"dict_or_default"});
+        });
 
-    regModule(sys_ns, "setSymLimit", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(sys_ns, "setSymLimit", {"key", "value"}, 1, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString())
             JC2_THROW(TypeError, "setSymLimit() expects a string key.");
         std::string key = args[0].asString();
-        
-        if (args.size() == 1) {
+
+        if (args[1].isUninit()) {
             if (key == "default") {
                 SymConfig::maxExpandTerms = 2000;
                 SymConfig::maxAstNodes = 30000;
@@ -380,7 +380,7 @@ void BuiltinRegistry::registerSystemUtils() {
         else if (key == "maxEigvecDim") SymConfig::maxEigvecDim = static_cast<int>(val);
         else JC2_THROW(RuntimeError, "Unknown SymConfig key '" + key + "'.");
         return Value::none();
-        }, {"key", "val"});
+        });
 
     regModule(sys_ns, "registerHelp", { 2 }, [](const std::vector<Value>& args) -> Value {
         std::string path = helpPathArg(args[0]);
@@ -449,9 +449,9 @@ void BuiltinRegistry::registerSystemUtils() {
         return Value(HelpRouter::unregisterHelp(path));
         }, {"path"});
 
-    regModule(sys_ns, "helpPaths", { 0, 1 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(sys_ns, "helpPaths", {"prefix"}, 1, [](const std::vector<Value>& args) -> Value {
         std::string prefix;
-        if (!args.empty()) {
+        if (!args[0].isUninit()) {
             if (!args[0].isString())
                 JC2_THROW(TypeError, "helpPaths expects a prefix string.");
             prefix = args[0].asString();
@@ -462,10 +462,10 @@ void BuiltinRegistry::registerSystemUtils() {
             L->vec.push_back(Value(p));
         }
         return Value(L);
-        }, {"prefix"});
+        });
     // ★ 暴露给用户的原生 help() 内置函数
-    reg("help", { 0, 1 }, [](const std::vector<Value>& args) -> Value {
-        if (args.empty()) {
+    regDefault("help", {"topic"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (args[0].isUninit()) {
             return Value(jc::HelpRouter::helpText(""));
         }
 
@@ -474,7 +474,7 @@ void BuiltinRegistry::registerSystemUtils() {
 
         std::string topic = args[0].asString();
         return Value(jc::HelpRouter::helpText(topic));
-        }, {"topic"});
+        });
 }
 
 // =================================================================
@@ -503,17 +503,19 @@ void BuiltinRegistry::registerControlFlow() {
     reg("and", { 2 }, [](const std::vector<Value>& args) -> Value { return Value(args[0].truthy() && args[1].truthy()); }, {"a", "b"});
     reg("or", { 2 }, [](const std::vector<Value>& args) -> Value { return Value(args[0].truthy() || args[1].truthy()); }, {"a", "b"});
 
-    reg("seq", { 2, 3 }, [](const std::vector<Value>& args) -> Value {
-        double start, step, end;
-        if (args.size()==2) { start=args[0].asFloat(); end=args[1].asFloat(); step=(start<=end)?1.0:-1.0; }
-        else { start=args[0].asFloat(); step=args[1].asFloat(); end=args[2].asFloat(); }
+    regDefault("seq", {"start", "end", "step"}, 1, [](const std::vector<Value>& args) -> Value {
+        double start = args[0].asFloat();
+        double end = args[1].asFloat();
+        double step = args[2].isUninit()
+            ? (start <= end ? 1.0 : -1.0)
+            : args[2].asFloat();
         if (step == 0.0) JC2_THROW(MathError, "Step cannot be zero.");
         std::vector<double> vals;
         if (step>0) { for (double v=start; v<=end+Tol::EPS*100; v+=step) { jc::checkInterrupt(); vals.push_back(v); } }
         else { for (double v=start; v>=end-Tol::EPS*100; v+=step) { jc::checkInterrupt(); vals.push_back(v); } }
         if (vals.empty()) JC2_THROW(MathError, "seq() produced empty sequence.");
         return Value(RealMatrix(static_cast<int>(vals.size()), 1, vals));
-    }, {"start", "step", "end"});
+    });
 
     reg("error", { 1 }, [](const std::vector<Value>& args) -> Value {
         std::string msg;
@@ -521,12 +523,12 @@ void BuiltinRegistry::registerControlFlow() {
         else { std::ostringstream oss; oss << args[0]; msg = oss.str(); }
         throw ErrorSignal{ msg };
     }, {"msg"});
-    reg("input", { 0, 1 }, [](const std::vector<Value>& args) -> Value {
-        if (args.size()==1) { if (args[0].isString()) std::cout << args[0].asString(); else std::cout << args[0]; std::cout << std::flush; }
+    regDefault("input", {"prompt"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (!args[0].isUninit()) { if (args[0].isString()) std::cout << args[0].asString(); else std::cout << args[0]; std::cout << std::flush; }
         std::string line;
         if (!std::getline(std::cin, line)) JC2_THROW(IOError, "Failed to read input.");
         return Value(line);
-    }, {"prompt"});
+    });
     regModule(sys_ns, "clock", { 0 }, [](const std::vector<Value>&) -> Value {
         auto now = std::chrono::high_resolution_clock::now();
         auto ms = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
@@ -543,17 +545,17 @@ void BuiltinRegistry::registerControlFlow() {
         for (const auto& a : jc::g_scriptArgs) L->vec.push_back(Value(a));
         return Value(L);
     }, {});
-    regModule(sys_ns, "exit", { 0, 1 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(sys_ns, "exit", {"code"}, 1, [](const std::vector<Value>& args) -> Value {
         int code = 0;
-        if (!args.empty() && !args[0].isUninit()) {
+        if (!args[0].isUninit()) {
             if (!args[0].isNumber()) JC2_THROW(TypeError, "exit() expects an integer code.");
             code = static_cast<int>(args[0].asFloat());
         }
         std::cout.flush();
         std::cerr.flush();
         std::exit(code);
-    }, {"code"});
-    regModule(sys_ns, "getenv", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
+    });
+    regModuleDefault(sys_ns, "getenv", {"name", "default"}, 1, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString()) JC2_THROW(TypeError, "getenv() expects a string name.");
         const std::string name = args[0].asString();
 #ifdef _WIN32
@@ -568,7 +570,7 @@ void BuiltinRegistry::registerControlFlow() {
 #endif
         if (args.size() > 1 && !args[1].isUninit()) return args[1];
         return Value::none();
-    }, {"name", "default"});
+    });
     regModule(sys_ns, "setenv", { 2 }, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString() || !args[1].isString()) JC2_THROW(TypeError, "setenv() expects two strings.");
 #ifdef _WIN32
@@ -641,4 +643,3 @@ void BuiltinRegistry::registerControlFlow() {
 // =================================================================
 
 }  // namespace jc
-

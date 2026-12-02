@@ -468,7 +468,7 @@
       "    rootf(x, y)         y-th root of x (forced float/complex result)",
       "    exp(x)              e^x   (e is the constant exp(1); e^x normalizes to exp(x))",
       "    log(x) / ln(x)      Natural logarithm  log(−1) → πi",
-      "    log(base, x)        Custom-base logarithm",
+      "    log(x, base)        Logarithm of x to base",
       "    pow(x, y)           Same as x^y",
       "    idiv(a, b)          Integer division (truncates toward zero)",
       "    deg(x)              Radians to degrees",
@@ -4121,14 +4121,14 @@
       ]
     },
     "log": {
-      "signature": "log(x) / log(base, x)",
-      "desc": "Returns the natural logarithm of x, or the logarithm of x to the specified base.",
+      "signature": "log(x, [base])",
+      "desc": "Returns the natural logarithm of x, or the logarithm of x to base when base is provided.",
       "aliases": [
         "ln"
       ],
       "examples": [
         "log(E)",
-        "log(2, 1024)"
+        "log(1024, 2)"
       ]
     },
     "round": {
@@ -5181,7 +5181,7 @@
     },
     "ln": {
       "signature": "ln(x)",
-      "desc": "Alias of log(); returns the natural logarithm of x.",
+      "desc": "Returns the natural logarithm of x.",
       "examples": [
         "import math; ln(math.e())"
       ]
@@ -8975,7 +8975,3 @@
     }
   ]
 }
-
-
-
-

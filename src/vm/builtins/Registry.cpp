@@ -135,8 +135,8 @@ ObjClosure* BuiltinRegistry::regMethod(ObjClass* proto, const std::string& name,
     return closure;
 }
 
-void BuiltinRegistry::regModule(ObjNamespace* ns, const std::string& name, std::set<int> arity, NativeCallable fn, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
-    if (!ns) return;
+ObjClosure* BuiltinRegistry::regModule(ObjNamespace* ns, const std::string& name, std::set<int> arity, NativeCallable fn, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
+    if (!ns) return nullptr;
     auto closure = GcHeap::get().allocate<ObjClosure>(paramNames, std::vector<bool>(paramNames.size(), false), name, nullptr, restName);
     closure->nativeFn = std::make_any<NativeCallable>(fn);
     closure->kwargNames = std::move(kwargNames);
@@ -160,6 +160,17 @@ void BuiltinRegistry::regModule(ObjNamespace* ns, const std::string& name, std::
     std::string key = (ns->name.empty() ? "" : ns->name + ".") + name;
     builtinParamTypes[key] = std::move(paramTypes);
     builtinReturnType[key] = std::move(returnType);
+    return closure;
+}
+
+void BuiltinRegistry::regModuleDefault(ObjNamespace* ns, const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
+    std::set<int> arity;
+    int minA = static_cast<int>(paramNames.size()) - defaultCount;
+    for (int a = minA; a <= static_cast<int>(paramNames.size()); ++a) arity.insert(a);
+    ObjClosure* closure = regModule(ns, name, std::move(arity), std::move(fn), std::move(paramNames), std::move(restName),
+        std::move(kwargNames), std::move(kwargsName), kwargDefaultCount,
+        std::move(kwargDefaultValueTexts), std::move(paramTypes), std::move(returnType));
+    if (closure) closure->padOptionals = defaultCount > 0;
 }
 
 // ★ 数学常量归属 math 命名空间：math.PI / math.E / math.i / math.I
@@ -210,20 +221,20 @@ void BuiltinRegistry::registerAll() {
     registerIntrospection();
     registerFormatType();
     registerHigherOrder();
-    registerCalculus();        // ★ Phase 2
-    registerCAS();             // ★ CAS
-    registerErrorHandling();   // ★ Phase 2
+    registerCalculus();
+    registerCAS();
+    registerErrorHandling();
     registerSystemShell();
     registerTypeChecks();
     registerSetFunctions();
     registerPredefinedClasses();
     populateMathConstants();
-    
+
     if (VM::activeVM) {
         Value baseCls = VM::activeVM->getBuiltinValue("BaseNum");
         if (!baseCls.isNone()) math_ns->setField("BaseNum", baseCls);
     }
-    
+
     GcHeap::get().isInitializing = false;
 }
 
@@ -232,4 +243,3 @@ void BuiltinRegistry::registerAll() {
 // =================================================================
 
 }  // namespace jc
-

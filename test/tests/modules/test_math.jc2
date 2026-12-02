@@ -9,6 +9,12 @@ test_math_i() = {
     assert(math.I == 1i, "math.I must remain a constant")
 }
 test_math_i()
+test_log() = {
+    assert(abs(log(exp(1.0)) - 1.0) < 1e-12, "log(x) natural failed")
+    assert(abs(log(8, 2) - 3.0) < 1e-12, "log(x, base) failed")
+    assert(abs(ln(exp(1.0)) - 1.0) < 1e-12, "ln(x) failed")
+}
+test_log()
 
 
 test_prob_normal() = {
@@ -18,7 +24,7 @@ test_prob_normal() = {
     assert(abs(d.pdf(0) - 0.398942) < 1e-5, "Normal pdf failed")
     assert(abs(d.cdf(0) - 0.5) < 1e-5, "Normal cdf failed")
     assert(abs(d.quantile(0.5) - 0.0) < 1e-5, "Normal quantile failed")
-    
+
     s = d.sample(10)
     assert(s.cols() == 10, "Normal sample failed")
 }
@@ -90,7 +96,7 @@ test_latex_eval()
 test_latex_compile() = {
     f = latex.compile(r"x^2 + y", @["x", "y"])
     assert(abs(f(2, 3) - 7.0) < 1e-5, "compile failed")
-    
+
     f2 = latex.compile(r"\frac{a}{b}", @["a", "b"])
     assert(abs(f2(10, 2) - 5.0) < 1e-5, "compile frac failed")
 }

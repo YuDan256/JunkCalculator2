@@ -174,7 +174,7 @@ struct CallFrame {
     // ★ 该帧是「以 init 身份执行的构造帧」：返回即构造完成，需做省略初值成员的存在性检查。
     //   用帧上的布尔标记（帧是 GC 根），不额外持有 Value —— 见闸门 45。
     bool checkRequiredOnReturn = false;
-    
+
     std::chrono::time_point<std::chrono::steady_clock> startTime;
     double childTimeMs = 0.0;
     uint64_t instructionCount = 0;
@@ -222,7 +222,7 @@ struct Invocation {
 class VM {
 private:
     // 统一地址空间：100万个槽位，足以容纳极深的调用栈和海量的溢出槽
-    static constexpr int MAX_REGISTERS = 1024 * 1024; 
+    static constexpr int MAX_REGISTERS = 1024 * 1024;
     static constexpr int MAX_FRAMES = 1024;
 
     Value* registers = nullptr;
@@ -253,7 +253,7 @@ private:
     std::unordered_map<const ObjClass*, bool> finalizerClassCache;
     std::unordered_map<int, std::shared_ptr<jit::ExecutableMemory>> jitCompiledCode;
     std::unordered_map<int, void*> jitEntryPoints;
-    
+
     // ★ JIT OSR Profiling (Step 79)
     std::unordered_map<int, std::unordered_map<int, std::shared_ptr<jit::ExecutableMemory>>> osrCompiledCode;
     std::unordered_map<int, std::unordered_map<int, void*>> osrEntryPoints;
@@ -270,6 +270,7 @@ private:
     std::unordered_map<std::string, NativeCallable> nativeBuiltins;
     std::unordered_map<std::string, std::set<int>> builtinArity;
     std::unordered_map<std::string, std::vector<std::string>> builtinParamNames;
+    std::unordered_map<std::string, int> builtinDefaultCount;
     std::unordered_map<std::string, std::string> builtinRestName;
     std::unordered_map<std::string, std::vector<std::string>> builtinKwargNames;
     std::unordered_map<std::string, std::string> builtinKwargsName;
@@ -705,14 +706,14 @@ public:
         }
     }
 
-    void registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig());
+    void registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig(), int defaultCount = 0);
     void setSymbolicNumericEvaluator(std::function<Value(const Value&)> fn) {
         symbolicNumericEvaluator = std::move(fn);
     }
     Value getBuiltinClosure(const std::string& name);
     void registerBuiltinValue(const std::string& name, const Value& val) { builtinValues[name] = val; }
-    void injectModule(const std::string& name, const Value& moduleVal) { 
-        loadedModules[name] = moduleVal; 
+    void injectModule(const std::string& name, const Value& moduleVal) {
+        loadedModules[name] = moduleVal;
         builtinModules[name] = moduleVal;
     }
     const std::unordered_map<std::string, Value>& getLoadedModules() const { return loadedModules; }
@@ -751,7 +752,7 @@ public:
     void setCompiledFunctions(const std::vector<std::shared_ptr<CompiledFunction>>& fns) {
         compiledFunctions = fns;
     }
-    
+
     std::vector<std::shared_ptr<CompiledFunction>>& getCompiledFunctions() {
         return compiledFunctions;
     }
@@ -790,7 +791,7 @@ public:
 
     CallFrame* getCurrentFrame() { return frameCount > 0 ? &frames[frameCount - 1] : nullptr; }
     Value* getRegisters() { return registers; }
-    
+
     void printProfileInfo();
     void clearProfileData() { profileData.clear(); }
 
@@ -934,4 +935,3 @@ uint64_t jc2_jit_match_init(uint64_t b_bits);
 } // namespace jc
 
 #endif // JC2_VM_H
-

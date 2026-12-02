@@ -63,12 +63,12 @@ using namespace helpers;
 // =================================================================
 void BuiltinRegistry::registerErrorHandling() {
 
-    reg("assert", { 1, 2, 3 }, [](const std::vector<Value>& args) -> Value {
-        if (args.size() == 1) {
-            if (!args[0].truthy()) JC2_THROW(RuntimeError, "Assertion Failed.");
-            return Value(true);
-        }
-        if (args.size() == 2) {
+    regDefault("assert", {"cond_or_name", "msg_or_got", "expected"}, 2, [](const std::vector<Value>& args) -> Value {
+        if (args[2].isUninit()) {
+            if (args[1].isUninit()) {
+                if (!args[0].truthy()) JC2_THROW(RuntimeError, "Assertion Failed.");
+                return Value(true);
+            }
             if (!args[0].truthy()) {
                 std::string msg = "Assertion Failed";
                 if (args[1].isString())
@@ -83,7 +83,7 @@ void BuiltinRegistry::registerErrorHandling() {
         if (args[0].isString()) name = args[0].asString();
         else { std::ostringstream oss; oss << args[0]; name = oss.str(); }
         Value got = args[1], expected = args[2];
-        
+
         if (!Value::equals(got, expected)) {
             std::ostringstream oss;
             oss << "Assertion Failed: [" << name << "]\n"
@@ -92,8 +92,7 @@ void BuiltinRegistry::registerErrorHandling() {
             JC2_THROW(RuntimeError, oss.str());
         }
         return Value(true);
-        }, {"cond_or_name", "msg_or_got", "expected"});
+        });
 }
 
 }  // namespace jc
-

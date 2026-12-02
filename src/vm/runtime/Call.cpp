@@ -64,17 +64,17 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
         }
     }
     if (outPosArgc) *outPosArgc = posArgc; // ★ 展开后的位置参数个数
-    
+
     std::vector<Value> alignedArgs;
     int totalExpected = static_cast<int>(paramNames.size());
-    
+
     int posSlot = totalExpected;
     int restSlot = restName.empty() ? -1 : posSlot;
     int kwStart = posSlot + (restName.empty() ? 0 : 1);
     int kwargSlot = kwStart + static_cast<int>(kwargNames.size());
-    
+
     alignedArgs.resize(kwargSlot + (kwargsName.empty() ? 0 : 1), Value::uninit());
-    
+
     int dstIdx = 0;
     if (!explicitSelf.isNone()) {
         if (totalExpected > 0) {
@@ -82,31 +82,31 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
             dstIdx = 1;
         }
     }
-    
+
     int fillCount = std::min(posArgc, totalExpected - dstIdx);
     for (int i = 0; i < fillCount; ++i) {
         alignedArgs[dstIdx + i] = argsBase[i];
     }
-    
+
     // 多余位置参数（无 rest 时）
     if (restName.empty() && posArgc > fillCount) {
         if (explicitSelf.isNone() && totalExpected == 0) {
             for (int i = fillCount; i < posArgc; ++i) alignedArgs.push_back(argsBase[i]);
         }
     }
-    
+
     ObjDict* kwargs = nullptr;
     if (!kwargsName.empty()) {
         kwargs = GcHeap::get().allocate<ObjDict>();
         GcObjGuard kwGuard(kwargs);
         alignedArgs[kwargSlot] = Value(kwargs);
     }
-    
+
     for (int i = 0; i < kwArgc; ++i) {
         Value kwNameVal = argsBase[posArgc + i * 2];
         Value kwVal = argsBase[posArgc + i * 2 + 1];
         std::string kwName = kwNameVal.asString();
-        
+
         bool found = false;
         for (int j = 0; j < totalExpected; ++j) {
             if (paramNames[j] == kwName) {
@@ -139,7 +139,7 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
             }
         }
     }
-    
+
     if (!restName.empty()) {
         ObjList* restList = GcHeap::get().allocate<ObjList>();
         if (!explicitSelf.isNone() && totalExpected == 0) {
@@ -150,7 +150,7 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
         }
         alignedArgs[restSlot] = Value(restList);
     }
-    
+
     // ★ 必填仅关键字检查（无默认值的仅关键字必须显式传）
     for (size_t i = 0; i < kwargNames.size(); ++i) {
         bool hasDefault = i < kwargHasDefault.size() && kwargHasDefault[i];
@@ -158,7 +158,7 @@ std::vector<Value> VM::alignArguments(int posArgc, int kwArgc, Value* argsBase, 
             JC2_THROW(RuntimeError, "Missing required keyword-only argument '" + kwargNames[i] + "'.");
         }
     }
-    
+
     return alignedArgs;
 }
 
@@ -200,7 +200,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
     // (ref x) would observe the callee's locals instead of the caller's x.
     if (isTailCall) closeUpvalues(currentFrame->registerBase);
     Value callee = registers[currentFrame->registerBase + calleeReg];
-    
+
     if (callee.isString()) {
         const std::string& tag = callee.asString();
         auto it = globalNames.find(tag);
@@ -220,7 +220,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                                 if (aIt != ait->second.begin()) expected += " or ";
                                 expected += std::to_string(*aIt);
                             }
-                            JC2_THROW(RuntimeError, "Function '" + tag + 
+                            JC2_THROW(RuntimeError, "Function '" + tag +
                                 "' expects " + expected + " arguments, got " + std::to_string(argc) + ".");
                         }
                     }
@@ -254,7 +254,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
         ObjTypeDef* td = static_cast<ObjTypeDef*>(callee.asObj());
         if (td->converter) {
             pendingCallRefs.clear();
-            registers[currentFrame->registerBase + dstReg] = 
+            registers[currentFrame->registerBase + dstReg] =
                 callTypeConverter(td, argc - 2 * kwArgc, kwArgc, &registers[currentFrame->registerBase + calleeReg + 1]);
             return;
         }
@@ -304,9 +304,9 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
         auto closure = callee.asFunction();
         if (closure->isBytecode()) {
             auto& fnDef = compiledFunctions[closure->compiledFnIndex];
-            
+
             int posArgc = argc - 2 * kwArgc;
-            
+
 
             // ★ 帧基址与参数基址解耦：被调帧放在调用方窗口之上，参数可以待在任意寄存器。
             int callerWindow = currentFrame->function
@@ -330,7 +330,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 if (expected < 0) expected = 0;
                 JC2_THROW(RuntimeError, "'" + fnDef->name + "' expects at most " + std::to_string(expected) + " arguments.");
             }
-            
+
             int totalArgc = static_cast<int>(alignedArgs.size());
 
             for (int i = 0; i < totalArgc; ++i) {
@@ -358,17 +358,17 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 newFrame.selfContext = explicitSelf;
                 newFrame.classContext = (closure->owner_class ? Value(closure->owner_class) : Value::none());
                 populateRefParams(newFrame, fnDef.get());
-                
+
                 if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
                 profileFrameStart(&newFrame);
                 frames[frameCount++] = newFrame;
 
                 typedef uint64_t (*JitFunc)(Value*);
                 JitFunc func = reinterpret_cast<JitFunc>(jitEntryPoints[closure->compiledFnIndex]);
-                
+
                 jit::g_jc2_jit_deoptimized = false;
                 uint64_t retBits = func(&registers[newBase]);
-                
+
                 if (jit::g_jc2_jit_deoptimized) {
                     jit::g_jc2_jit_deoptimized = false;
                     // 去优化：状态已由 jc2_jit_deoptimize 恢复，直接继续解释执行
@@ -409,7 +409,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                         throw;
                     }
                 }
-            
+
                 Value retVal = Value::fromRawBits(retBits);
                 registers[currentFrame->registerBase + dstReg] = retVal;
 
@@ -443,16 +443,16 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 currentFrame->closure = closure;
                 currentFrame->selfContext = explicitSelf;
                 currentFrame->classContext = (closure->owner_class ? Value(closure->owner_class) : Value::none());
-                
+
                 populateRefParams(*currentFrame, fnDef.get());
                 profileFrameStart(currentFrame);
-                
+
                 for (int i = newTotalCount; i < oldTotalCount; ++i) {
                     registers[newBase + i] = Value::none();
                 }
                 return;
             }
-            
+
             CallFrame newFrame;
             newFrame.function = fnDef.get();
             newFrame.chunk = &fnDef->chunk;
@@ -463,16 +463,16 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
             newFrame.closure = closure;
             newFrame.selfContext = explicitSelf;
             newFrame.classContext = (closure->owner_class ? Value(closure->owner_class) : Value::none());
-            
+
             populateRefParams(newFrame, fnDef.get());
-            
+
             if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
             profileFrameStart(&newFrame);
             frames[frameCount++] = newFrame;
         } else if (closure->isNative()) {
             int posArgc = argc - 2 * kwArgc;
             std::vector<Value> args;
-            
+
             // ★ 统一调用约定：只要 builtin 声明了 rest/仅关键字/kwargs，无论有无关键字
             //   一律走 alignArguments，rest 收集成 list、仅关键字槽位用 uninit 占位，
             //   fn 收到的 args 结构由签名元数据唯一决定。纯固定参数 builtin 才走直接 push。
@@ -482,7 +482,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                     JC2_THROW(TypeError, "Native function '" + closure->rawBody + "' does not support keyword arguments.");
                 }
                 args = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + calleeReg + 1], closure->paramNames, closure->restName, closure->kwargNames, closure->kwargsName, Value::none(), closure->kwargHasDefault);
-                
+
                 int expected = closure->minArgs();
                 for (int i = 0; i < expected; ++i) {
                     if (args[i].isUninit()) {
@@ -512,23 +512,23 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                         if (aIt != ait->second.begin()) expected += " or ";
                         expected += std::to_string(*aIt);
                     }
-                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody + 
+                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody +
                         "' expects " + expected + " arguments, got " + std::to_string(actualArgc) + ".");
                 }
             } else if (closure->restName.empty()) {
                 int expectedMin = closure->minArgs();
                 int expectedMax = closure->maxArgs();
                 if (totalArgc < expectedMin || totalArgc > expectedMax) {
-                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody + 
-                        "' expects " + std::to_string(closure->minArgs()) + " to " + 
-                        std::to_string(closure->maxArgs()) + " arguments, got " + 
+                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody +
+                        "' expects " + std::to_string(closure->minArgs()) + " to " +
+                        std::to_string(closure->maxArgs()) + " arguments, got " +
                         std::to_string(totalArgc) + ".");
                 }
             }
 
-            // 注意：普通全局 native 的 args 不补位 —— reg() 的多 arity native（ones/zeros/
-            // randmat/seq…）用 args.size() 区分重载，补位会改变判定。只有原型方法
-            // （regMethod）声明了固定可选形参，在方法调用路径里补（见 padOptionalArgs）。
+            // 固定签名的原生函数在调用前补齐尾部可选形参（uninit 哨兵）。
+            closure->padOptionalArgs(args);
+
             auto closureFactoryIt = nativeOperationFactories.find(closure);
             if (closureFactoryIt != nativeOperationFactories.end()) {
                 auto op = closureFactoryIt->second(explicitSelf, args);
@@ -583,15 +583,15 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
         // 默认值。这是为修复「trait/父类的字段初始化器都叫 <init>、按名复制时互相覆盖」导致的
         // 字段默认值丢失（详见 IRBuilder 中 JC2_FIELD_INIT_NAME 的合成处）。
         runFieldInitializers(cls, Value(instance));
-        
+
         ObjClosure* initMethod = findInitMethod(cls);
         // ★ 没有 init：构造到此即结束，立刻做存在性检查（构造时抛）
         if (!initMethod) checkRequiredMembersInitialized(cls, Value(instance));
-        
+
         if (initMethod) {
             if (initMethod->isBytecode()) {
                 auto& fnDef = compiledFunctions[initMethod->compiledFnIndex];
-                
+
                 int posArgc = argc - 2 * kwArgc;
                 // ★ 帧基址与参数基址解耦：非尾调用把被调帧放在调用方窗口之上。
                 //   尾调用则替换当前帧（下面的 isTailCall 分支），帧基址仍是 registerBase，
@@ -605,7 +605,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
 
                 int effectivePosArgc = posArgc;
                 std::vector<Value> alignedArgs = alignArguments(posArgc, kwArgc, classArgs.data(), initMethod->paramNames, initMethod->restName, initMethod->kwargNames, initMethod->kwargsName, Value::none(), initMethod->kwargHasDefault, &effectivePosArgc);
-                
+
                 for (int i = 0; i < fnDef->arity; ++i) {
                     if (alignedArgs[i].isUninit()) {
                         JC2_THROW(RuntimeError, "'" + fnDef->name + "' requires at least " + std::to_string(fnDef->arity) + " arguments.");
@@ -614,7 +614,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 if (fnDef->restName.empty() && static_cast<size_t>(effectivePosArgc) > static_cast<size_t>(fnDef->maxArity)) {
                     JC2_THROW(RuntimeError, "'" + fnDef->name + "' expects at most " + std::to_string(fnDef->maxArity) + " arguments.");
                 }
-                
+
                 int totalArgc = static_cast<int>(alignedArgs.size());
 
                 for (int i = 0; i < totalArgc; ++i) {
@@ -644,10 +644,10 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                     currentFrame->selfContext = Value(instance);
                     currentFrame->classContext = Value(cls);
                     currentFrame->checkRequiredOnReturn = true;
-                    
+
                     populateRefParams(*currentFrame, fnDef.get());
                     profileFrameStart(currentFrame);
-                    
+
                     for (int i = newTotalCount; i < oldTotalCount; ++i) {
                         registers[newBase + i] = Value::none();
                     }
@@ -665,22 +665,22 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 newFrame.selfContext = Value(instance);
                 newFrame.classContext = Value(cls);
                 newFrame.checkRequiredOnReturn = true;
-                
+
                 populateRefParams(newFrame, fnDef.get());
-                
+
                 if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
                 profileFrameStart(&newFrame);
                 frames[frameCount++] = newFrame;
             } else if (initMethod->isNative()) {
                 int posArgc = argc - 2 * kwArgc;
                 std::vector<Value> args;
-                
+
                 if (kwArgc > 0) {
                     if (initMethod->paramNames.empty()) {
                         JC2_THROW(TypeError, "Native method 'init' does not support keyword arguments.");
                     }
                     args = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + calleeReg + 1], initMethod->paramNames, initMethod->restName, initMethod->kwargNames, initMethod->kwargsName, Value::none(), initMethod->kwargHasDefault);
-                    
+
                     for (int i = 0; i < static_cast<int>(initMethod->minArgs()); ++i) {
                         if (args[i].isUninit()) {
                             JC2_THROW(RuntimeError, "Method 'init' requires at least " + std::to_string(initMethod->minArgs()) + " arguments.");
@@ -694,8 +694,8 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 int totalArgc = static_cast<int>(args.size());
                 if (initMethod->restName.empty()) {
                     if (totalArgc < static_cast<int>(initMethod->minArgs()) || totalArgc > static_cast<int>(initMethod->maxArgs())) {
-                        JC2_THROW(RuntimeError, "Method 'init' expects " + std::to_string(initMethod->minArgs()) + " to " + 
-                            std::to_string(initMethod->maxArgs()) + " arguments, got " + 
+                        JC2_THROW(RuntimeError, "Method 'init' expects " + std::to_string(initMethod->minArgs()) + " to " +
+                            std::to_string(initMethod->maxArgs()) + " arguments, got " +
                             std::to_string(totalArgc) + ".");
                     }
                 }
@@ -746,7 +746,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
         if (method) {
             if (method->isBytecode()) {
                 auto& fnDef = compiledFunctions[method->compiledFnIndex];
-                
+
                 int posArgc = argc - 2 * kwArgc;
                 // ★ 帧基址与参数基址解耦：非尾调用把被调帧放在调用方窗口之上。
                 //   尾调用则替换当前帧（下面的 isTailCall 分支），帧基址仍是 registerBase，
@@ -760,7 +760,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
 
                 int effectivePosArgc = posArgc;
                 std::vector<Value> alignedArgs = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + calleeReg + 1], method->paramNames, method->restName, method->kwargNames, method->kwargsName, Value::none(), method->kwargHasDefault, &effectivePosArgc);
-                
+
                 for (int i = 0; i < fnDef->arity; ++i) {
                     if (alignedArgs[i].isUninit()) {
                         JC2_THROW(RuntimeError, "'" + fnDef->name + "' requires at least " + std::to_string(fnDef->arity) + " arguments.");
@@ -769,7 +769,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 if (fnDef->restName.empty() && static_cast<size_t>(effectivePosArgc) > static_cast<size_t>(fnDef->maxArity)) {
                     JC2_THROW(RuntimeError, "'" + fnDef->name + "' expects at most " + std::to_string(fnDef->maxArity) + " arguments.");
                 }
-                
+
                 int totalArgc = static_cast<int>(alignedArgs.size());
 
                 for (int i = 0; i < totalArgc; ++i) {
@@ -798,16 +798,16 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                     currentFrame->closure = method;
                     currentFrame->selfContext = callee;
                     currentFrame->classContext = Value(owningClass);
-                    
+
                     populateRefParams(*currentFrame, fnDef.get());
                     profileFrameStart(currentFrame);
-                    
+
                     for (int i = newTotalCount; i < oldTotalCount; ++i) {
                         registers[newBase + i] = Value::none();
                     }
                     return;
                 }
-                
+
                 CallFrame newFrame;
                 newFrame.function = fnDef.get();
                 newFrame.chunk = &fnDef->chunk;
@@ -818,16 +818,16 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 newFrame.closure = method;
                 newFrame.selfContext = callee;
                 newFrame.classContext = Value(owningClass);
-                
+
                 populateRefParams(newFrame, fnDef.get());
-                
+
                 if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
                 profileFrameStart(&newFrame);
                 frames[frameCount++] = newFrame;
             } else if (method->isNative()) {
                 int posArgc = argc - 2 * kwArgc;
                 std::vector<Value> args;
-                
+
                 // ★ 统一调用约定（同 execCall 的 nativeFn 路径）
                 bool hasRest = !method->restName.empty() || !method->kwargNames.empty() || !method->kwargsName.empty();
                 if (kwArgc > 0 || hasRest) {
@@ -835,7 +835,7 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                         JC2_THROW(TypeError, "Native method '__call__' does not support keyword arguments.");
                     }
                     args = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + calleeReg + 1], method->paramNames, method->restName, method->kwargNames, method->kwargsName, Value::none(), method->kwargHasDefault);
-                    
+
                     for (int i = 0; i < static_cast<int>(method->minArgs()); ++i) {
                         if (args[i].isUninit()) {
                             JC2_THROW(RuntimeError, "Method '__call__' requires at least " + std::to_string(method->minArgs()) + " arguments.");
@@ -874,4 +874,3 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
 
 
 }  // namespace jc
-

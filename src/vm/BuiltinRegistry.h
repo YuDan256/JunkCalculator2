@@ -448,6 +448,7 @@ public:
     std::map<std::string, TypeSig>& getReturnType() { return builtinReturnType; }
     const std::map<std::string, std::vector<TypeSig>>& getParamTypes() const { return builtinParamTypes; }
     const std::map<std::string, TypeSig>& getReturnType() const { return builtinReturnType; }
+    const std::map<std::string, int>& getDefaultCount() const { return builtinDefaultCount; }
 
 private:
     std::map<std::string, NativeCallable> builtins;
@@ -460,6 +461,7 @@ private:
     std::map<std::string, std::vector<std::string>> builtinKwargDefaultValueTexts;
     std::map<std::string, std::vector<TypeSig>> builtinParamTypes;
     std::map<std::string, TypeSig> builtinReturnType;
+    std::map<std::string, int> builtinDefaultCount;
 
     void reg(const std::string& name, std::set<int> arity, NativeCallable fn,
         std::vector<std::string> paramNames = {}, std::string restName = "",
@@ -467,6 +469,7 @@ private:
         std::vector<std::string> kwargDefaultValueTexts = {},
         std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig()) {
         builtins[name] = std::move(fn);
+        if (!builtinDefaultCount.count(name)) builtinDefaultCount[name] = 0;
         builtinArity[name] = std::move(arity);
         builtinParamNames[name] = std::move(paramNames);
         builtinRestName[name] = std::move(restName);
@@ -476,6 +479,20 @@ private:
         builtinKwargDefaultValueTexts[name] = std::move(kwargDefaultValueTexts);
         builtinParamTypes[name] = std::move(paramTypes);
         builtinReturnType[name] = std::move(returnType);
+    }
+
+    void regDefault(const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn,
+        std::string restName = "",
+        std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0,
+        std::vector<std::string> kwargDefaultValueTexts = {},
+        std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig()) {
+        builtinDefaultCount[name] = defaultCount;
+        std::set<int> arity;
+        int minA = static_cast<int>(paramNames.size()) - defaultCount;
+        for (int a = minA; a <= static_cast<int>(paramNames.size()); ++a) arity.insert(a);
+        reg(name, std::move(arity), std::move(fn), std::move(paramNames), std::move(restName),
+            std::move(kwargNames), std::move(kwargsName), kwargDefaultCount,
+            std::move(kwargDefaultValueTexts), std::move(paramTypes), std::move(returnType));
     }
 
     // ★ 数学常量（math.PI / math.E / math.i / math.I）：初始化与 sys.resetConst 共用
@@ -514,7 +531,8 @@ private:
     ObjNamespace* random_ns = nullptr;
     ObjNamespace* ast_ns = nullptr;
 
-    void regModule(ObjNamespace* ns, const std::string& name, std::set<int> arity, NativeCallable fn, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig());
+    ObjClosure* regModule(ObjNamespace* ns, const std::string& name, std::set<int> arity, NativeCallable fn, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig());
+    void regModuleDefault(ObjNamespace* ns, const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig());
     ObjClosure* regMethod(ObjClass* proto, const std::string& name, std::vector<std::string> paramNames, NativeCallable fn, int defaultCount = 0, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig());
 };
 

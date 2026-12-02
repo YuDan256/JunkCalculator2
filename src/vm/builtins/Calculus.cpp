@@ -88,22 +88,22 @@ void BuiltinRegistry::registerCalculus() {
         return Value(d);
         }, {"f", "x0"});
 
-    regModule(math_ns, "integ", { 3, 4 }, [evalFunc](const std::vector<Value>& args) -> Value {
+    regModuleDefault(math_ns, "integ", {"f", "a", "b", "n"}, 1, [evalFunc](const std::vector<Value>& args) -> Value {
         Value f = args[0];
         double a = args[1].asFloat(), b = args[2].asFloat();
-        int n = (args.size() == 4) ? static_cast<int>(std::round(args[3].asFloat())) : 100000;
+        int n = !args[3].isUninit() ? static_cast<int>(std::round(args[3].asFloat())) : 100000;
         if (n <= 0 || n % 2 != 0) n = 100000;
         double h = (b - a) / n, s = evalFunc(f, a) + evalFunc(f, b);
         for (int i = 1; i < n; i += 2) { jc::checkInterrupt(); s += 4 * evalFunc(f, a + i * h); }
         for (int i = 2; i < n - 1; i += 2) { jc::checkInterrupt(); s += 2 * evalFunc(f, a + i * h); }
         return Value(s * h / 3.0);
-        }, {"f", "a", "b", "n"});
+        });
 
-    regModule(math_ns, "limit", { 2, 3 }, [evalFunc](const std::vector<Value>& args) -> Value {
+    regModuleDefault(math_ns, "limit", {"f", "x0", "dir"}, 1, [evalFunc](const std::vector<Value>& args) -> Value {
         Value f = args[0];
         double x0 = args[1].asFloat();
         double h = 1e-7;
-        
+
         auto safeEval = [&](double x) -> double {
             try { return evalFunc(f, x); }
             catch (const jc::EngineInterruptError&) { throw; }
@@ -111,14 +111,14 @@ void BuiltinRegistry::registerCalculus() {
         };
 
         std::string dir = "";
-        if (args.size() == 3) {
+        if (!args[2].isUninit()) {
             if (args[2].isString()) dir = args[2].asString();
             else if (args[2].isNumber()) {
                 double d = args[2].asFloat();
                 dir = d > 0 ? "+" : (d < 0 ? "-" : "");
             }
         }
-        
+
         if (dir == "+") {
             double v = safeEval(x0 + h);
             if (std::isnan(v)) JC2_THROW(MathError, "Right limit does not exist.");
@@ -129,16 +129,16 @@ void BuiltinRegistry::registerCalculus() {
             if (std::isnan(v)) JC2_THROW(MathError, "Left limit does not exist.");
             return Value(v);
         }
-        
+
         double left = safeEval(x0 - h);
         double right = safeEval(x0 + h);
-        
+
         if (!std::isnan(left) && !std::isnan(right) && std::abs(left - right) < 1e-4) {
             return Value((left + right) / 2.0);
         }
-        
+
         JC2_THROW(MathError, "Limit does not exist (left and right limits differ significantly or are undefined).");
-        }, {"f", "x0", "dir"});
+        });
 
     reg("table", {}, [](const std::vector<Value>& args) -> Value {
         // ★ 统一调用约定：args = [f, rest_list]
@@ -205,7 +205,7 @@ void BuiltinRegistry::registerCalculus() {
         }, {"f"}, "args");
 
     // ---- 数值常微分方程：math.ode(f, t0, y0, t1, [options]) ----
-    regModule(math_ns, "ode", { 4, 5 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(math_ns, "ode", {"f", "t0", "y0", "t1", "options"}, 1, [](const std::vector<Value>& args) -> Value {
         Value f = args[0];
         if (!callableAcceptsArgCount(f, 2))
             JC2_THROW(TypeError, "ode() expects f(t, y) with two parameters.");
@@ -235,7 +235,7 @@ void BuiltinRegistry::registerCalculus() {
         int maxSteps = 100000;
         std::string method = "rk45";
         bool dense = false;
-        if (args.size() == 5) {
+        if (!args[4].isUninit()) {
             if (!args[4].isObjType(ObjType::DICT))
                 JC2_THROW(TypeError, "ode() options must be a dict.");
             static const std::set<std::string> allowed = {
@@ -412,9 +412,9 @@ void BuiltinRegistry::registerCalculus() {
             for (int r = 0; r < rows; ++r) flat.push_back(trail[r][c]);
         }
         return Value(RealMatrix(rows, cols, flat));
-        }, {"f", "t0", "y0", "t1", "options"});
+        });
 
-    regModule(math_ns, "odeInterp", { 1, 2, 3 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(math_ns, "odeInterp", {"solution", "method", "f"}, 2, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isObjType(ObjType::REAL_MATRIX))
             JC2_THROW(TypeError, "odeInterp() expects a real matrix from math.ode().");
         const auto& m = static_cast<ObjRealMatrix*>(args[0].asObj())->mat;
@@ -422,7 +422,7 @@ void BuiltinRegistry::registerCalculus() {
             JC2_THROW(MathError, "odeInterp() expects a matrix with t and at least one state column.");
 
         std::string method = "linear";
-        if (args.size() >= 2) {
+        if (!args[1].isUninit()) {
             if (!args[1].isString()) JC2_THROW(TypeError, "odeInterp() method must be a string.");
             method = args[1].asString();
         }
@@ -449,7 +449,7 @@ void BuiltinRegistry::registerCalculus() {
 
         sol->d.assign(rows, std::vector<double>(dim, 0.0));
         if (sol->hermite) {
-            const bool hasF = args.size() >= 3 && !args[2].isNone();
+            const bool hasF = !args[2].isUninit() && !args[2].isNone();
             if (hasF) {
                 Value f = args[2];
                 if (!callableAcceptsArgCount(f, 2))
@@ -481,7 +481,7 @@ void BuiltinRegistry::registerCalculus() {
             }
         }
         return makeOdeSolutionFunction(sol);
-        }, {"res", "method", "f"});
+        });
 }
 
 // =================================================================
@@ -794,7 +794,7 @@ void BuiltinRegistry::registerCAS() {
                         auto [isInt, val] = jc::extractExactInt(static_cast<SymNum*>(func->args[2])->value);
                         if (isInt) k = static_cast<int>(val);
                     }
-                    
+
                     auto coeffs = jc::extractCoeffs(P, dummy);
                     int deg = static_cast<int>(coeffs.size()) - 1;
                     // ★ 只把 1~3 次的 RootOf 展开成根式。4 次的 Ferrari 展开会爆炸
@@ -841,27 +841,26 @@ void BuiltinRegistry::registerCAS() {
         return Value(jc::factorReal(args[0].asSymbolic()));
         }, {"expr"});
 
-    regModule(cas_ns, "taylor", { 3, 4 }, [getVarName](const std::vector<Value>& args) -> Value {
-        int order = 5;
-        if (args.size() == 4) order = static_cast<int>(std::round(args[3].asFloat()));
+    regModuleDefault(cas_ns, "taylor", {"expr", "var", "a", "order"}, 1, [getVarName](const std::vector<Value>& args) -> Value {
+        int order = !args[3].isUninit() ? static_cast<int>(std::round(args[3].asFloat())) : 5;
         return Value(jc::taylor(args[0].asSymbolic(), getVarName(args[1], "taylor"), args[2].asSymbolic(), order));
-    }, {"expr", "var", "a", "order"});
+    });
 
-    regModule(cas_ns, "limit", { 3, 4 }, [getVarName](const std::vector<Value>& args) -> Value {
+    regModuleDefault(cas_ns, "limit", {"expr", "var", "val", "dir"}, 1, [getVarName](const std::vector<Value>& args) -> Value {
         std::string dir = "";
-        if (args.size() == 4) {
+        if (!args[3].isUninit()) {
             if (!args[3].isString()) JC2_THROW(TypeError, "Symbolic limit direction must be a string ('+' or '-').");
             dir = args[3].asString();
         }
         SymExpr valExpr;
         if (args[2].isString()) valExpr = SymExpr::makeVar(args[2].asString());
         else valExpr = args[2].asSymbolic();
-        
+
         if (args[0].isObjType(ObjType::SYM_MATRIX)) {
             return Value(static_cast<ObjSymMatrix*>(args[0].asObj())->mat.limit(getVarName(args[1], "limit"), valExpr, dir).simplify());
         }
         return Value(jc::limit(args[0].asSymbolic(), getVarName(args[1], "limit"), valExpr, dir));
-    }, {"expr", "var", "val", "dir"});
+    });
 
     // ── 原函数残差的复数测试点检查：返回 (可求值点数, 通过数) ──
     // verifyInteg 与 integ 出口自检共用，避免两套判据。
@@ -934,10 +933,11 @@ void BuiltinRegistry::registerCAS() {
         return Value(full_simplify(jc::diff(expr, var)));
         }, {"expr", "var"});
 
-    regModule(cas_ns, "integ", { 2, 4 }, [getVarName, antiderivativeInvalid](const std::vector<Value>& args) -> Value {
+    regModuleDefault(cas_ns, "integ", {"expr", "var", "a", "b"}, 2, [getVarName, antiderivativeInvalid](const std::vector<Value>& args) -> Value {
+        if (args[2].isUninit() != args[3].isUninit()) JC2_THROW(TypeError, "integ() requires both bounds or neither.");
         if (args[0].isObjType(ObjType::SYM_MATRIX)) {
             std::string var = getVarName(args[1], "integ");
-            if (args.size() == 4) {
+            if (!args[2].isUninit() && !args[3].isUninit()) {
                 SymExpr a = args[2].asSymbolic();
                 SymExpr b = args[3].asSymbolic();
                 SymMatrix res = static_cast<ObjSymMatrix*>(args[0].asObj())->mat.integ(var);
@@ -947,8 +947,9 @@ void BuiltinRegistry::registerCAS() {
         }
         SymExpr expr = args[0].asSymbolic();
         std::string var = getVarName(args[1], "integ");
-        
-        if (args.size() == 4) {
+
+        if (args[2].isUninit() != args[3].isUninit()) JC2_THROW(TypeError, "integ() requires both bounds or neither.");
+        if (!args[2].isUninit()) {
             SymExpr a = args[2].asSymbolic();
             SymExpr b = args[3].asSymbolic();
             return Value(jc::defint(expr, var, a, b));
@@ -966,14 +967,14 @@ void BuiltinRegistry::registerCAS() {
             JC2_THROW(CalculusError, "The generated antiderivative failed verification.");
         }
         return Value(result);
-        }, {"expr", "var", "a", "b"});
+        });
 
     // ── 符号假设：分支感知化简的前提 ──
     // 假设按变量名存在独立的 thread_local 环境里（不挂节点，理由见 Symbolic.h）。
     // 作用域全局，与 SymConfig 一致；必须能显式清空，否则陈旧假设会污染后续计算。
-    regModule(cas_ns, "assume", { 1, 2 }, [getVarName](const std::vector<Value>& args) -> Value {
+    regModuleDefault(cas_ns, "assume", {"var", "tag"}, 1, [getVarName](const std::vector<Value>& args) -> Value {
         std::string var = getVarName(args[0], "assume");
-        if (args.size() == 1) {           // 只给变量：清除该变量的假设
+        if (args[1].isUninit()) {           // 只给变量：清除该变量的假设
             jc::SymAssume::clear(var);
             return Value::none();
         }
@@ -987,7 +988,7 @@ void BuiltinRegistry::registerCAS() {
         }
         jc::SymAssume::set(var, a);
         return Value::none();
-    }, {"var", "tag"});
+    });
 
     regModule(cas_ns, "assumptions", { 0 }, [](const std::vector<Value>&) -> Value {
         ObjDict* d = GcHeap::get().allocate<ObjDict>();
@@ -1007,4 +1008,3 @@ void BuiltinRegistry::registerCAS() {
 
 
 }  // namespace jc
-

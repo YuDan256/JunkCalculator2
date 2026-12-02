@@ -75,10 +75,10 @@ void BuiltinRegistry::registerNumberTheory() {
     regModule(math_ns, "fib", { 1 }, [toInt64](const std::vector<Value>& args) -> Value { return Value(BigInt::fibonacci(toInt64(args[0]))); }, {"n"});
     regModule(math_ns, "gcd", { 2 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt::gcd(toBigInt(args[0]), toBigInt(args[1]))); }, {"a", "b"});
     regModule(math_ns, "lcm", { 2 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt::lcm(toBigInt(args[0]), toBigInt(args[1]))); }, {"a", "b"});
-    regModule(math_ns, "digits", { 1 }, [](const std::vector<Value>& args) -> Value { 
+    regModule(math_ns, "digits", { 1 }, [](const std::vector<Value>& args) -> Value {
         if (args[0].isInt32()) return Value::fromInt32(args[0].asInt32() == 0 ? 0 : static_cast<int32_t>(std::to_string(args[0].asInt32()).size() - (args[0].asInt32() < 0 ? 1 : 0)));
         if (args[0].isBigInt()) return Value::fromInt32(static_cast<int32_t>(static_cast<ObjBigInt*>(args[0].asObj())->num.digitCount()));
-        JC2_THROW(TypeError, "expects an integer."); 
+        JC2_THROW(TypeError, "expects an integer.");
     }, {"n"});
     regModule(math_ns, "isprime", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(toBigInt(args[0]).isPrime()); }, {"n"});
     regModule(math_ns, "nextPrime", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(toBigInt(args[0]).nextPrime()); }, {"n"});
@@ -86,7 +86,7 @@ void BuiltinRegistry::registerNumberTheory() {
     regModule(math_ns, "primePi", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt(toBigInt(args[0]).primePi())); }, {"n"});
     regModule(math_ns, "phi", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(toBigInt(args[0]).eulerPhi()); }, {"n"});
     regModule(math_ns, "divisors", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(toBigInt(args[0]).divisorCount()); }, {"n"});
-    regModule(math_ns, "sigma", { 1, 2 }, [toBigInt, toInt64](const std::vector<Value>& args) -> Value { int64_t k = (args.size()==2) ? toInt64(args[1]) : 1; return Value(toBigInt(args[0]).divisorSum(k)); }, {"n", "k"});
+    regModuleDefault(math_ns, "sigma", {"n", "k"}, 1, [toBigInt, toInt64](const std::vector<Value>& args) -> Value { int64_t k = args[1].isUninit() ? 1 : toInt64(args[1]); return Value(toBigInt(args[0]).divisorSum(k)); });
     regModule(math_ns, "omega", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt(toBigInt(args[0]).omega())); }, {"n"});
     regModule(math_ns, "bigOmega", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt(toBigInt(args[0]).bigOmega())); }, {"n"});
     regModule(math_ns, "mobius", { 1 }, [toBigInt](const std::vector<Value>& args) -> Value { return Value(BigInt(toBigInt(args[0]).mobius())); }, {"n"});
@@ -308,8 +308,8 @@ void BuiltinRegistry::registerStatistics() {
     regMethod(VM::activeVM->listProto, "perc", {"p"}, percFn);
     regMethod(VM::activeVM->matrixProto, "perc", {"p"}, percFn);
 
-    auto medianFn = [percFn](const std::vector<Value>&) -> Value { 
-        return percFn({ Value(50.0) }); 
+    auto medianFn = [percFn](const std::vector<Value>&) -> Value {
+        return percFn({ Value(50.0) });
     };
     regMethod(VM::activeVM->listProto, "median", {}, medianFn);
     regMethod(VM::activeVM->matrixProto, "median", {}, medianFn);
@@ -330,29 +330,29 @@ void BuiltinRegistry::registerStatistics() {
     regMethod(VM::activeVM->listProto, "mode", {}, modeFn);
     regMethod(VM::activeVM->matrixProto, "mode", {}, modeFn);
 
-    auto covFn = [](const std::vector<Value>& args) -> Value { 
+    auto covFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
-        auto X = extractDS(self, "cov"), Y = extractDS(args[0], "cov"); 
-        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch."); 
-        return Value(computeCov(X, Y)); 
+        auto X = extractDS(self, "cov"), Y = extractDS(args[0], "cov");
+        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch.");
+        return Value(computeCov(X, Y));
     };
     regMethod(VM::activeVM->listProto, "cov", {"Y"}, covFn);
     regMethod(VM::activeVM->matrixProto, "cov", {"Y"}, covFn);
 
-    auto corrFn = [](const std::vector<Value>& args) -> Value { 
+    auto corrFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
-        auto X = extractDS(self, "corr"), Y = extractDS(args[0], "corr"); 
-        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch."); 
-        return Value(computeCorr(X, Y)); 
+        auto X = extractDS(self, "corr"), Y = extractDS(args[0], "corr");
+        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch.");
+        return Value(computeCorr(X, Y));
     };
     regMethod(VM::activeVM->listProto, "corr", {"Y"}, corrFn);
     regMethod(VM::activeVM->matrixProto, "corr", {"Y"}, corrFn);
 
-    auto rsqFn = [](const std::vector<Value>& args) -> Value { 
+    auto rsqFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
-        auto X = extractDS(self, "rsq"), Y = extractDS(args[0], "rsq"); 
-        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch."); 
-        double r = computeCorr(X, Y); return Value(r * r); 
+        auto X = extractDS(self, "rsq"), Y = extractDS(args[0], "rsq");
+        if (X.size()!=Y.size()) JC2_THROW(MathError, "Size mismatch.");
+        double r = computeCorr(X, Y); return Value(r * r);
     };
     regMethod(VM::activeVM->listProto, "rsq", {"Y"}, rsqFn);
     regMethod(VM::activeVM->matrixProto, "rsq", {"Y"}, rsqFn);
@@ -378,12 +378,12 @@ void BuiltinRegistry::registerStatistics() {
 // [13] 随机数
 // =================================================================
 void BuiltinRegistry::registerRandom() {
-    regModule(random_ns, "rand", { 0, 2 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); if (args.size()==0) return Value(std::uniform_real_distribution<double>(0,1)(gen)); double lo = args[0].asFloat(), hi = args[1].asFloat(); return Value(std::uniform_real_distribution<double>(lo, hi)(gen)); }, {"min", "max"});
+    regModuleDefault(random_ns, "rand", {"min", "max"}, 2, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); if (args[0].isUninit() && args[1].isUninit()) return Value(std::uniform_real_distribution<double>(0,1)(gen)); if (args[0].isUninit() || args[1].isUninit()) JC2_THROW(TypeError, "rand() expects no arguments or both min and max."); double lo = args[0].asFloat(), hi = args[1].asFloat(); return Value(std::uniform_real_distribution<double>(lo, hi)(gen)); });
     regModule(random_ns, "randint", { 2 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); return Value::fromInt32(std::uniform_int_distribution<int>(static_cast<int>(std::round(args[0].asFloat())), static_cast<int>(std::round(args[1].asFloat())))(gen)); }, {"min", "max"});
-    regModule(random_ns, "randc", { 0, 2 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); double lo=0,hi=1; if (args.size()==2){lo=args[0].asFloat();hi=args[1].asFloat();} std::uniform_real_distribution<double> dist(lo,hi); return Value(Complex(dist(gen),dist(gen))); }, {"min", "max"});
-    regModule(random_ns, "randmat", { 2, 4 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r,c; double lo=0,hi=1; if (args.size()==2){r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));} else {r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));lo=args[2].asFloat();hi=args[3].asFloat();} std::uniform_real_distribution<double> dist(lo,hi); std::vector<double> d(r*c); for (auto& v:d) v=dist(gen); return Value(RealMatrix(r,c,d)); }, {"r", "c", "min", "max"});
-    regModule(random_ns, "randimat", { 2, 4 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r,c,lo=0,hi=10; if (args.size()==2){r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));} else {r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));lo=static_cast<int>(std::round(args[2].asFloat()));hi=static_cast<int>(std::round(args[3].asFloat()));} std::uniform_int_distribution<int> dist(lo,hi); std::vector<double> d(r*c); for (auto& v:d) v=static_cast<double>(dist(gen)); return Value(RealMatrix(r,c,d)); }, {"r", "c", "min", "max"});
-    regModule(random_ns, "randcmat", { 2, 4 }, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r,c; double lo=0,hi=1; if (args.size()==2){r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));} else {r=static_cast<int>(std::round(args[0].asFloat()));c=static_cast<int>(std::round(args[1].asFloat()));lo=args[2].asFloat();hi=args[3].asFloat();} std::uniform_real_distribution<double> dist(lo,hi); std::vector<Complex> d(r*c); for (auto& v:d) v=Complex(dist(gen),dist(gen)); return Value(ComplexMatrix(r,c,d)); }, {"r", "c", "min", "max"});
+    regModuleDefault(random_ns, "randc", {"min", "max"}, 2, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); double lo=0,hi=1; if (!args[0].isUninit() && !args[1].isUninit()){lo=args[0].asFloat();hi=args[1].asFloat();} else if (!args[0].isUninit() || !args[1].isUninit()) JC2_THROW(TypeError, "randc() expects no arguments or both min and max."); std::uniform_real_distribution<double> dist(lo,hi); return Value(Complex(dist(gen),dist(gen))); });
+    regModuleDefault(random_ns, "randmat", {"r", "c", "min", "max"}, 2, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r=static_cast<int>(std::round(args[0].asFloat())), c=static_cast<int>(std::round(args[1].asFloat())); double lo=0,hi=1; if (!args[2].isUninit() && !args[3].isUninit()){lo=args[2].asFloat();hi=args[3].asFloat();} else if (!args[2].isUninit() || !args[3].isUninit()) JC2_THROW(TypeError, "randmat() expects (r, c) or (r, c, min, max)."); std::uniform_real_distribution<double> dist(lo,hi); std::vector<double> d(r*c); for (auto& v:d) v=dist(gen); return Value(RealMatrix(r,c,d)); });
+    regModuleDefault(random_ns, "randimat", {"r", "c", "min", "max"}, 2, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r=static_cast<int>(std::round(args[0].asFloat())), c=static_cast<int>(std::round(args[1].asFloat())), lo=0, hi=10; if (!args[2].isUninit() && !args[3].isUninit()){lo=static_cast<int>(std::round(args[2].asFloat()));hi=static_cast<int>(std::round(args[3].asFloat()));} else if (!args[2].isUninit() || !args[3].isUninit()) JC2_THROW(TypeError, "randimat() expects (r, c) or (r, c, min, max)."); std::uniform_int_distribution<int> dist(lo,hi); std::vector<double> d(r*c); for (auto& v:d) v=static_cast<double>(dist(gen)); return Value(RealMatrix(r,c,d)); });
+    regModuleDefault(random_ns, "randcmat", {"r", "c", "min", "max"}, 2, [](const std::vector<Value>& args) -> Value { static std::mt19937 gen(std::random_device{}()); int r=static_cast<int>(std::round(args[0].asFloat())), c=static_cast<int>(std::round(args[1].asFloat())); double lo=0,hi=1; if (!args[2].isUninit() && !args[3].isUninit()){lo=args[2].asFloat();hi=args[3].asFloat();} else if (!args[2].isUninit() || !args[3].isUninit()) JC2_THROW(TypeError, "randcmat() expects (r, c) or (r, c, min, max)."); std::uniform_real_distribution<double> dist(lo,hi); std::vector<Complex> d(r*c); for (auto& v:d) v=Complex(dist(gen),dist(gen)); return Value(ComplexMatrix(r,c,d)); });
     regModule(random_ns, "magic", { 1 }, [](const std::vector<Value>& args) -> Value { return Value(RealMatrix::magic(static_cast<int>(std::round(args[0].asFloat())))); }, {"n"});
 }
 
@@ -392,4 +392,3 @@ void BuiltinRegistry::registerRandom() {
 // =================================================================
 
 }  // namespace jc
-

@@ -59,8 +59,8 @@ namespace jc {
 using namespace helpers;
 
 void BuiltinRegistry::registerIntrospection() {
-    reg("isinstance", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
-        if (args.size() == 1) {
+    regDefault("isinstance", {"obj", "cls"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (args[1].isUninit()) {
             // 单参数：检测是否为任意类的实例
             return Value(args[0].isInstance());
         }
@@ -71,7 +71,7 @@ void BuiltinRegistry::registerIntrospection() {
         auto inst = args[0].asInstance();
         auto cls = static_cast<ObjClass*>(args[1].asObj());
         return Value(inst->classDef->conformsTo(cls));
-        }, {"obj", "cls"});    
+        });
     reg("isiterable", { 1 }, [](const std::vector<Value>& args) -> Value {
         Value v = args[0];
         if (v.isObjType(ObjType::LIST) || v.isObjType(ObjType::DICT) || v.isObjType(ObjType::SET) ||
@@ -285,4 +285,3 @@ void BuiltinRegistry::registerIntrospection() {
 // =================================================================
 
 }  // namespace jc
-

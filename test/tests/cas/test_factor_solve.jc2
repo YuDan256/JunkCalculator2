@@ -439,6 +439,7 @@ test_downstream_returns_canonical_form() = {
     assert(str(cas.diff((x - 2) ^ 4, x)) == "4 * (x - 2)^3", "diff((x-2)^4)")
     assert(str(cas.diff(x ^ 2 * exp(x), x)) == "exp(x) * x * (x + 2)", "diff(x^2*exp(x))")
     assert(str(cas.diff(exp(x) / x, x)) == "exp(x) * (x - 1) * x^(-2)", "diff(exp(x)/x)")
+    assert(str(cas.diff(log(x, 2), x)) == "log(2)^(-1) * x^(-1)", "diff(log(x, base))")
     assert(str(cas.integ(x * log(x), x)) == "x^2 * (1/2 * log(x) - 1/4)", "integ(x*log(x))")
     assert(str(cas.integ(x * exp(x), x)) == "exp(x) * (x - 1)", "integ(x*exp(x))")
     assert(str(cas.integ(cos(x) * sin(x), x)) == "-1/4 * cos(2 * x)", "integ(cos(x)*sin(x))")

@@ -370,7 +370,7 @@ void BuiltinRegistry::registerSystemShell() {
 #endif
         }, {"command"});
 
-    regModule(sys_ns, "exec", { 1, 2, 3 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(sys_ns, "exec", {"program", "args", "options"}, 2, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString())
             JC2_THROW(TypeError, "sys.exec() expects a program name.");
         std::string program = args[0].asString();
@@ -438,13 +438,14 @@ void BuiltinRegistry::registerSystemShell() {
             }
         };
 
-        if (args.size() == 2) {
-            if (args[1].isObjType(ObjType::LIST)) readArgs(args[1]);
-            else readOpts(args[1]);
-        }
-        if (args.size() == 3) {
-            readArgs(args[1]);
-            readOpts(args[2]);
+        if (!args[1].isUninit()) {
+            if (args[2].isUninit()) {
+                if (args[1].isObjType(ObjType::LIST)) readArgs(args[1]);
+                else readOpts(args[1]);
+            } else {
+                readArgs(args[1]);
+                readOpts(args[2]);
+            }
         }
         if (timeoutMs < 0) JC2_THROW(MathError, "sys.exec timeoutMs cannot be negative.");
 
@@ -458,7 +459,7 @@ void BuiltinRegistry::registerSystemShell() {
         out->set(Value("stderr"), Value(res.err));
         out->set(Value("timedOut"), Value(res.timedOut));
         return Value(out);
-        }, {"program", "args", "options"});
+        });
 
     regModule(sys_ns, "resetConst", { 0 }, [this](const std::vector<Value>&) -> Value {
         // ★ 常量已归 math 命名空间（math.PI / math.E / math.i / math.I），
@@ -571,35 +572,35 @@ void BuiltinRegistry::registerSystemShell() {
     regModule(sys_ns, "compileCode", { 1 }, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString()) JC2_THROW(TypeError, "compileCode() expects a string.");
         std::string code = args[0].asString();
-        
+
         jc::Lexer lexer(code, "<compileCode>");
         auto tokens = lexer.tokenize();
         jc::Parser parser(tokens);
         auto ast = parser.parse();
-        
+
         auto mainFn = std::make_shared<CompiledFunction>();
         mainFn->name = "<compiled_code>";
         mainFn->sourceFile = "<compileCode>";
         mainFn->arity = 0;
         mainFn->maxArity = 0;
         mainFn->restName = "";
-        
+
         auto& fns = VM::activeVM->getCompiledFunctions();
-        
+
         // ★ 必须像主编译管线一样先跑 Resolver：IRBuilder 在处理 Call/变量时会解引用
         //   exprSymbols/patternSymbols/deleteSyms 这些旁侧表，传 nullptr 会在含函数调用的
         //   代码上直接访问违例（纯算术表达式恰好不触发，故此前未被发现）。
         Resolver resolver;
         resolver.setKnownConstGlobals(&VM::activeVM->getConstGlobals());
         resolver.resolve(ast.get());
-        
+
         IRGraph fnGraph;
         IRBuilder fnBuilder(&fnGraph, &fns, nullptr, mainFn.get(), &resolver.exprSymbols, &resolver.patternSymbols, &resolver.deleteSyms);
         fnBuilder.build(ast.get());
-        
+
         IROptimizer::optimize(&fnGraph);
         RegisterAllocator::allocate(&fnGraph);
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 IRNode* localNode = target.localNode;
@@ -610,18 +611,18 @@ void BuiltinRegistry::registerSystemShell() {
                 });
             }
         }
-        
+
         mainFn->localCount = Emitter::emit(&fnGraph, mainFn->chunk);
-        
+
         fns.push_back(mainFn);
         int mainFnIdx = static_cast<int>(fns.size()) - 1;
         VM::activeVM->setCompiledFunctions(fns);
-        
+
         ObjClosure* cls = GcHeap::get().allocate<ObjClosure>(
             std::vector<std::string>{}, std::vector<bool>{}, "<compiled_code>", nullptr
         );
         cls->compiledFnIndex = mainFnIdx;
-        
+
         return Value(cls);
         }, {"code"});
 
@@ -642,30 +643,30 @@ void BuiltinRegistry::registerSystemShell() {
         auto tokens = lexer.tokenize();
         jc::Parser parser(tokens);
         auto ast = parser.parse();
-        
+
         auto mainFn = std::make_shared<CompiledFunction>();
         mainFn->name = "<compiled_file>";
         mainFn->sourceFile = resolved;
         mainFn->arity = 0;
         mainFn->maxArity = 0;
         mainFn->restName = "";
-        
+
         auto& fns = VM::activeVM->getCompiledFunctions();
-        
+
         // ★ 必须像主编译管线一样先跑 Resolver：IRBuilder 在处理 Call/变量时会解引用
         //   exprSymbols/patternSymbols/deleteSyms 这些旁侧表，传 nullptr 会在含函数调用的
         //   代码上直接访问违例（纯算术表达式恰好不触发，故此前未被发现）。
         Resolver resolver;
         resolver.setKnownConstGlobals(&VM::activeVM->getConstGlobals());
         resolver.resolve(ast.get());
-        
+
         IRGraph fnGraph;
         IRBuilder fnBuilder(&fnGraph, &fns, nullptr, mainFn.get(), &resolver.exprSymbols, &resolver.patternSymbols, &resolver.deleteSyms);
         fnBuilder.build(ast.get());
-        
+
         IROptimizer::optimize(&fnGraph);
         RegisterAllocator::allocate(&fnGraph);
-        
+
         for (auto& target : fnBuilder.upvalueTargets) {
             if (target.isLocal && target.localNode) {
                 IRNode* localNode = target.localNode;
@@ -676,9 +677,9 @@ void BuiltinRegistry::registerSystemShell() {
                 });
             }
         }
-        
+
         mainFn->localCount = Emitter::emit(&fnGraph, mainFn->chunk);
-        
+
         fns.push_back(mainFn);
         int mainFnIdx = static_cast<int>(fns.size()) - 1;
         VM::activeVM->setCompiledFunctions(fns);
@@ -686,11 +687,11 @@ void BuiltinRegistry::registerSystemShell() {
         // ★ 核心：使用原生闭包代理，保护相对路径上下文！
         std::string scriptDir = std::filesystem::path(resolved).parent_path().string();
         VM* vm = VM::activeVM;
-        
+
         ObjClosure* proxy = GcHeap::get().allocate<ObjClosure>(
             std::vector<std::string>{}, std::vector<bool>{}, "<compiled_file_proxy>", nullptr
         );
-        
+
         proxy->nativeFn = std::make_any<NativeCallable>([vm, mainFnIdx, scriptDir](const std::vector<Value>& callArgs) -> Value {
             helpers::g_scriptDirStack.push_back(scriptDir);
             Value result;
@@ -703,7 +704,7 @@ void BuiltinRegistry::registerSystemShell() {
             helpers::g_scriptDirStack.pop_back();
             return result;
         });
-        
+
         return Value(proxy);
         }, {"path"});
 
@@ -721,13 +722,13 @@ void BuiltinRegistry::registerSystemShell() {
         return Value::none();
         }, {});
 
-    regModule(sys_ns, "disassemble", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
+    regModuleDefault(sys_ns, "disassemble", {"f", "verbose"}, 1, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isFunctionClosure()) {
             JC2_THROW(TypeError, "disassemble() expects a function.");
         }
         auto cl = args[0].asFunction();
-        if (args.size() > 1 && !args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
-        bool verbose = args.size() > 1 && args[1].isBool() && args[1].asBool();
+        if (!args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
+        bool verbose = !args[1].isUninit() && args[1].asBool();
         if (cl->compiledFnIndex >= 0) {
             if (VM::activeVM) {
                 auto fns = VM::activeVM->getCompiledFunctions();
@@ -742,14 +743,14 @@ void BuiltinRegistry::registerSystemShell() {
             std::cout << "Cannot disassemble native function: " << cl->rawBody << std::endl;
         }
         return Value::none();
-        }, {"f", "verbose"});
-    regModule(sys_ns, "disasm", { 1, 2 }, [](const std::vector<Value>& args) -> Value {
+        });
+    regModuleDefault(sys_ns, "disasm", {"f", "verbose"}, 1, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isFunctionClosure()) {
             JC2_THROW(TypeError, "disassemble() expects a function.");
         }
         auto cl = args[0].asFunction();
-        if (args.size() > 1 && !args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
-        bool verbose = args.size() > 1 && args[1].isBool() && args[1].asBool();
+        if (!args[1].isUninit() && !args[1].isBool()) JC2_THROW(TypeError, "verbose must be a bool.");
+        bool verbose = !args[1].isUninit() && args[1].asBool();
         if (cl->compiledFnIndex >= 0) {
             if (VM::activeVM) {
                 auto fns = VM::activeVM->getCompiledFunctions();
@@ -764,7 +765,7 @@ void BuiltinRegistry::registerSystemShell() {
             std::cout << "Cannot disassemble native function: " << cl->rawBody << std::endl;
         }
         return Value::none();
-        }, {"f", "verbose"});
+        });
 }
 
 // =================================================================
@@ -772,4 +773,3 @@ void BuiltinRegistry::registerSystemShell() {
 // =================================================================
 
 }  // namespace jc
-

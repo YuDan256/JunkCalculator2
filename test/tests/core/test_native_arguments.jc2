@@ -1,0 +1,49 @@
+import cas
+import random
+import tensor
+
+test_global_defaults() = {
+    assert(ones(2).rows() == 2 && ones(2).cols() == 2, "ones(2) square")
+    assert(ones(2, 3).cols() == 3, "ones(2, 3) rectangle")
+    s = seq(1, 5)
+    assert(s.rows() == 5 && s[0, 0] == 1.0 && s[4, 0] == 5.0, "seq(start, end)")
+    s2 = seq(1, 5, 2)
+    assert(s2.rows() == 3 && s2[1, 0] == 3.0, "seq(start, end, step)")
+    local caught = false
+    try { seq(1, 5, 0) } catch (e) { caught = true }
+    assert(caught, "seq zero step")
+}
+test_global_defaults()
+
+test_module_defaults() = {
+    assert(random.rand() >= 0.0 && random.rand() < 1.0, "rand() scalar")
+    assert(random.rand(2, 3) >= 2.0, "rand(min, max)")
+    local caught = false
+    try { random.rand(1) } catch (e) { caught = true }
+    assert(caught, "rand partial bounds")
+    assert(random.randmat(2, 3).rows() == 2, "randmat(r, c)")
+    assert(random.randmat(2, 3, 0, 1).cols() == 3, "randmat(r, c, min, max)")
+    local caught2 = false
+    try { random.randmat(2, 3, 0) } catch (e) { caught2 = true }
+    assert(caught2, "randmat partial bounds")
+}
+test_module_defaults()
+
+test_cas_defaults() = {
+    x = sym("x")
+    assert(str(cas.integ(x, x)) == "1/2 * x^2", "cas.integ indefinite")
+    assert(str(cas.integ(x, x, 0, 1)) == "1/2", "cas.integ definite")
+    local caught = false
+    try { cas.integ(x, x, 0) } catch (e) { caught = true }
+    assert(caught, "cas.integ partial bounds")
+}
+test_cas_defaults()
+
+test_extension_defaults() = {
+    t = tensor.tensor(@[1, 2, 3, 4], @[2, 2], requires_grad = true)
+    assert(t.requires_grad() == true, "tensor(requires_grad keyword)")
+    assert(t.dtype() == "float64", "tensor default dtype")
+    t32 = tensor.tensor(@[1, 2, 3, 4], dtype = "float32")
+    assert(t32.dtype() == "float32" && t32.shape()[0] == 4, "tensor(dtype keyword)")
+}
+test_extension_defaults()

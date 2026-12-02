@@ -10,11 +10,11 @@ namespace jc {
 
 thread_local std::vector<Value> nativeTempRefs;
 
-static inline Value from_handle(JC2_ValueHandle h) { 
-    Value v; 
-    v.as_bits = h; 
+static inline Value from_handle(JC2_ValueHandle h) {
+    Value v;
+    v.as_bits = h;
     if (v.isObj()) v.asObj()->refCount++;
-    return v; 
+    return v;
 }
 
 static inline JC2_ValueHandle protect(const Value& v) {
@@ -33,7 +33,7 @@ static JC2_ValueHandle host_make_complex(JC2_VMContext, double r, double i) {
     return protect(Value(Complex(r, i)));
 }
 
-static bool host_is_none(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isNone(); }
+static bool host_is_none(JC2_VMContext, JC2_ValueHandle v) { Value val = from_handle(v); return val.isNone() || val.isUninit(); }
 static bool host_is_bool(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isBool(); }
 static bool host_is_int(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isInt32(); }
 static bool host_is_float(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isFloat(); }
@@ -162,7 +162,7 @@ static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const 
     Value clsVal = from_handle(class_handle);
     if (!clsVal.isClass()) JC2_THROW(TypeError, "bind_method expects a Class handle.");
     ObjClass* cls = static_cast<ObjClass*>(clsVal.asObj());
-    
+
     NativeCallable callable = [fn, user_data](const std::vector<Value>& args) -> Value {
         size_t old_size = nativeTempRefs.size();
         std::vector<JC2_ValueHandle> c_args;
@@ -186,7 +186,7 @@ static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const 
 
     auto closure = GcHeap::get().allocate<ObjClosure>(std::vector<std::string>{}, std::vector<bool>{}, name, nullptr);
     closure->nativeFn = std::make_any<NativeCallable>(callable);
-    
+
     bool hasRest = rest_name && rest_name[0];
     closure->restName = hasRest ? rest_name : "";
     if (param_count > 0) {
@@ -211,7 +211,7 @@ static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const 
     }
     if (kwargs_name && kwargs_name[0]) closure->kwargsName = kwargs_name;
     closure->setKwargDefaultsFromCount(kwarg_default_count);
-        
+
     cls->properties[name] = {Value(closure), false, false};
 }
 
@@ -244,12 +244,12 @@ static void host_register_function_help(JC2_VMContext, const char* name, const c
 static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const char* name, JC2_NativeFunc fn, int min_arity, int max_arity, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, const char* return_type, void* user_data) {
     (void)return_type;  // 返回类型仅供 LSP 离线收集，运行时类型检查用不到
     ModuleLoadContext* mctx = static_cast<ModuleLoadContext*>(mod);
-    
+
     NativeCallable callable = [fn, user_data](const std::vector<Value>& args) -> Value {
         size_t old_size = nativeTempRefs.size();
         std::vector<JC2_ValueHandle> c_args(args.size());
         for (size_t i = 0; i < args.size(); ++i) c_args[i] = args[i].as_bits;
-        
+
         try {
             JC2_ValueHandle res = fn(VM::activeVM, static_cast<int>(args.size()), c_args.data(), user_data);
             Value ret = from_handle(res);
@@ -262,7 +262,7 @@ static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const ch
     };
 
     (*mctx->builtins)[name] = callable;
-    
+
     std::set<int> aritySet;
     if (!rest_name || !rest_name[0]) {
         for (int i = min_arity; i <= max_arity; ++i) {
@@ -270,7 +270,7 @@ static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const ch
         }
     }
     (*mctx->arity)[name] = aritySet;
-        
+
     if (param_count > 0) {
         std::vector<std::string> pnames;
         for (int i = 0; i < param_count; ++i) pnames.push_back(param_names[i]);
@@ -1129,4 +1129,3 @@ const JC2_HostAPI* get_host_api() {
 }
 
 } // namespace jc
-

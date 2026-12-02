@@ -392,10 +392,10 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
     processDirectives(lexer.directives, sourceFile);
     jc::Parser parser(tokens, sourceFile);                   // ★
     auto ast = parser.parse();
-    
+
     auto& fns = vm.getCompiledFunctions();
     size_t currentFnsSize = fns.size();
-    
+
     jc::Resolver resolver;
     resolver.setKnownConstGlobals(&vm.getConstGlobals());
     resolver.resolve(ast.get());
@@ -403,18 +403,18 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
     jc::IRGraph graph;
     jc::IRBuilder builder(&graph, &fns, nullptr, nullptr, &resolver.exprSymbols, &resolver.patternSymbols, &resolver.deleteSyms);
     builder.build(ast.get());
-    
+
     if (g_showIR) graph.print(isFile ? "Script Unoptimized" : "REPL Unoptimized");
-    
+
     jc::IROptimizer::optimize(&graph);
     if (g_showIR) graph.print(isFile ? "Script Optimized" : "REPL Optimized");
-    
+
     jc::RegisterAllocator::allocate(&graph);
     if (g_showIR) graph.print(isFile ? "Script Allocated" : "REPL Allocated");
-    
+
     jc::Chunk chunk;
     int localCount = jc::Emitter::emit(&graph, chunk);
-    
+
     if (g_showDisasm) {
         for (size_t i = currentFnsSize; i < fns.size(); ++i) {
             std::string chunkName = fns[i]->name;
@@ -423,7 +423,7 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
         }
         chunk.disassemble(isFile ? "Script Chunk" : "REPL Chunk", g_disasmVerbose);
     }
-    
+
     size_t includeDepth = vm.includeStackDepth();
     try {
         return vm.execute(chunk, localCount, sourceFile);
@@ -479,7 +479,7 @@ void runScript(const std::string& filepath, bool isImport = false) {
                 << ex.what() << std::endl;
         }
         jc::helpers::g_scriptDirStack.pop_back();
-        
+
         if (fallbackToSource) {
             std::string jc2Path = jc::from_path(jc::to_path(resolvedPath).replace_extension(".jc2"));
             if (std::filesystem::exists(jc::to_path(jc2Path))) {
@@ -559,12 +559,12 @@ void listWorkspaces() {
     namespace fs = std::filesystem;
     std::string wp = getWorkspaceDir();
     fs::path dir = jc::to_path(wp);
-    
+
     if (!fs::exists(dir)) {
         std::cout << "No workspaces found.\n";
         return;
     }
-    
+
     std::cout << "Available workspaces:\n";
     int count = 0;
     for (const auto& entry : fs::directory_iterator(dir)) {
@@ -595,9 +595,9 @@ void loadWorkspace(const std::string& arg, bool silent = false, bool merge = fal
         targetPath = jc::to_path(wp) / jc::to_path(arg + ".jcw");
     }
 
-    if (!fs::exists(targetPath)) { 
-        if (!silent) std::cerr << "IO Error: Workspace not found at " << jc::from_path(targetPath) << ".\n"; 
-        return; 
+    if (!fs::exists(targetPath)) {
+        if (!silent) std::cerr << "IO Error: Workspace not found at " << jc::from_path(targetPath) << ".\n";
+        return;
     }
 
     try {
@@ -607,7 +607,7 @@ void loadWorkspace(const std::string& arg, bool silent = false, bool merge = fal
             if (merge) std::cout << "Workspace merged from " << jc::from_path(targetPath) << std::endl;
             else std::cout << "Workspace loaded from " << jc::from_path(targetPath) << std::endl;
         }
-        
+
         if (isExplicitPath) {
             auto u8str = fs::weakly_canonical(targetPath.parent_path()).u8string();
             jc::g_workspacePath = std::string(u8str.begin(), u8str.end());
@@ -635,9 +635,9 @@ void deleteWorkspace(const std::string& arg, bool silent = false) {
         targetPath = jc::to_path(wp) / jc::to_path(arg + ".jcw");
     }
 
-    if (!fs::exists(targetPath)) { 
-        if (!silent) std::cerr << "IO Error: Workspace not found at " << jc::from_path(targetPath) << ".\n"; 
-        return; 
+    if (!fs::exists(targetPath)) {
+        if (!silent) std::cerr << "IO Error: Workspace not found at " << jc::from_path(targetPath) << ".\n";
+        return;
     }
 
     try {
@@ -817,7 +817,8 @@ int main(int argc, char* argv[]) {
         const auto& kwargDefaultValueTexts = registry.getKwargDefaultValueTexts().find(name)->second;
         const auto& paramTypes = registry.getParamTypes().find(name)->second;
         const auto& returnType = registry.getReturnType().find(name)->second;
-        vm.registerBuiltin(name, fn, arities, paramNames, restName, kwargNames, kwargsName, kwargDefaultCount, kwargDefaultValueTexts, paramTypes, returnType);
+        int defaultCount = registry.getDefaultCount().find(name)->second;
+        vm.registerBuiltin(name, fn, arities, paramNames, restName, kwargNames, kwargsName, kwargDefaultCount, kwargDefaultValueTexts, paramTypes, returnType, defaultCount);
         // ★ 我们把内置方法只留给原生表处理！彻底释放 Globals 字典空间供用户自由重载调用！
     }
 
@@ -827,8 +828,8 @@ int main(int argc, char* argv[]) {
     vm.setGlobal("ANS", jc::Value::none());
 
     // 绑定虚拟机外包服务给系统级运行时回调！
-    jc::helpers::setGlobalCallback = [](const std::string& name, const jc::Value& val) { 
-        vm.setGlobal(name, val); 
+    jc::helpers::setGlobalCallback = [](const std::string& name, const jc::Value& val) {
+        vm.setGlobal(name, val);
     };
     jc::helpers::evalCallback = [](const std::string& code) -> jc::Value { return evalCode(code, "<eval>", false); };
     jc::helpers::runFileCallback = [](const std::string& path) { runScript(path, true); };
@@ -1145,14 +1146,14 @@ int main(int argc, char* argv[]) {
             processDirectives(lexer.directives, resolvedPath);
             jc::Parser parser(tokens, resolvedPath);
             auto ast = parser.parse();
-            
+
             auto& fns = vm.getCompiledFunctions();
             int startIndex = static_cast<int>(fns.size());
-            
+
             std::string baseName = jc::from_path(jc::to_path(resolvedPath).stem());
             std::unique_ptr<jc::NamespaceDecl> nsDecl;
             jc::Expr* targetAst = ast.get();
-            
+
             if (compileAsModule) {
                 nsDecl = std::make_unique<jc::NamespaceDecl>(jc::Token(jc::TokenType::IDENTIFIER, baseName, 0), std::move(ast));
                 targetAst = nsDecl.get();
@@ -1171,10 +1172,10 @@ int main(int argc, char* argv[]) {
             jc::IRGraph graph;
             jc::IRBuilder builder(&graph, &fns, nullptr, modFn.get(), &resolver.exprSymbols, &resolver.patternSymbols, &resolver.deleteSyms);
             builder.build(targetAst);
-            
+
             jc::IROptimizer::optimize(&graph);
             jc::RegisterAllocator::allocate(&graph);
-            
+
             for (auto& target : builder.upvalueTargets) {
                 if (target.isLocal && target.localNode) {
                     jc::IRNode* localNode = target.localNode;
@@ -1489,15 +1490,15 @@ int main(int argc, char* argv[]) {
             if (input == "/help") { printHelp(); continue; }
             if (input == "/version") { std::cout << jc::VERSION_FULL << "\n"; continue; }
             if (input.substr(0, 6) == "/help ") { printHelpTopic(input.substr(6)); continue; }
-            if (input == "/clear") { 
-                vm.clearGlobals(); 
+            if (input == "/clear") {
+                vm.clearGlobals();
                 vm.setGlobal("PI", jc::Value(3.14159265358979323846));
                 vm.setGlobal("E", jc::Value(2.71828182845904523536));
                 vm.setGlobal("i", jc::Value(jc::Complex(0.0, 1.0)));
                 vm.setGlobal("I", jc::Value(jc::Complex(0.0, 1.0)));
                 vm.setGlobal("ANS", jc::Value::none());
-                std::cout << "All variables cleared (system constants and types restored).\n"; 
-                continue; 
+                std::cout << "All variables cleared (system constants and types restored).\n";
+                continue;
             }
             if (input == "/cls") {
 #ifdef _WIN32
@@ -1540,7 +1541,7 @@ int main(int argc, char* argv[]) {
                     std::string path = cmd.substr(4);
                     size_t ps = path.find_first_not_of(" \t");
                     if (ps != std::string::npos) path = path.substr(ps);
-                    
+
                     if (path == "default") {
                         jc::g_workspacePath = "";
                     } else {
@@ -1598,7 +1599,7 @@ int main(int argc, char* argv[]) {
                 size_t e = varName.find_last_not_of(" \t");
                 if (s != std::string::npos) varName = varName.substr(s, e - s + 1);
                 else varName = "";
-                
+
                 if (!varName.empty() && varName[0] == '@') {
                     std::string mName = "<macro_" + varName.substr(1) + ">";
                     vm.removeGlobal(mName);
@@ -1611,21 +1612,21 @@ int main(int argc, char* argv[]) {
             }
             if (input == "/about") {
                 std::cout << jc::col(jc::Ansi::BRIGHT_CYAN) << "===========================================================\n"
-                          << jc::col(jc::Ansi::BOLD) << jc::col(jc::Ansi::WHITE) 
+                          << jc::col(jc::Ansi::BOLD) << jc::col(jc::Ansi::WHITE)
                           << "  About Junk Calculator 2\n"
-                          << jc::col(jc::Ansi::RESET) << jc::col(jc::Ansi::BRIGHT_CYAN) 
+                          << jc::col(jc::Ansi::RESET) << jc::col(jc::Ansi::BRIGHT_CYAN)
                           << "-----------------------------------------------------------\n"
-                          << jc::col(jc::Ansi::WHITE) 
+                          << jc::col(jc::Ansi::WHITE)
                           << "  A high-performance, zero-dependency mathematical scripting\n"
                           << "  language and virtual machine, built entirely from scratch.\n"
                           << "  GitHub: " << jc::col(jc::Ansi::BRIGHT_BLUE) << "https://github.com/YuDan256/JunkCalculator2\n\n"
-                          << jc::col(jc::Ansi::WHITE) 
+                          << jc::col(jc::Ansi::WHITE)
                           << "  Sister Project:\n"
-                          << jc::col(jc::Ansi::BRIGHT_GREEN) 
+                          << jc::col(jc::Ansi::BRIGHT_GREEN)
                           << "  ✦ SCORIVM - A compiled language with pure Latin keywords.\n"
-                          << jc::col(jc::Ansi::WHITE) 
+                          << jc::col(jc::Ansi::WHITE)
                           << "    GitHub: " << jc::col(jc::Ansi::BRIGHT_BLUE) << "https://github.com/YuDan256/Scorivm\n"
-                          << jc::col(jc::Ansi::BRIGHT_CYAN) 
+                          << jc::col(jc::Ansi::BRIGHT_CYAN)
                           << "===========================================================\n"
                           << jc::col(jc::Ansi::RESET);
                 continue;
@@ -1685,7 +1686,7 @@ int main(int argc, char* argv[]) {
             }
             if (!g_silentRepl && (!result.isNone() || g_showNone)) {
                 std::string typeColor;
-                
+
                 if (result.isNumber() || result.isObjType(jc::ObjType::BIGINT) || result.isObjType(jc::ObjType::FRACTION)) {
                     typeColor = jc::col(jc::Ansi::BRIGHT_YELLOW);
                 } else if (result.isObjType(jc::ObjType::COMPLEX)) {
@@ -1740,4 +1741,3 @@ int main(int argc, char* argv[]) {
     vm.shutdown();
     return 0;
 }
-

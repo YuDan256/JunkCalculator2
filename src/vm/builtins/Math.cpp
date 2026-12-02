@@ -60,20 +60,20 @@ using namespace helpers;
 
 void BuiltinRegistry::registerMath() {
 
-    auto regMath = [&](const std::string& name, std::set<int> arities, std::vector<std::string> paramNames, NativeCallable fn,
+    auto regMath = [&](const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn,
                        TypeSig returnType = TypeSig::of({ BuiltinType::FLOAT, BuiltinType::COMPLEX })) {
-        reg(name, std::move(arities), [name, fn](const std::vector<Value>& args) -> Value {
+        regDefault(name, std::move(paramNames), defaultCount, [name, fn](const std::vector<Value>& args) -> Value {
             // 扫描：是否有任何参数是符号表达式？
             bool hasSymbolic = false;
             for (const auto& a : args) {
-                if (a.isSymbolic()) { hasSymbolic = true; break; }
+                if (!a.isUninit() && a.isSymbolic()) { hasSymbolic = true; break; }
             }
             // 如果有，将所有参数统一提升为 SymExpr，打包成 SymFunc 节点
             if (hasSymbolic) {
                 std::vector<SymNode*> symArgs;
                 symArgs.reserve(args.size());
                 for (const auto& a : args) {
-                    symArgs.push_back(a.asSymbolic().ptr);
+                    if (!a.isUninit()) symArgs.push_back(a.asSymbolic().ptr);
                 }
                 // 在构建 AST 时直接将根式转换为分数幂，统一底层数学表达
                 if (name == "sqrt" && symArgs.size() == 1) {
@@ -98,7 +98,7 @@ void BuiltinRegistry::registerMath() {
             }
             // 否则正常执行数值计算
             return fn(args);
-            }, std::move(paramNames), "", {}, "", 0, {}, {}, returnType);
+            }, "", {}, "", 0, {}, {}, returnType);
         };
 
     // 我们在此插入您要求的常量工厂和泛类型构造：
@@ -122,50 +122,50 @@ void BuiltinRegistry::registerMath() {
     reg("inf", { 0 }, [](const std::vector<Value>&) -> Value {
         return Value(std::numeric_limits<double>::infinity());
         }, {});
-    regMath("sin", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("sin", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matSin());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matSin());
         if (args[0].isComplex()) return Value(sin(args[0].asComplex()));
         return Value(std::sin(args[0].asFloat()));
     });
-    regMath("cos", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("cos", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matCos());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matCos());
         if (args[0].isComplex()) return Value(cos(args[0].asComplex()));
         return Value(std::cos(args[0].asFloat()));
     });
-    regMath("tan", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("tan", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matTan());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matTan());
         if (args[0].isComplex()) return Value(tan(args[0].asComplex()));
         return Value(std::tan(args[0].asFloat()));
     });
-    regMath("exp", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("exp", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matExp());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matExp());
         if (args[0].isObjType(ObjType::SYM_MATRIX)) return Value(static_cast<ObjSymMatrix*>(args[0].asObj())->mat.exp());
         if (args[0].isComplex()) return Value(exp(args[0].asComplex()));
         return Value(std::exp(args[0].asFloat()));
     });
-    regMath("sinh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("sinh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matSinh());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matSinh());
         if (args[0].isComplex()) return Value(sinh(args[0].asComplex()));
         return Value(std::sinh(args[0].asFloat()));
     });
-    regMath("cosh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("cosh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matCosh());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matCosh());
         if (args[0].isComplex()) return Value(cosh(args[0].asComplex()));
         return Value(std::cosh(args[0].asFloat()));
     });
-    regMath("tanh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("tanh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matTanh());
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat.matTanh());
         if (args[0].isComplex()) return Value(tanh(args[0].asComplex()));
         return Value(std::tanh(args[0].asFloat()));
     });
-    regMath("cot", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("cot", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) {
             auto m = static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matTan();
             std::vector<double> flat = m.rawData();
@@ -181,7 +181,7 @@ void BuiltinRegistry::registerMath() {
         if (args[0].isComplex()) return Value(Complex(1.0, 0.0) / tan(args[0].asComplex()));
         return Value(1.0 / std::tan(args[0].asFloat()));
     });
-    regMath("sec", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("sec", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) {
             auto m = static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matCos();
             std::vector<double> flat = m.rawData();
@@ -197,7 +197,7 @@ void BuiltinRegistry::registerMath() {
         if (args[0].isComplex()) return Value(Complex(1.0, 0.0) / cos(args[0].asComplex()));
         return Value(1.0 / std::cos(args[0].asFloat()));
     });
-    regMath("csc", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("csc", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) {
             auto m = static_cast<ObjRealMatrix*>(args[0].asObj())->mat.matSin();
             std::vector<double> flat = m.rawData();
@@ -214,8 +214,8 @@ void BuiltinRegistry::registerMath() {
         return Value(1.0 / std::sin(args[0].asFloat()));
     });
 
-    regMath("log", { 1, 2 }, {"base", "x"}, [](const std::vector<Value>& args) -> Value {
-        if (args.size() == 1) {
+    regMath("log", {"x", "base"}, 1, [](const std::vector<Value>& args) -> Value {
+        if (args[1].isUninit()) {
             if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(matLog(static_cast<ObjRealMatrix*>(args[0].asObj())->mat));
             if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(matLog(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat));
             if (args[0].isComplex()) return Value(log(args[0].asComplex()));
@@ -224,11 +224,11 @@ void BuiltinRegistry::registerMath() {
             if (x < 0) return Value(log(Complex(x, 0.0)));
             return Value(std::log(x));
         }
-        Complex base = args[0].asComplex(), x = args[1].asComplex();
+        Complex x = args[0].asComplex(), base = args[1].asComplex();
         return Value(log(x) / log(base));
     });
 
-    regMath("ln", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("ln", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::REAL_MATRIX)) return Value(matLog(static_cast<ObjRealMatrix*>(args[0].asObj())->mat));
         if (args[0].isObjType(ObjType::COMPLEX_MATRIX)) return Value(matLog(static_cast<ObjComplexMatrix*>(args[0].asObj())->mat));
         if (args[0].isComplex()) return Value(log(args[0].asComplex()));
@@ -238,21 +238,21 @@ void BuiltinRegistry::registerMath() {
         return Value(std::log(x));
     });
 
-    regMath("sqrt", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("sqrt", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         return args[0] ^ Value(Fraction(1, 2));
     });
 
-    regMath("sqrtf", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("sqrtf", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         Value res = args[0] ^ Value(0.5);
         if (res.isObjType(ObjType::REAL_MATRIX) || res.isObjType(ObjType::COMPLEX_MATRIX)) return res;
         return res.isComplex() ? Value(res.asComplex()) : Value(res.asFloat());
     });
 
-    regMath("cbrt", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("cbrt", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         return args[0] ^ Value(Fraction(1, 3));
     });
 
-    regMath("cbrtf", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("cbrtf", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         Value res = args[0] ^ Value(1.0 / 3.0);
         if (res.isObjType(ObjType::REAL_MATRIX) || res.isObjType(ObjType::COMPLEX_MATRIX)) return res;
         return res.isComplex() ? Value(res.asComplex()) : Value(res.asFloat());
@@ -262,34 +262,34 @@ void BuiltinRegistry::registerMath() {
         return Value(matPow(args[0].asComplexMatrix(), args[1].asComplexMatrix()));
     }, {"A", "B"});
 
-    regMath("asin", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("asin", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) return Value(asin(args[0].asComplex()));
         double x = args[0].asFloat();
         if (x < -1.0 || x > 1.0) return Value(asin(Complex(x, 0.0)));
         return Value(std::asin(x));
     });
-    regMath("acos", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("acos", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) return Value(acos(args[0].asComplex()));
         double x = args[0].asFloat();
         if (x < -1.0 || x > 1.0) return Value(acos(Complex(x, 0.0)));
         return Value(std::acos(x));
     });
-    regMath("atan", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("atan", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) return Value(atan(args[0].asComplex()));
         return Value(std::atan(args[0].asFloat()));
     });
-    regMath("atan2", { 2 }, {"y", "x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("atan2", {"y", "x"}, 0, [](const std::vector<Value>& args) -> Value {
         return Value(std::atan2(args[0].asFloat(), args[1].asFloat()));
         });
 
-    regMath("asinh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("asinh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) {
             Complex z = args[0].asComplex();
             return Value(log(z + sqrt(z * z + Complex(1.0, 0.0))));
         }
         return Value(std::asinh(args[0].asFloat()));
     });
-    regMath("acosh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("acosh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) {
             Complex z = args[0].asComplex();
             return Value(log(z + sqrt(z * z - Complex(1.0, 0.0))));
@@ -301,7 +301,7 @@ void BuiltinRegistry::registerMath() {
         }
         return Value(std::acosh(x));
     });
-    regMath("atanh", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("atanh", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isComplex()) {
             Complex z = args[0].asComplex();
             return Value(Complex(0.5, 0.0) * log((Complex(1.0, 0.0) + z) / (Complex(1.0, 0.0) - z)));
@@ -314,7 +314,7 @@ void BuiltinRegistry::registerMath() {
         return Value(std::atanh(x));
     });
 
-    regMath("erf", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("erf", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         return Value(std::erf(args[0].asFloat()));
         });
     // 通用高精度数值积分器 (Simpson's 1/3 Rule)
@@ -329,31 +329,31 @@ void BuiltinRegistry::registerMath() {
         return sum * h / 3.0;
     };
 
-    regMath("fresnel_s", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("fresnel_s", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         return Value(numInteg([](double t) { return std::sin(1.57079632679489661923 * t * t); }, 0.0, x));
         });
-    regMath("fresnel_c", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("fresnel_c", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         return Value(numInteg([](double t) { return std::cos(1.57079632679489661923 * t * t); }, 0.0, x));
         });
-    regMath("Si", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("Si", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         return Value(numInteg([](double t) { return t == 0.0 ? 1.0 : std::sin(t) / t; }, 0.0, x));
         });
-    regMath("Ci", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("Ci", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         if (x <= 0.0) JC2_THROW(MathError, "Ci(x) is only real for x > 0.");
         double gamma = 0.577215664901532860606; // Euler-Mascheroni constant
         return Value(gamma + std::log(x) + numInteg([](double t) { return t == 0.0 ? 0.0 : (std::cos(t) - 1.0) / t; }, 0.0, x));
         });
-    regMath("Ei", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("Ei", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         if (x == 0.0) JC2_THROW(MathError, "Ei(0) is undefined.");
         double gamma = 0.577215664901532860606; // Euler-Mascheroni constant
         return Value(gamma + std::log(std::abs(x)) + numInteg([](double t) { return t == 0.0 ? 1.0 : (std::exp(t) - 1.0) / t; }, 0.0, x));
         });
-    regMath("Li", { 1 }, {"x"}, [numInteg](const std::vector<Value>& args) -> Value {
+    regMath("Li", {"x"}, 0, [numInteg](const std::vector<Value>& args) -> Value {
         double x = args[0].asFloat();
         if (x <= 0.0 || x == 1.0) JC2_THROW(MathError, "Li(x) is defined for x > 0 and x != 1.");
         double lnx = std::log(x);
@@ -361,7 +361,7 @@ void BuiltinRegistry::registerMath() {
         return Value(gamma + std::log(std::abs(lnx)) + numInteg([](double t) { return t == 0.0 ? 1.0 : (std::exp(t) - 1.0) / t; }, 0.0, lnx));
         });
 
-    regMath("abs", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value {
+    regMath("abs", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
         if (args[0].isInt32()) {
             // ★ int32 必须显式处理，否则落到下面 std::abs(asFloat()) 而变成浮点。
             //   同族的 round/floor/ceil/trunc/sgn 都走 Value(BigInt(...))，abs 曾漏掉
@@ -375,15 +375,15 @@ void BuiltinRegistry::registerMath() {
         return Value(std::abs(args[0].asFloat()));
         });
 
-    regMath("pow", { 2 }, {"x", "y"}, [](const std::vector<Value>& args) -> Value {
+    regMath("pow", {"x", "y"}, 0, [](const std::vector<Value>& args) -> Value {
         return args[0] ^ args[1];
     });
 
-    regMath("root", { 2 }, {"x", "y"}, [](const std::vector<Value>& args) -> Value {
+    regMath("root", {"x", "y"}, 0, [](const std::vector<Value>& args) -> Value {
         return args[0] ^ (Value(BigInt(1)) / args[1]);
     });
 
-    regMath("rootf", { 2 }, {"x", "y"}, [](const std::vector<Value>& args) -> Value {
+    regMath("rootf", {"x", "y"}, 0, [](const std::vector<Value>& args) -> Value {
         Value res = args[0] ^ (Value(1.0) / args[1]);
         if (res.isObjType(ObjType::REAL_MATRIX) || res.isObjType(ObjType::COMPLEX_MATRIX)) return res;
         return res.isComplex() ? Value(res.asComplex()) : Value(res.asFloat());
@@ -392,10 +392,9 @@ void BuiltinRegistry::registerMath() {
     // 通用取整分发器
     auto roundDispatch = [](const std::vector<Value>& args, const std::string& name,
         std::function<double(double)> baseFn) -> Value {
-            if (args.size() < 1 || args.size() > 2)
-                JC2_THROW(RuntimeError, "" + name + "() expects 1 or 2 arguments.");
+            (void)name;
             int n = 0;
-            bool hasN = (args.size() == 2);
+            bool hasN = !args[1].isUninit();
             if (hasN) n = static_cast<int>(std::round(args[1].asFloat()));
             double factor = std::pow(10.0, n);
             auto fn = [baseFn, factor](double x) -> double { return baseFn(x * factor) / factor; };
@@ -431,15 +430,15 @@ void BuiltinRegistry::registerMath() {
             return Value(result);
         };
 
-    regMath("round", { 1, 2 }, {"x", "n"}, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "round", [](double x) { return std::round(x); }); });
-    regMath("floor", { 1, 2 }, {"x", "n"}, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "floor", [](double x) { return std::floor(x); }); });
-    regMath("ceil", { 1, 2 }, {"x", "n"}, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "ceil", [](double x) { return std::ceil(x); }); });
-    regMath("trunc", { 1, 2 }, {"x", "n"}, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "trunc", [](double x) { return std::trunc(x); }); });
+    regMath("round", {"x", "n"}, 1, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "round", [](double x) { return std::round(x); }); });
+    regMath("floor", {"x", "n"}, 1, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "floor", [](double x) { return std::floor(x); }); });
+    regMath("ceil", {"x", "n"}, 1, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "ceil", [](double x) { return std::ceil(x); }); });
+    regMath("trunc", {"x", "n"}, 1, [roundDispatch](const std::vector<Value>& args) -> Value { return roundDispatch(args, "trunc", [](double x) { return std::trunc(x); }); });
 
-    regMath("sgn", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value { double x = args[0].asFloat(); return Value::fromInt32(x > 0 ? 1 : (x < 0 ? -1 : 0)); });
-    regMath("deg", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value { return Value(args[0].asFloat() / Complex::PI * 180.0); });
-    regMath("rad", { 1 }, {"x"}, [](const std::vector<Value>& args) -> Value { return Value(args[0].asFloat() / 180.0 * Complex::PI); });
-    
+    regMath("sgn", {"x"}, 0, [](const std::vector<Value>& args) -> Value { double x = args[0].asFloat(); return Value::fromInt32(x > 0 ? 1 : (x < 0 ? -1 : 0)); });
+    regMath("deg", {"x"}, 0, [](const std::vector<Value>& args) -> Value { return Value(args[0].asFloat() / Complex::PI * 180.0); });
+    regMath("rad", {"x"}, 0, [](const std::vector<Value>& args) -> Value { return Value(args[0].asFloat() / 180.0 * Complex::PI); });
+
     reg("idiv", { 2 }, [](const std::vector<Value>& args) -> Value {
         if (args[0].isBigInt() && args[1].isBigInt()) {
             BigInt a = args[0].asBigInt(), b = args[1].asBigInt();
@@ -496,9 +495,9 @@ void BuiltinRegistry::registerPolySolver() {
         return safeCallValue(f, { Value(x) }).asFloat();
     };
 
-    regModule(math_ns, "solve", { 2, 3, 4, 5 }, [evalFunc](const std::vector<Value>& args) -> Value {
+    regModuleDefault(math_ns, "solve", {"a_or_f", "b_or_x0", "c", "d", "e"}, 3, [evalFunc](const std::vector<Value>& args) -> Value {
         if (isCallableValue(args[0])) {
-            if (args.size() != 2) JC2_THROW(MathError, "solve(f, x0) expects exactly 2 arguments.");
+            if (!args[2].isUninit() || !args[3].isUninit() || !args[4].isUninit()) JC2_THROW(MathError, "solve(f, x0) expects exactly 2 arguments.");
             Value f = args[0];
             const double x0 = args[1].asFloat();
             double x = x0;
@@ -589,12 +588,12 @@ void BuiltinRegistry::registerPolySolver() {
             JC2_THROW(MathError, "Equation solver did not converge.");
         }
         std::vector<Complex> roots;
-        if (args.size() == 2) roots = Complex::solveDegreeOne(args[0].asComplex(), args[1].asComplex());
-        else if (args.size() == 3) roots = Complex::solveDegreeTwo(args[0].asComplex(), args[1].asComplex(), args[2].asComplex());
-        else if (args.size() == 4) roots = Complex::solveDegreeThree(args[0].asComplex(), args[1].asComplex(), args[2].asComplex(), args[3].asComplex());
+        if (args[2].isUninit()) roots = Complex::solveDegreeOne(args[0].asComplex(), args[1].asComplex());
+        else if (args[3].isUninit()) roots = Complex::solveDegreeTwo(args[0].asComplex(), args[1].asComplex(), args[2].asComplex());
+        else if (args[4].isUninit()) roots = Complex::solveDegreeThree(args[0].asComplex(), args[1].asComplex(), args[2].asComplex(), args[3].asComplex());
         else roots = Complex::solveDegreeFour(args[0].asComplex(), args[1].asComplex(), args[2].asComplex(), args[3].asComplex(), args[4].asComplex());
         return Value(ComplexMatrix(static_cast<int>(roots.size()), 1, roots));
-    }, {"a_or_f", "b_or_x0", "c", "d", "e"});
+    });
 
 }
 
@@ -603,4 +602,3 @@ void BuiltinRegistry::registerPolySolver() {
 // =================================================================
 
 }  // namespace jc
-

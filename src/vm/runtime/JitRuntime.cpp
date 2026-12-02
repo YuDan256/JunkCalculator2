@@ -16,7 +16,7 @@ uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t
     Value callee = Value::fromRawBits(callee_bits);
     std::vector<Value> args(argc);
     for (uint32_t i = 0; i < argc; ++i) args[i] = Value::fromRawBits(arg_bits[i]);
-    
+
     while (true) {
         if (callee.isString()) {
             const std::string& tag = callee.asString();
@@ -102,6 +102,10 @@ uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t
                         cl->paramNames, cl->restName, cl->kwargNames, cl->kwargsName,
                         Value::none(), cl->kwargHasDefault);
                     argPtr = &aligned;
+                } else if (cl->padOptionals) {
+                    aligned = args;
+                    cl->padOptionalArgs(aligned);
+                    argPtr = &aligned;
                 }
                 auto factoryIt = VM::activeVM->nativeOperationFactories.find(cl);
                 if (factoryIt != VM::activeVM->nativeOperationFactories.end()) {
@@ -139,14 +143,14 @@ uint64_t jc2_jit_call_helper(uint64_t callee_bits, Value* current_regs, uint64_t
             GcValueGuard guard(res);
             instance->classDef = cls;
             VM::activeVM->snapshotMembers(cls, res);   // ★ 构造快照：类模板 → 实例成员（docs/OOP_MODEL_DESIGN.md §2.4）
-            
+
             // ★ 与解释器的类调用分支保持一致（VM.cpp 解释器路径）：
             //   ① 先跑字段默认值初始化器 ② 用 findInitMethod 查找初始化器
             //   （初始化器不在 cls->properties 里，自建查找会漏掉，导致实例缺少字段）。
             VM::activeVM->runFieldInitializers(cls, res);
             ObjClosure* initMethod = VM::activeVM->findInitMethod(cls);
             if (!initMethod) VM::activeVM->checkRequiredMembersInitialized(cls, res);
-            
+
             if (initMethod) {
                 if (initMethod->isBytecode()) {
                     VM::activeVM->callVMFunction(initMethod->compiledFnIndex, args, initMethod, res, Value(cls));
@@ -269,7 +273,7 @@ uint64_t jc2_jit_build_matrix(uint64_t* values, int total, uint32_t shapeIdx, co
         return v.isNumber() || v.isObjType(ObjType::BIGINT) || v.isObjType(ObjType::FRACTION) ||
             v.isObjType(ObjType::COMPLEX) ||
             v.isObjType(ObjType::SYMBOLIC) ||
-            v.isObjType(ObjType::REAL_MATRIX) || v.isObjType(ObjType::COMPLEX_MATRIX) || 
+            v.isObjType(ObjType::REAL_MATRIX) || v.isObjType(ObjType::COMPLEX_MATRIX) ||
             v.isObjType(ObjType::SYM_MATRIX);
     };
 
@@ -280,8 +284,8 @@ uint64_t jc2_jit_build_matrix(uint64_t* values, int total, uint32_t shapeIdx, co
         if (!canBeMatrixElement(v)) {
             hasOther = true;
         } else if (v.isObjType(ObjType::BIGINT) || v.isObjType(ObjType::FRACTION)) {
-            try { v.asFloat(); } catch (...) { 
-                if (!hasSymbolic) hasOther = true; 
+            try { v.asFloat(); } catch (...) {
+                if (!hasSymbolic) hasOther = true;
             }
         }
     }
@@ -354,7 +358,7 @@ uint64_t jc2_jit_build_slice(uint64_t start_bits, uint64_t stop_bits, uint64_t s
     ObjSlice* slice = GcHeap::get().allocate<ObjSlice>();
     Value res(slice);
     GcValueGuard guard(res);
-    
+
     auto readInt = [&](const Value& v) -> int {
         if (v.isNone()) return ObjSlice::SLICE_NONE;
         int64_t val64 = 0;
@@ -376,7 +380,7 @@ uint64_t jc2_jit_build_slice(uint64_t start_bits, uint64_t stop_bits, uint64_t s
         }
         return static_cast<int>(val64);
     };
-    
+
     slice->start = readInt(Value::fromRawBits(start_bits));
     slice->end = readInt(Value::fromRawBits(stop_bits));
     slice->step = readInt(Value::fromRawBits(step_bits));
@@ -409,11 +413,11 @@ uint64_t jc2_jit_dict_init() {
 
 void jc2_jit_dict_append(uint64_t dict_bits, uint64_t key_bits, uint64_t val_bits) {
     JIT_CALLOUT_TRY
-    
+
     Value dictVal = Value::fromRawBits(dict_bits);
     Value keyVal = Value::fromRawBits(key_bits);
     Value valVal = Value::fromRawBits(val_bits);
-    
+
     if (dictVal.isObjType(ObjType::DICT)) {
         static_cast<ObjDict*>(dictVal.asObj())->set(keyVal, valVal);
     } else {
@@ -449,10 +453,10 @@ void jc2_jit_set_global(uint32_t icIdx, uint64_t val_bits, const Chunk* chunk) {
     InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches[icIdx]);
     const std::string& name = chunk->constants[ic.nameIdx].asString();
     Value val = Value::fromRawBits(val_bits);
-    
+
     if (name == "<class>") JC2_THROW(SyntaxError, "cannot override context keyword 'class'.");
     if (name == "<namespace>") JC2_THROW(SyntaxError, "cannot override context keyword 'namespace'.");
-    
+
     vm->setGlobal(name, val);
     JIT_CALLOUT_CATCH_VOID
 }
@@ -462,7 +466,7 @@ uint64_t jc2_jit_get_global(uint32_t icIdx, const Chunk* chunk) {
     VM* vm = VM::activeVM;
     InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches[icIdx]);
     const std::string& name = chunk->constants[ic.nameIdx].asString();
-    
+
     if (name == "<class>") {
         ic.cachedGlobalSlot = -2;
         Value ctx = vm->getCurrentFrame()->classContext;
@@ -470,13 +474,13 @@ uint64_t jc2_jit_get_global(uint32_t icIdx, const Chunk* chunk) {
         vm->getCurrentFrame()->jitReturnSlot = ctx;
         return ctx.as_bits;
     }
-    
+
     Value val = vm->getGlobal(name);
     if (!val.isNone()) {
         vm->getCurrentFrame()->jitReturnSlot = val;
         return val.as_bits;
     }
-    
+
     Value builtinVal = vm->getBuiltinValue(name);
     if (builtinVal.isNone()) builtinVal = vm->getBuiltinClosure(name);
     if (!builtinVal.isNone()) {
@@ -484,7 +488,7 @@ uint64_t jc2_jit_get_global(uint32_t icIdx, const Chunk* chunk) {
         vm->getCurrentFrame()->jitReturnSlot = builtinVal;
         return builtinVal.as_bits;
     }
-    
+
     JC2_THROW(RuntimeError, "Undefined global variable '" + name + "'.");
     JIT_CALLOUT_CATCH
 }
@@ -499,16 +503,16 @@ uint64_t jc2_jit_build_namespace(uint64_t* values, uint32_t count, uint32_t name
     Value res(ns);
     GcValueGuard guard(res);
     ns->name = nsName;
-    
+
     for (uint32_t i = 0; i < count; ++i) {
         Value keyVal = Value::fromRawBits(values[i * 3]);
         Value slotVal = Value::fromRawBits(values[i * 3 + 1]);
         Value isConstVal = Value::fromRawBits(values[i * 3 + 2]);
-        
+
         std::string key = keyVal.asString();
         int slot = static_cast<int>(slotVal.asFloat());
         bool isConst = isConstVal.truthy();
-        
+
         ObjUpVal* upval = vm->captureUpvaluePublic(base + slot);
         ns->fields[key] = { upval, isConst };
     }
@@ -531,7 +535,7 @@ uint64_t jc2_jit_concat_strings(uint64_t* values, uint32_t count) {
             break;
         }
     }
-    
+
     std::string result;
     if (allStrings) {
         result.reserve(totalLen);
@@ -610,11 +614,11 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
     JIT_CALLOUT_TRY
     if (jc2_jit_value_is_instance(obj_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
-    
+
     Value obj = Value::fromRawBits(obj_bits);
     InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches[icIdx]);
     Value keyVal = chunk->constants[ic.nameIdx];
-    
+
     if (obj.isInstance()) {
         auto inst = obj.asInstance();
         const PropFlags pdesc = inst->propFlags(keyVal.asString());
@@ -641,7 +645,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
     const std::string& field = keyVal.asString();
     bool found = false;
     Value result;
-    
+
     BuiltinType objBt = BuiltinType::UNKNOWN;
     if (obj.isObjType(ObjType::LIST)) objBt = BuiltinType::LIST;
     else if (obj.isObjType(ObjType::DICT)) objBt = BuiltinType::DICT;
@@ -713,7 +717,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
             }
         }
     }
-    
+
     if (!found && obj.isObjType(ObjType::NAMESPACE)) {
         auto ns = static_cast<ObjNamespace*>(obj.asObj());
         auto it = ns->fields.find(field);
@@ -744,10 +748,10 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
             cls = cls->parent;
         }
     }
-    
+
     if (!found) {
         if (ic.cachedGlobalSlot == -4) {
-            
+
 
             result = vm->getBuiltinClosure(field);
             found = true;
@@ -755,7 +759,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
             if (ic.cachedGlobalSlot >= 0) {
                 Value gVal = vm->getGlobal(field);
                 if (gVal.isFunctionClosure()) {
-                
+
 
                     result = Value(gVal.asFunction());
                     found = true;
@@ -766,7 +770,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
             } else {
                 Value gVal = vm->getGlobal(field);
                 if (gVal.isFunctionClosure()) {
-                
+
 
                     result = Value(gVal.asFunction());
                     found = true;
@@ -780,14 +784,14 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
                 const auto& nativeBuiltins = vm->getNativeBuiltins();
                 auto nIt = nativeBuiltins.find(field);
                 if (nIt != nativeBuiltins.end()) {
-                    
 
-                    
 
-                    
+
+
+
                     ic.cachedGlobalSlot = -4;
                     ic.cachedNativeFn = std::make_any<NativeCallable>(nIt->second);
-                    
+
                     result = vm->getBuiltinClosure(field);
                     found = true;
                 }
@@ -798,7 +802,7 @@ uint64_t jc2_jit_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* chunk)
     if (!found) {
         JC2_THROW(RuntimeError, "Property '" + field + "' not found.");
     }
-    
+
     vm->getCurrentFrame()->jitReturnSlot = result;
     return result.as_bits;
     JIT_CALLOUT_CATCH
@@ -808,11 +812,11 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
     JIT_CALLOUT_TRY
     if (jc2_jit_value_is_instance(obj_bits)) return jc2_jit_deopt_to_interpreter();
     VM* vm = VM::activeVM;
-    
+
     Value obj = Value::fromRawBits(obj_bits);
     InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches[icIdx]);
     Value keyVal = chunk->constants[ic.nameIdx];
-    
+
     if (obj.isInstance()) {
         auto inst = obj.asInstance();
         const PropFlags pdesc = inst->propFlags(keyVal.asString());
@@ -839,7 +843,7 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
     const std::string& field = keyVal.asString();
     bool found = false;
     Value result;
-    
+
     BuiltinType objBt = BuiltinType::UNKNOWN;
     if (obj.isObjType(ObjType::LIST)) objBt = BuiltinType::LIST;
     else if (obj.isObjType(ObjType::DICT)) objBt = BuiltinType::DICT;
@@ -911,7 +915,7 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
             }
         }
     }
-    
+
     if (!found && obj.isObjType(ObjType::NAMESPACE)) {
         auto ns = static_cast<ObjNamespace*>(obj.asObj());
         auto it = ns->fields.find(field);
@@ -942,10 +946,10 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
             cls = cls->parent;
         }
     }
-    
+
     if (!found) {
         if (ic.cachedGlobalSlot == -4) {
-            
+
 
             result = vm->getBuiltinClosure(field);
             found = true;
@@ -953,7 +957,7 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
             if (ic.cachedGlobalSlot >= 0) {
                 Value gVal = vm->getGlobal(field);
                 if (gVal.isFunctionClosure()) {
-                
+
 
                     result = Value(gVal.asFunction());
                     found = true;
@@ -964,7 +968,7 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
             } else {
                 Value gVal = vm->getGlobal(field);
                 if (gVal.isFunctionClosure()) {
-                
+
 
                     result = Value(gVal.asFunction());
                     found = true;
@@ -978,14 +982,14 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
                 const auto& nativeBuiltins = vm->getNativeBuiltins();
                 auto nIt = nativeBuiltins.find(field);
                 if (nIt != nativeBuiltins.end()) {
-                    
 
-                    
 
-                    
+
+
+
                     ic.cachedGlobalSlot = -4;
                     ic.cachedNativeFn = std::make_any<NativeCallable>(nIt->second);
-                    
+
                     result = vm->getBuiltinClosure(field);
                     found = true;
                 }
@@ -996,7 +1000,7 @@ uint64_t jc2_jit_try_get_prop(uint64_t obj_bits, uint32_t icIdx, const Chunk* ch
     if (!found) {
         result = Value::uninit();
     }
-    
+
     vm->getCurrentFrame()->jitReturnSlot = result;
     return result.as_bits;
     JIT_CALLOUT_CATCH
@@ -1191,7 +1195,7 @@ uint64_t jc2_jit_index_get(uint64_t* values, uint32_t dims, uint32_t noThrow) {
                 int n = (m.getRows() == 1) ? m.getCols() : ((m.getCols() == 1) ? m.getRows() : m.getRows());
                 auto range = idx.parseIndex(n, noThrow != 0);
                 if (!range.isSlice && range.scalarIdx == -1) return Value::uninit();
-                
+
                 if (!range.isSlice) {
                     if (m.getRows() == 1) return Value(m(0, range.scalarIdx));
                     else if (m.getCols() == 1) return Value(m(range.scalarIdx, 0));
@@ -1235,9 +1239,9 @@ uint64_t jc2_jit_index_get(uint64_t* values, uint32_t dims, uint32_t noThrow) {
             auto processMatGet2D = [&](const auto& m) -> Value {
                 auto rRange = rowIdx.parseIndex(m.getRows(), noThrow != 0);
                 auto cRange = colIdx.parseIndex(m.getCols(), noThrow != 0);
-                
+
                 if ((!rRange.isSlice && rRange.scalarIdx == -1) || (!cRange.isSlice && cRange.scalarIdx == -1)) return Value::uninit();
-                
+
                 if (!rRange.isSlice && !cRange.isSlice) {
                     return Value(m(rRange.scalarIdx, cRange.scalarIdx));
                 } else if (!rRange.isSlice && cRange.isSlice) {
@@ -1298,12 +1302,12 @@ uint64_t jc2_jit_invoke(uint64_t* values, const JitInvokeInfo* info) {
     Value* regs = vm->getRegisters();
     int base = vm->getCurrentFrame()->registerBase;
     int initialFrameCount = vm->frameCount;
-    
+
     uint32_t total = info->argc + 1 + (info->fbType == 1 ? 1 : 0);
     for (uint32_t i = 0; i < total; ++i) {
         regs[base + info->objReg + i] = Value::fromRawBits(values[i]);
     }
-    
+
     vm->execInvoke(info->objReg, info->argc, 0, info->icIdx, false, static_cast<int>(info->fbType), info->isPrivate != 0);
     {
         // 这次调用被登记为“产生操作”：JIT 无法驱动操作帧，撤销它并请求去优化，
@@ -1316,7 +1320,7 @@ uint64_t jc2_jit_invoke(uint64_t* values, const JitInvokeInfo* info) {
             return 0;
         }
     }
-    
+
     if (vm->frameCount > initialFrameCount) {
         int targetDepth = initialFrameCount;
         Value res = vm->run(targetDepth);
@@ -1336,14 +1340,14 @@ uint64_t jc2_jit_super_invoke(uint64_t* values, const JitSuperInvokeInfo* info) 
     Value* regs = vm->getRegisters();
     int base = vm->getCurrentFrame()->registerBase;
     int initialFrameCount = vm->frameCount;
-    
+
     uint32_t total = info->argc + 1;
     for (uint32_t i = 0; i < total; ++i) {
         regs[base + info->objReg + i] = Value::fromRawBits(values[i]);
     }
-    
+
     vm->execSuperInvoke(info->objReg, info->argc, 0, info->nameIdx, false);
-    
+
     if (vm->frameCount > initialFrameCount) {
         int targetDepth = initialFrameCount;
         Value res = vm->run(targetDepth);
@@ -1402,17 +1406,17 @@ uint64_t jc2_jit_get_super(uint64_t obj_bits, uint32_t nameIdx, const Chunk* chu
     JIT_CALLOUT_TRY
     VM* vm = VM::activeVM;
     CallFrame* frame = vm->getCurrentFrame();
-    
+
     const std::string& field = chunk->constants[nameIdx].asString();
     Value selfVal = Value::fromRawBits(obj_bits);
     if (!selfVal.isInstance()) errSuperInstanceContext();
-    
+
     Value classVal = frame->classContext;
     if (!classVal.isClass()) errSuperClassContext();
     auto currentClass = static_cast<ObjClass*>(classVal.asObj());
     auto parentClass = currentClass->parent;
     if (!parentClass) errNoParentClass();
-    
+
     ObjClosure* rawMethod = nullptr;
     ObjClass* ownerClass = nullptr;
     auto cls = parentClass;
@@ -1426,7 +1430,7 @@ uint64_t jc2_jit_get_super(uint64_t obj_bits, uint32_t nameIdx, const Chunk* chu
         cls = cls->parent;
     }
     if (!rawMethod) JC2_THROW(RuntimeError, "Parent class has no method '" + field + "'.");
-    
+
     (void)ownerClass;
     Value res(rawMethod);
     frame->jitReturnSlot = res;
@@ -1438,16 +1442,16 @@ void jc2_jit_set_prop(uint64_t obj_bits, uint64_t val_bits, uint32_t icIdx, cons
     JIT_CALLOUT_TRY
     if (jc2_jit_value_is_instance(obj_bits)) { jit::g_jit_operation_deopt = 1; return; }
     VM* vm = VM::activeVM;
-    
+
     Value obj = Value::fromRawBits(obj_bits);
     Value val = Value::fromRawBits(val_bits);
     InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches[icIdx]);
     Value keyVal = chunk->constants[ic.nameIdx];
-    
+
     if (obj.isInstance()) {
         auto inst = obj.asInstance();
         std::string keyStr = keyVal.asString();
-        
+
         auto [setattrMethod, owner] = vm->findDunder(obj, DUNDER_SETATTR);
         if (setattrMethod) {
             inst->checkModify();
@@ -1495,7 +1499,7 @@ void jc2_jit_set_prop(uint64_t obj_bits, uint64_t val_bits, uint32_t icIdx, cons
     } else if (obj.isClass()) {
         auto cls = static_cast<ObjClass*>(obj.asObj());
         std::string keyStr = keyVal.asString();
-        
+
         bool found = false;
         auto c_cls = cls;
         while (c_cls) {
@@ -1536,18 +1540,18 @@ uint64_t jc2_jit_dict_rest(uint64_t obj_bits, uint64_t exclude_bits) {
     VM* vm = VM::activeVM;
     Value obj = Value::fromRawBits(obj_bits);
     Value excludeKeysVal = Value::fromRawBits(exclude_bits);
-    
+
     std::unordered_set<std::string> excludeKeys;
     if (excludeKeysVal.isObjType(ObjType::LIST)) {
         for (const auto& k : static_cast<ObjList*>(excludeKeysVal.asObj())->vec) {
             if (k.isString()) excludeKeys.insert(k.asString());
         }
     }
-    
+
     ObjDict* restDict = GcHeap::get().allocate<ObjDict>();
     Value res(restDict);
     GcValueGuard guard(res);
-    
+
     if (obj.isObjType(ObjType::DICT)) {
         auto d = static_cast<ObjDict*>(obj.asObj());
         for (size_t _i = 0; _i < d->storageSize(); ++_i) { if (!d->isAlive(_i)) continue; const Value& k = d->keyAt(_i); const Value& v = d->values[_i];
@@ -1596,4 +1600,3 @@ void jc2_jit_assign_global(uint32_t slot, uint64_t src_bits) {
 
 
 }  // namespace jc
-

@@ -34,7 +34,7 @@
       "signature": "pow(x, y)"
     },
     "log": {
-      "signature": "log(x) / log(base, x)"
+      "signature": "log(x, [base])"
     },
     "round": {
       "signature": "round(x, [n])"

@@ -119,16 +119,16 @@ void BuiltinRegistry::registerMatrixOps() {
         }
     };
 
-    regMethod(VM::activeVM->matrixProto, "addE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { 
-        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "addE", [](const Value& a, const Value& b) { 
-            return a + b; 
-        }); 
+    regMethod(VM::activeVM->matrixProto, "addE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value {
+        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "addE", [](const Value& a, const Value& b) {
+            return a + b;
+        });
     });
     regMethod(VM::activeVM->matrixProto, "subE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "subE", [](const Value& a, const Value& b) { return a - b; }); });
     regMethod(VM::activeVM->matrixProto, "mulE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "mulE", [](const Value& a, const Value& b) { return a * b; }); });
     regMethod(VM::activeVM->matrixProto, "divE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "divE", [](const Value& a, const Value& b) { return a / b; }); });
-    regMethod(VM::activeVM->matrixProto, "idivE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { 
-        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "idivE", [](const Value& a, const Value& b) { 
+    regMethod(VM::activeVM->matrixProto, "idivE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value {
+        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "idivE", [](const Value& a, const Value& b) {
             if (a.isBigInt() && b.isBigInt()) {
                 BigInt ba = a.asBigInt(), bb = b.asBigInt();
                 if (bb.isZero()) JC2_THROW(MathError, "Division by zero.");
@@ -137,11 +137,11 @@ void BuiltinRegistry::registerMatrixOps() {
             double da = a.asFloat(), db = b.asFloat();
             if (db == 0.0) JC2_THROW(MathError, "Division by zero.");
             return Value(BigInt(static_cast<int64_t>(std::trunc(da / db))));
-        }); 
+        });
     });
     regMethod(VM::activeVM->matrixProto, "powE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "powE", [](const Value& a, const Value& b) { return a ^ b; }); });
-    regMethod(VM::activeVM->matrixProto, "modE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { 
-        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "modE", [](const Value& a, const Value& b) { 
+    regMethod(VM::activeVM->matrixProto, "modE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value {
+        return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "modE", [](const Value& a, const Value& b) {
             if (a.isComplex() && !b.isComplex()) {
                 Complex ca = a.asComplex();
                 double cb = b.asFloat();
@@ -152,8 +152,8 @@ void BuiltinRegistry::registerMatrixOps() {
                 if (im < 0) im += std::abs(cb);
                 return Value(Complex(re, im));
             }
-            return a % b; 
-        }); 
+            return a % b;
+        });
     });
     regMethod(VM::activeVM->matrixProto, "eqE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "eqE", [](const Value& a, const Value& b) { return Value::fromInt32(helpers::checkEqual(a, b) ? 1 : 0); }); });
     regMethod(VM::activeVM->matrixProto, "neqE", {"B"}, [elementWiseOp](const std::vector<Value>& args) -> Value { return elementWiseOp(helpers::nativeSelfStack.back(), args[0], "neqE", [](const Value& a, const Value& b) { return Value::fromInt32(!helpers::checkEqual(a, b) ? 1 : 0); }); });
@@ -269,10 +269,10 @@ void BuiltinRegistry::registerMatrixOps() {
     auto rankFn = [matrixDispatchProto](const std::vector<Value>&) -> Value { return matrixDispatchProto(helpers::nativeSelfStack.back(), [](const auto& m) { return Value::fromInt32(m.rank()); }); };
     regMethod(VM::activeVM->matrixProto, "rank", {}, rankFn);
 
-    auto trFn = [matrixDispatchProto](const std::vector<Value>&) -> Value { 
+    auto trFn = [matrixDispatchProto](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
         if (self.isObjType(ObjType::SYM_MATRIX)) return Value(static_cast<ObjSymMatrix*>(self.asObj())->mat.trace());
-        return matrixDispatchProto(self, [](const auto& m) { return m.trace(); }); 
+        return matrixDispatchProto(self, [](const auto& m) { return m.trace(); });
     };
     regMethod(VM::activeVM->matrixProto, "tr", {}, trFn);
 
@@ -282,10 +282,10 @@ void BuiltinRegistry::registerMatrixOps() {
     auto condFn = [matrixDispatchProto](const std::vector<Value>&) -> Value { return matrixDispatchProto(helpers::nativeSelfStack.back(), [](const auto& m) { return m.condition(); }); };
     regMethod(VM::activeVM->matrixProto, "cond", {}, condFn);
 
-    auto adjFn = [matrixDispatchProto](const std::vector<Value>&) -> Value { 
+    auto adjFn = [matrixDispatchProto](const std::vector<Value>&) -> Value {
         Value self = helpers::nativeSelfStack.back();
         if (self.isObjType(ObjType::SYM_MATRIX)) return Value(static_cast<ObjSymMatrix*>(self.asObj())->mat.adjugate());
-        return matrixDispatchProto(self, [](const auto& m) { return m.adjugate(); }); 
+        return matrixDispatchProto(self, [](const auto& m) { return m.adjugate(); });
     };
     regMethod(VM::activeVM->matrixProto, "adj", {}, adjFn);
 
@@ -385,11 +385,11 @@ void BuiltinRegistry::registerMatrixOps() {
     auto ctransFn = [matrixDispatch1](const std::vector<Value>&) -> Value { return matrixDispatch1(helpers::nativeSelfStack.back(), [](const auto& m) { return m.conjugateTranspose(); }); };
     regMethod(VM::activeVM->matrixProto, "ctrans", {}, ctransFn);
 
-    auto mpowFn = [matrixDispatch1](const std::vector<Value>& args) -> Value { 
-        int n = static_cast<int>(std::round(args[0].asFloat())); 
+    auto mpowFn = [matrixDispatch1](const std::vector<Value>& args) -> Value {
+        int n = static_cast<int>(std::round(args[0].asFloat()));
         Value self = helpers::nativeSelfStack.back();
         if (self.isObjType(ObjType::SYM_MATRIX)) return Value(static_cast<ObjSymMatrix*>(self.asObj())->mat.power(n));
-        return matrixDispatch1(self, [n](const auto& m) { return m.power(n); }); 
+        return matrixDispatch1(self, [n](const auto& m) { return m.power(n); });
     };
     regMethod(VM::activeVM->matrixProto, "mpow", {"n"}, mpowFn);
 
@@ -502,7 +502,7 @@ void BuiltinRegistry::registerMatrixOps() {
         Value srVal = args[0], scVal = args[1], val = args[2];
         auto doSlice = [&](auto& m, auto toElem, auto asMat) {
             int rows = m.getRows(), cols = m.getCols();
-            
+
             auto parseIdx = [](const Value& v, int n, SliceInfo& si, bool& isSlice) -> int {
                 if (v.isSlice()) {
                     si = static_cast<ObjSlice*>(v.asObj())->compute(n);
@@ -515,20 +515,20 @@ void BuiltinRegistry::registerMatrixOps() {
                 isSlice = false;
                 return idx;
             };
-            
+
             SliceInfo srInfo, scInfo;
             bool srIsSlice = false, scIsSlice = false;
             int srScalar = parseIdx(srVal, rows, srInfo, srIsSlice);
             int scScalar = parseIdx(scVal, cols, scInfo, scIsSlice);
-            
+
             int dstR = srIsSlice ? srInfo.count : 1;
             int dstC = scIsSlice ? scInfo.count : 1;
-            
+
             auto setAt = [&](int r, int c, auto v) {
                 m(srIsSlice ? srInfo.start + r * srInfo.step : srScalar,
                   scIsSlice ? scInfo.start + c * scInfo.step : scScalar) = v;
             };
-            
+
             if (val.isObjType(ObjType::REAL_MATRIX) || val.isObjType(ObjType::COMPLEX_MATRIX) || val.isObjType(ObjType::SYM_MATRIX)) {
                 auto src = asMat(val);
                 if (src.getRows() != dstR || src.getCols() != dstC)
@@ -739,8 +739,8 @@ void BuiltinRegistry::registerMatrixOps() {
 
     // --- 生成器 ---
     reg("id", { 1 }, [](const std::vector<Value>& args) -> Value { int n = static_cast<int>(std::round(args[0].asFloat())); if (n < 1) JC2_THROW(RuntimeError, "Size must be positive."); return Value(RealMatrix::identity(n)); }, {"n"});
-    reg("ones", { 1, 2 }, [](const std::vector<Value>& args) -> Value { if (args.size() == 1) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::ones(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::ones(r, c)); }, {"r", "c"});
-    reg("zeros", { 1, 2 }, [](const std::vector<Value>& args) -> Value { if (args.size() == 1) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::zeros(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::zeros(r, c)); }, {"r", "c"});
+    regDefault("ones", {"r", "c"}, 1, [](const std::vector<Value>& args) -> Value { if (args[1].isUninit()) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::ones(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::ones(r, c)); });
+    regDefault("zeros", {"r", "c"}, 1, [](const std::vector<Value>& args) -> Value { if (args[1].isUninit()) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::zeros(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::zeros(r, c)); });
 }
 
 // =================================================================
@@ -789,11 +789,11 @@ void BuiltinRegistry::registerDecompositions() {
             auto vals = static_cast<ObjSymMatrix*>(self.asObj())->mat.eigenvalues();
             return Value(SymMatrix(static_cast<int>(vals.size()), 1, vals));
         }
-        std::vector<Complex> vals; 
-        if (self.isObjType(ObjType::REAL_MATRIX)) vals = computeEigenvalues(static_cast<ObjRealMatrix*>(self.asObj())->mat); 
-        else if (self.isObjType(ObjType::COMPLEX_MATRIX)) vals = computeEigenvalues(static_cast<ObjComplexMatrix*>(self.asObj())->mat); 
-        else JC2_THROW(TypeError, "requires a matrix."); 
-        return Value(ComplexMatrix(static_cast<int>(vals.size()), 1, vals)); 
+        std::vector<Complex> vals;
+        if (self.isObjType(ObjType::REAL_MATRIX)) vals = computeEigenvalues(static_cast<ObjRealMatrix*>(self.asObj())->mat);
+        else if (self.isObjType(ObjType::COMPLEX_MATRIX)) vals = computeEigenvalues(static_cast<ObjComplexMatrix*>(self.asObj())->mat);
+        else JC2_THROW(TypeError, "requires a matrix.");
+        return Value(ComplexMatrix(static_cast<int>(vals.size()), 1, vals));
     };
     regMethod(VM::activeVM->matrixProto, "eig", {}, eigFn);
 
@@ -808,9 +808,9 @@ void BuiltinRegistry::registerDecompositions() {
             }
             return Value(res);
         }
-        ComplexMatrix A = self.isObjType(ObjType::REAL_MATRIX) ? static_cast<ObjRealMatrix*>(self.asObj())->mat.toComplexMatrix() : self.asComplexMatrix(); 
-        auto vals = computeEigenvalues(A); 
-        return Value(computeEigenvectors(A, vals)); 
+        ComplexMatrix A = self.isObjType(ObjType::REAL_MATRIX) ? static_cast<ObjRealMatrix*>(self.asObj())->mat.toComplexMatrix() : self.asComplexMatrix();
+        auto vals = computeEigenvalues(A);
+        return Value(computeEigenvectors(A, vals));
     };
     regMethod(VM::activeVM->matrixProto, "eigvec", {}, eigvecFn);
 
@@ -837,7 +837,7 @@ void BuiltinRegistry::registerDecompositions() {
 void BuiltinRegistry::registerLinearSolvers() {
     auto lsolveFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();
-        
+
         ObjDict* d = GcHeap::get().allocate<ObjDict>();
         GcObjGuard guard(d);
         auto setField = [&](const std::string& k, Value v) {
@@ -866,14 +866,14 @@ void BuiltinRegistry::registerLinearSolvers() {
         ComplexMatrix aug = A.integR(b);
         int rankA = A.rank(), rankAug = aug.rank();
 
-        if (rankA != rankAug) { 
-            ComplexMatrix AH = A.conjugateTranspose(); 
-            ComplexMatrix nA = AH * A, nb = AH * b; 
-            ComplexMatrix a2 = nA.integR(nb); 
-            auto [r2, s2] = a2.gaussianElimination(); 
-            int n2 = nA.getCols(); 
-            std::vector<Complex> sol(n2); 
-            for (int i = 0; i < n2; ++i) sol[i] = r2(i, n2); 
+        if (rankA != rankAug) {
+            ComplexMatrix AH = A.conjugateTranspose();
+            ComplexMatrix nA = AH * A, nb = AH * b;
+            ComplexMatrix a2 = nA.integR(nb);
+            auto [r2, s2] = a2.gaussianElimination();
+            int n2 = nA.getCols();
+            std::vector<Complex> sol(n2);
+            for (int i = 0; i < n2; ++i) sol[i] = r2(i, n2);
             ComplexMatrix approx(n2, 1, sol);
             ComplexMatrix residual = b - A * approx;
             setField("status", Value("least_squares"));
@@ -881,23 +881,23 @@ void BuiltinRegistry::registerLinearSolvers() {
             setField("residual", Value(residual));
             return Value(d);
         }
-        
+
         auto [rref, swaps] = aug.gaussianElimination();
-        std::vector<int> pivotCols; 
+        std::vector<int> pivotCols;
         for (int i = 0; i < A.getRows(); ++i) {
-            for (int j = 0; j < n; ++j) { 
-                if (!ComplexMatrix::isEssentiallyZero(rref(i, j))) { 
-                    pivotCols.push_back(j); 
-                    break; 
-                } 
+            for (int j = 0; j < n; ++j) {
+                if (!ComplexMatrix::isEssentiallyZero(rref(i, j))) {
+                    pivotCols.push_back(j);
+                    break;
+                }
             }
         }
-        std::vector<Complex> particular(n, Complex(0, 0)); 
+        std::vector<Complex> particular(n, Complex(0, 0));
         for (int p = 0; p < static_cast<int>(pivotCols.size()); ++p) {
             particular[pivotCols[p]] = rref(p, n);
         }
         ComplexMatrix partMat(n, 1, particular);
-        
+
         if (rankA == n) {
             setField("status", Value("unique"));
             setField("solution", Value(partMat));
@@ -1033,4 +1033,3 @@ void BuiltinRegistry::registerVectors() {
 // =================================================================
 
 }  // namespace jc
-

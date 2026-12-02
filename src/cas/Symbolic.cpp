@@ -422,7 +422,7 @@ namespace jc {
     }
 
     // ==========================================
-    // 加法节点排版：原教旨安全版 
+    // 加法节点排版：原教旨安全版
     // a + (-b) 自动识别首个字符转为 a - b
     // ==========================================
     std::string SymAdd::computeString() const {
@@ -456,7 +456,7 @@ namespace jc {
     }
 
     // ==========================================
-    // 乘法节点排版：原教旨安全版 
+    // 乘法节点排版：原教旨安全版
     // 自动拦截开头的负系数，且绝不误伤内部括号
     // ==========================================
 
@@ -1236,7 +1236,7 @@ namespace jc {
         }
         CASVal prodConst = BigInt(1);
         struct FactorData { CASVal exp; SymNode* baseNode = nullptr; };
-        
+
         constexpr int SMALL_CAP = 8;
         FactorData smallFactors[SMALL_CAP];
         int smallCount = 0;
@@ -1269,7 +1269,7 @@ namespace jc {
             }
             return result.ptr;
             };
-            
+
         auto addFactor = [&](SymNode* key, const CASVal& expVal) {
             if (useMap) {
                 auto it = symFactors->find(key);
@@ -1302,7 +1302,7 @@ namespace jc {
             SymExpr internedBase(base);
             addFactor(internedBase.ptr, expVal);
             };
-            
+
         for (auto& node : flatArgs) {
             if (node->getType() == SymType::NUM) {
                 prodConst = casMul(prodConst, static_cast<SymNum*>(node)->value);
@@ -1380,7 +1380,7 @@ namespace jc {
                     }
                 }
             };
-            
+
             if (useMap) {
                 for (auto& [key, data] : *symFactors) processMerge(data);
             } else {
@@ -1450,7 +1450,7 @@ namespace jc {
         std::vector<SymNode*> newArgs;
         for (auto& data : sortedFactors) {
             if (isCasZero(data.exp)) continue;
-            
+
             SymExpr term = SymExpr(data.baseNode) ^ SymExpr(data.exp);
             if (term.ptr->getType() == SymType::NUM) {
                 prodConst = casMul(prodConst, static_cast<SymNum*>(term.ptr)->value);
@@ -1561,7 +1561,7 @@ namespace jc {
             // 仅当底数和指数都是精确类型 (非浮点) 时，才进行折叠，以防 PI^2 变成浮点数
             bool aExact = a.ptr->getType() == SymType::NUM ? !std::holds_alternative<double>(static_cast<SymNum*>(a.ptr)->value) : true;
             bool bExact = b.ptr->getType() == SymType::NUM ? !std::holds_alternative<double>(static_cast<SymNum*>(b.ptr)->value) : true;
-            
+
             if (aExact && bExact) {
                 // 避免无限递归：如果 a 和 b 都是 NUM，说明我们已经在处理最底层的常数了，
                 // 此时不应该再调用 Value::operator^，因为 Value::operator^ 遇到算不尽的数会再次调用 SymExpr::operator^。
@@ -1642,7 +1642,7 @@ namespace jc {
                 Fraction expF = std::get<Fraction>(expNum->value);
                 BigInt m = expF.getNum();
                 BigInt n_den = expF.getDen();
-                
+
                 auto processIntBase = [&](BigInt baseInt) -> SymExpr {
                     if (baseInt.isZero()) return SymExpr(BigInt(0));
                     if (baseInt == BigInt(1)) return SymExpr(BigInt(1));
@@ -1657,19 +1657,19 @@ namespace jc {
                         DecompGuard(int& x) : d(x) { ++d; }
                         ~DecompGuard() { --d; }
                     } dg(fracDecompDepth);
-                    
+
                     bool isNeg = baseInt.isNegative();
                     if (isNeg) baseInt = baseInt.abs();
-                    
+
                     SymExpr outside(BigInt(1));
-                    
+
                     if (baseInt > BigInt(1)) {
                         auto factors = baseInt.factorize();
                         for (const auto& f : factors) {
                             BigInt p = f.first;
                             BigInt k(f.second);
                             BigInt totalPow = k * m;
-                            
+
                             BigInt q = totalPow / n_den;
                             BigInt r = totalPow % n_den;
                             if (r.isNegative()) {
@@ -1691,7 +1691,7 @@ namespace jc {
                                 q = q + BigInt(1);
                                 useDiv = true;
                             }
-                            
+
                             if (!q.isZero()) {
                                 SymExpr term = SymExpr(p) ^ SymExpr(q);
                                 if (outside.isOne()) outside = term;
@@ -1713,10 +1713,10 @@ namespace jc {
                             }
                         }
                     }
-                    
+
                     // 剩余分数幂已在上面按因子折进 outside，这里直接用其结果
                     SymExpr res = outside;
-                    
+
                     if (isNeg) {
                         BigInt q_neg = m / n_den;
                         BigInt r_neg = m % n_den;
@@ -1724,7 +1724,7 @@ namespace jc {
                             r_neg = r_neg + n_den;
                             q_neg = q_neg - BigInt(1);
                         }
-                        
+
                         auto multiplyRes = [&](SymExpr factor) {
                             if (res.isOne()) res = factor;
                             else res = factor * res;
@@ -1733,7 +1733,7 @@ namespace jc {
                         if (!(q_neg % BigInt(2)).isZero()) {
                             multiplyRes(SymExpr(BigInt(-1)));
                         }
-                        
+
                         if (!r_neg.isZero()) {
                             if (!(n_den % BigInt(2)).isZero()) {
                                 if (!(r_neg % BigInt(2)).isZero()) {
@@ -1766,7 +1766,7 @@ namespace jc {
                         Value baseVal = casValToValue(baseNum->value);
                         Value expVal = casValToValue(expNum->value);
                         Value result = baseVal ^ expVal;
-                        
+
                         if (result.isFloat() && std::isnan(result.asFloatRaw())) {
                             std::complex<double> bc(baseVal.asFloat(), 0.0);
                             std::complex<double> ec(expVal.asFloat(), 0.0);
@@ -1774,7 +1774,7 @@ namespace jc {
                             if (cres.imag() == 0.0) return SymExpr(cres.real());
                             return SymExpr(Complex(cres.real(), cres.imag()));
                         }
-                        
+
                         return result.asSymbolic();
                     } catch (const EngineInterruptError&) {
                         throw;
@@ -1785,7 +1785,7 @@ namespace jc {
                     Value baseVal = casValToValue(baseNum->value);
                     Value expVal = casValToValue(expNum->value);
                     Value result = baseVal ^ expVal;
-                        
+
                     if (result.isFloat() && std::isnan(result.asFloatRaw())) {
                         std::complex<double> bc(baseVal.asFloat(), 0.0);
                         std::complex<double> ec(expVal.asFloat(), 0.0);
@@ -1793,7 +1793,7 @@ namespace jc {
                         if (cres.imag() == 0.0) return SymExpr(cres.real());
                         return SymExpr(Complex(cres.real(), cres.imag()));
                     }
-                        
+
                     return result.asSymbolic();
                 } catch (const EngineInterruptError&) {
                     throw;
@@ -1869,7 +1869,7 @@ namespace jc {
         return SymExpr::makePow(a.ptr, b.ptr);
     }
 
-    
+
     // =================================================================
     // AST 体积计算器
     // =================================================================
@@ -1929,14 +1929,14 @@ namespace jc {
         switch (node->getType()) {
         case SymType::NUM: {
             auto num = static_cast<SymNum*>(node);
-            if (std::holds_alternative<Fraction>(num->value)) score += 15; 
-            else if (std::holds_alternative<double>(num->value)) score += 20; 
+            if (std::holds_alternative<Fraction>(num->value)) score += 15;
+            else if (std::holds_alternative<double>(num->value)) score += 20;
             break;
         }
         case SymType::VAR:
             break;
         case SymType::ADD:
-            score += 5; 
+            score += 5;
             for (auto& arg : static_cast<SymAdd*>(node)->args)
                 score += computeComplexity(arg, memo, depth + 1);
             break;
@@ -1946,7 +1946,7 @@ namespace jc {
                 score += computeComplexity(arg, memo, depth + 1);
             break;
         case SymType::POW: {
-            score += 10; 
+            score += 10;
             auto powNode = static_cast<SymPow*>(node);
             score += computeComplexity(powNode->base, memo, depth + 1);
             score += computeComplexity(powNode->exp, memo, depth + 1);
@@ -1960,7 +1960,7 @@ namespace jc {
             break;
         }
         case SymType::FUNC:
-            score += 25; 
+            score += 25;
             for (auto& arg : static_cast<SymFunc*>(node)->args)
                 score += computeComplexity(arg, memo, depth + 1);
             break;
@@ -1984,7 +1984,7 @@ namespace jc {
         if (!node) return -1;
         switch (node->getType()) {
             case SymType::NUM: return -1;
-            case SymType::VAR: 
+            case SymType::VAR:
                 if (static_cast<SymVar*>(node)->name == var) return currentDepth;
                 return -1;
             case SymType::ADD: {
@@ -2073,7 +2073,7 @@ namespace jc {
     // =================================================================
     // 代数重写引擎 (Pattern Matching Engine)
     // =================================================================
-    
+
     // 检查节点是否为万能通配符
     static bool isWildcard(SymNode* node, std::string& outName) {
         if (node && node->getType() == SymType::VAR) {
@@ -2114,7 +2114,7 @@ namespace jc {
     static bool matchASTImpl(SymNode* node, SymNode* pat, std::map<std::string, SymExpr>& captures, std::vector<std::string>& addedKeys) {
         checkInterrupt();
         if (!node || !pat) return false;
-        
+
         std::string wcName;
         // 1. 若 pat 是通配符
         if (isWildcard(pat, wcName)) {
@@ -2134,10 +2134,10 @@ namespace jc {
                 return true;
             }
         }
-        
+
         // 2. 类型检查
         if (node->getType() != pat->getType()) return false;
-        
+
         // 3 & 4 & 5. 常规分支与交换律分支
         switch (node->getType()) {
             case SymType::NUM:
@@ -2147,13 +2147,13 @@ namespace jc {
             case SymType::POW: {
                 auto pNode = static_cast<SymPow*>(node);
                 auto pPat = static_cast<SymPow*>(pat);
-                
+
                 // 严格限制：如果模板的指数是常数，目标表达式的指数必须完全一致
                 if (pPat->exp->getType() == SymType::NUM) {
                     if (pNode->exp->getType() != SymType::NUM) return false;
                     if (pNode->exp->toString() != pPat->exp->toString()) return false;
                 }
-                
+
                 size_t initialAdded = addedKeys.size();
                 if (matchASTImpl(pNode->base, pPat->base, captures, addedKeys)) {
                     if (matchASTImpl(pNode->exp, pPat->exp, captures, addedKeys)) {
@@ -2186,9 +2186,9 @@ namespace jc {
             case SymType::MUL: {
                 const auto& nArgs = (node->getType() == SymType::ADD) ? static_cast<SymAdd*>(node)->args : static_cast<SymMul*>(node)->args;
                 const auto& pArgs = (pat->getType() == SymType::ADD) ? static_cast<SymAdd*>(pat)->args : static_cast<SymMul*>(pat)->args;
-                
+
                 if (nArgs.size() != pArgs.size()) return false;
-                
+
                 // 预处理：精确匹配抵消 (剔除不含通配符的相同项)
                 std::vector<bool> nUsed(nArgs.size(), false);
                 std::vector<bool> pUsed(pArgs.size(), false);
@@ -2257,14 +2257,14 @@ namespace jc {
     // 将捕获的 AST 塞回目标模板中
     SymExpr substituteCaptures(const SymExpr& target, const std::map<std::string, SymExpr>& captures) {
         if (!target.ptr) return target;
-        
+
         std::string wcName;
         if (isWildcard(target.ptr, wcName)) {
             auto it = captures.find(wcName);
             if (it != captures.end()) return it->second;
             return target;
         }
-        
+
         switch (target.ptr->getType()) {
             case SymType::NUM:
             case SymType::VAR:
@@ -2299,11 +2299,11 @@ namespace jc {
     SymExpr applyRule(const SymExpr& expr, const SymExpr& pattern, const SymExpr& target) {
         checkInterrupt();
         if (!expr.ptr) return expr;
-        
+
         // 1. 无情探底（Post-order traversal）
         SymExpr current = expr;
         bool childChanged = false;
-        
+
         switch (expr.ptr->getType()) {
             case SymType::ADD: {
                 auto add = static_cast<SymAdd*>(expr.ptr);
@@ -2359,24 +2359,24 @@ namespace jc {
             }
             default: break;
         }
-        
+
         // 2. 尝试整体 matchAST
         std::map<std::string, SymExpr> captures;
         if (matchAST(current.ptr, pattern.ptr, captures)) {
             return substituteCaptures(target, captures);
         }
-        
+
         // 3. 子集拦截匹配 (Subset Matching)
-        if (current.ptr && pattern.ptr && 
+        if (current.ptr && pattern.ptr &&
             ((current.ptr->getType() == SymType::ADD && pattern.ptr->getType() == SymType::ADD) ||
              (current.ptr->getType() == SymType::MUL && pattern.ptr->getType() == SymType::MUL))) {
-            
+
             const auto& cArgs = (current.ptr->getType() == SymType::ADD) ? static_cast<SymAdd*>(current.ptr)->args : static_cast<SymMul*>(current.ptr)->args;
             const auto& pArgs = (pattern.ptr->getType() == SymType::ADD) ? static_cast<SymAdd*>(pattern.ptr)->args : static_cast<SymMul*>(pattern.ptr)->args;
-            
+
             size_t N = cArgs.size();
             size_t K = pArgs.size();
-            
+
             if (N > K) {
                 // 预处理：精确匹配抵消
                 std::vector<bool> cUsed(N, false);
@@ -2404,7 +2404,7 @@ namespace jc {
                 std::vector<std::string> addedKeys;
 
                 // DFS 回溯寻找子集匹配
-                std::function<bool(size_t, std::vector<bool>&)> dfsSubset = 
+                std::function<bool(size_t, std::vector<bool>&)> dfsSubset =
                     [&](size_t pIdx, std::vector<bool>& curCUsed) -> bool {
                     if (pIdx == remP.size()) {
                         finalCUsed = curCUsed;
@@ -2445,7 +2445,7 @@ namespace jc {
                 }
             }
         }
-        
+
         return current;
     }
 
@@ -2506,29 +2506,29 @@ namespace jc {
         case SymType::MUL: {
             auto mulNode = static_cast<SymMul*>(expr.ptr);
             SymExpr result(BigInt(1));
-            
+
             for (auto& arg : mulNode->args) {
                 SymExpr factor = expand_internal(SymExpr(arg), maxPowTerms, distributeNonIntPow);
-                
+
                 std::vector<SymNode*> leftTerms;
                 if (result.ptr->getType() == SymType::ADD) {
                     for (auto& a : static_cast<SymAdd*>(result.ptr)->args) leftTerms.push_back(a);
                 } else if (!result.isZero()) {
                     leftTerms.push_back(result.ptr);
                 }
-                
+
                 std::vector<SymNode*> rightTerms;
                 if (factor.ptr->getType() == SymType::ADD) {
                     for (auto& a : static_cast<SymAdd*>(factor.ptr)->args) rightTerms.push_back(a);
                 } else if (!factor.isZero()) {
                     rightTerms.push_back(factor.ptr);
                 }
-                
+
                 if (leftTerms.empty() || rightTerms.empty()) {
                     result = SymExpr(BigInt(0));
                     continue;
                 }
-                
+
                 std::vector<SymNode*> nextTerms;
                 nextTerms.reserve(leftTerms.size() * rightTerms.size());
                 for (auto& l : leftTerms) {
@@ -2536,18 +2536,18 @@ namespace jc {
                         nextTerms.push_back((SymExpr(l) * SymExpr(r)).ptr);
                     }
                 }
-                
+
                 if (nextTerms.size() > static_cast<size_t>(maxPowTerms)) {
                     JC2_THROW(MathError, "Expansion exceeded max terms limit.");
                 }
-                
+
                 // 过滤零项并利用 operator+ 的展平与合并机制，一次性合并所有项！
                 std::vector<SymNode*> nonZeroTerms;
                 nonZeroTerms.reserve(nextTerms.size());
                 for (auto& t : nextTerms) {
                     if (!SymExpr(t).isZero()) nonZeroTerms.push_back(t);
                 }
-                
+
                 if (nonZeroTerms.empty()) {
                     result = SymExpr(BigInt(0));
                 } else if (nonZeroTerms.size() == 1) {
@@ -2689,23 +2689,23 @@ namespace jc {
 
             if ((func->name == "sin" || func->name == "cos") && expArgs.size() == 1) {
                 SymExpr inner(expArgs[0]);
-                
+
                 // 1. 和差公式展开: sin(A + B) = sin(A)cos(B) + cos(A)sin(B)
                 if (inner.ptr->getType() == SymType::ADD) {
                     auto add = static_cast<SymAdd*>(inner.ptr);
                     SymExpr A(add->args[0]);
                     std::vector<SymNode*> restArgs(add->args.begin() + 1, add->args.end());
                     SymExpr B = (restArgs.size() == 1) ? SymExpr(restArgs[0]) : SymExpr::makeAdd(restArgs);
-                    
+
                     SymExpr sinA(new SymFunc("sin", std::vector<SymNode*>{A.ptr}));
                     SymExpr cosA(new SymFunc("cos", std::vector<SymNode*>{A.ptr}));
                     SymExpr sinB(new SymFunc("sin", std::vector<SymNode*>{B.ptr}));
                     SymExpr cosB(new SymFunc("cos", std::vector<SymNode*>{B.ptr}));
-                    
+
                     if (func->name == "sin") return expand_internal(sinA * cosB + cosA * sinB, maxPowTerms, distributeNonIntPow);
                     if (func->name == "cos") return expand_internal(cosA * cosB - sinA * sinB, maxPowTerms, distributeNonIntPow);
                 }
-                
+
                 // 2. 倍角公式展开: sin(n*x)
                 if (inner.ptr->getType() == SymType::MUL) {
                     auto mul = static_cast<SymMul*>(inner.ptr);
@@ -2721,12 +2721,12 @@ namespace jc {
                                 SymExpr X = inner / SymExpr(BigInt(n));
                                 SymExpr A = SymExpr(BigInt(n - 1)) * X;
                                 SymExpr B = X;
-                                
+
                                 SymExpr sinA(new SymFunc("sin", std::vector<SymNode*>{A.ptr}));
                                 SymExpr cosA(new SymFunc("cos", std::vector<SymNode*>{A.ptr}));
                                 SymExpr sinB(new SymFunc("sin", std::vector<SymNode*>{B.ptr}));
                                 SymExpr cosB(new SymFunc("cos", std::vector<SymNode*>{B.ptr}));
-                                
+
                                 if (func->name == "sin") return expand_internal(sinA * cosB + cosA * sinB, maxPowTerms, distributeNonIntPow);
                                 if (func->name == "cos") return expand_internal(cosA * cosB - sinA * sinB, maxPowTerms, distributeNonIntPow);
                             }
@@ -3160,7 +3160,7 @@ namespace jc {
                             if (e.isComplex()) { er = e.asComplex().real; ei = e.asComplex().imag; }
                             else { er = e.asFloat(); }
                         } catch (const EngineInterruptError&) { throw; } catch (...) { ok_cast = false; }
-                    
+
                         if (ok_cast) {
                             std::complex<double> bc(br, bi);
                             std::complex<double> ec(er, ei);
@@ -3169,7 +3169,7 @@ namespace jc {
                             else res = Value(Complex(cres.real(), cres.imag()));
                         }
                     }
-                
+
                     if (!res.isFloat() && !res.isInt32() &&
                         !res.isObjType(ObjType::BIGINT) &&
                         !res.isObjType(ObjType::FRACTION) &&
@@ -3361,7 +3361,7 @@ namespace jc {
                 Value rootVal;
                 if (std::abs(roots[i].imag()) < 1e-12) rootVal = Value(roots[i].real());
                 else rootVal = Value(Complex(roots[i].real(), roots[i].imag()));
-                
+
                 auto subbed = subs(expr, dummy, rootVal.asSymbolic());
                 sum = sum + evalCb(subbed);
             }
@@ -3435,7 +3435,7 @@ namespace jc {
                 SymExpr P = isRootOf ? SymExpr(func->args[0]) : SymExpr(func->args[2]);
                 std::string dummy = static_cast<SymVar*>(func->args[1])->name;
                 auto coeffs = extractCoeffs(P, dummy);
-                
+
                 bool p_is_const = !coeffs.empty();
                 std::vector<std::complex<double>> numCoeffs;
                 if (p_is_const) {
@@ -3473,7 +3473,7 @@ namespace jc {
                                 SymExpr rootExpr;
                                 if (std::abs(roots[i].imag()) < 1e-12) rootExpr = SymExpr(roots[i].real());
                                 else rootExpr = SymExpr(Complex(roots[i].real(), roots[i].imag()));
-                                
+
                                 SymExpr subbed = subs(exprInner, dummy, rootExpr);
                                 sum = sum + evalFloat(subbed);
                             }
@@ -3549,7 +3549,7 @@ namespace jc {
                 SymExpr P = isRootOf ? SymExpr(func->args[0]) : SymExpr(func->args[2]);
                 std::string dummy = static_cast<SymVar*>(func->args[1])->name;
                 auto coeffs = extractCoeffs(P, dummy);
-                
+
                 int deg = static_cast<int>(coeffs.size()) - 1;
                 if (deg >= 1 && deg <= 4) {
                     auto exactRoots = getExactRoots(coeffs);
@@ -3612,7 +3612,7 @@ namespace jc {
                                 SymExpr rootExpr;
                                 if (std::abs(roots[i].imag()) < 1e-12) rootExpr = SymExpr(roots[i].real());
                                 else rootExpr = SymExpr(Complex(roots[i].real(), roots[i].imag()));
-                                
+
                                 SymExpr subbed = subs(exprInner, dummy, rootExpr);
                                 sum = sum + evalValue(subbed);
                             }
@@ -3853,12 +3853,12 @@ namespace jc {
                         SymExpr dE_da = diff(E, dummy);
                         SymExpr dP_dv = diff(P, var);
                         SymExpr dP_da = diff(P, dummy);
-                        
+
                         SymExpr da_dv = -dP_dv / dP_da;
                         SymExpr inner_diff = simplifyCore(dE_dv + dE_da * da_dv);
-                        
+
                         if (inner_diff.isZero()) return SymExpr(BigInt(0));
-                        
+
                         return SymExpr::makeFunc("RootSum", std::vector<SymNode*>{
                             inner_diff.ptr, func->args[1], P.ptr
                         });
@@ -3891,13 +3891,13 @@ namespace jc {
                     return diff(p, var);
                 }
                 if (name == "log") {
-                    // 指定底数的对数 log(u, v) = log(v) / log(u) (u 为底，v 为真数)
+                    // 指定底数的对数 log(x, base) = log(x) / log(base)（x 为真数，base 为底）
                     // 运用商的导数法则: (f/g)' = (f'g - fg')/g^2
-                    SymExpr log_v(new SymFunc("log", std::vector<SymNode*>{v.ptr}));
-                    SymExpr log_u(new SymFunc("log", std::vector<SymNode*>{u.ptr}));
-                    SymExpr df = dv / v;
-                    SymExpr dg = du / u;
-                    return (df * log_u - log_v * dg) / (log_u * log_u);
+                    SymExpr log_x(new SymFunc("log", std::vector<SymNode*>{u.ptr}));
+                    SymExpr log_base(new SymFunc("log", std::vector<SymNode*>{v.ptr}));
+                    SymExpr df = du / u;
+                    SymExpr dg = dv / v;
+                    return (df * log_base - log_x * dg) / (log_base * log_base);
                 }
                 if (name == "atan2") {
                     // atan2(y, x) => atan2(u, v)
@@ -4021,7 +4021,7 @@ namespace jc {
             auto mul = static_cast<SymMul*>(expr.ptr);
             SymExpr expArg(BigInt(0));
             int expCount = 0;
-            
+
             std::map<SymNode*, std::vector<SymNode*>> powGroups;
             std::vector<SymNode*> otherFactorsList;
 
@@ -4067,7 +4067,7 @@ namespace jc {
                 SymExpr combinedExp(new SymFunc("exp", std::vector<SymNode*>{expArg.ptr}));
                 rebuilt = combinedExp;
             }
-            
+
             bool powCombined = false;
             for (auto& kv : powGroups) {
                 if (kv.second.size() > 1) {
@@ -4079,7 +4079,7 @@ namespace jc {
                     rebuilt = rebuilt * (SymExpr(kv.second[0]) ^ SymExpr(kv.first));
                 }
             }
-            
+
             for (auto& f : otherFactorsList) {
                 rebuilt = rebuilt * SymExpr(f);
             }
@@ -4318,7 +4318,7 @@ namespace jc {
                     }
                 }
             }
-            
+
             // 复分母有理化 (Complex Denominator Rationalization)
             if (exp.ptr->getType() == SymType::NUM) {
                 auto [isInt, n] = extractExactInt(static_cast<SymNum*>(exp.ptr)->value);
@@ -4353,7 +4353,7 @@ namespace jc {
                     }
                 }
             }
-            
+
             newNode = (base ^ exp).ptr;
             break;
         }
@@ -4365,7 +4365,7 @@ namespace jc {
 
             if (nArgs.size() == 1) {
                 SymExpr inner(nArgs[0]);
-                
+
                 if (func->name == "exp") {
                     // 精确特殊值：exp(0) = 1。与 sin(0)/cos(0)/log(1) 同类，
                     // 在符号层内判定，不经过浮点。
@@ -4421,7 +4421,7 @@ namespace jc {
                         if (simplified && allPositive) return res;
                     }
                 }
-                
+
                 if (func->name == "exp") {
                     if (inner.isZero()) return SymExpr(BigInt(1));
                     if (inner.ptr->getType() == SymType::FUNC) {
@@ -4460,7 +4460,7 @@ namespace jc {
                         if (simplified) return res;
                     }
                 }
-                
+
                 auto isNegativeArg = [](const SymExpr& e) -> bool {
                     if (e.ptr->getType() == SymType::NUM) return isCasNegative(static_cast<SymNum*>(e.ptr)->value);
                     if (e.ptr->getType() == SymType::MUL) {
@@ -4477,7 +4477,7 @@ namespace jc {
                         if (func->name == "sin" || func->name == "tan") return SymExpr(BigInt(0));
                         if (func->name == "cos") return SymExpr(BigInt(1));
                     }
-                    
+
                     if (isNegativeArg(inner)) {
                         SymExpr posInner = simplifyCore(-inner);
                         if (func->name == "sin" || func->name == "tan") {
@@ -4486,7 +4486,7 @@ namespace jc {
                             return simplifyCore(SymExpr::makeFunc(func->name, std::vector<SymNode*>{posInner.ptr}));
                         }
                     }
-                    
+
                     auto isPiConst = [](SymNode* n) -> bool {
                         return n->getType() == SymType::CONST && static_cast<SymConst*>(n)->id == SymConstId::Pi;
                         };
@@ -4516,14 +4516,14 @@ namespace jc {
                         }
                         return {false, Fraction(0)};
                     };
-                    
+
                     auto [isPiMul, piCoeff] = getPiCoeff(inner);
                     if (isPiMul) {
                         Fraction two(2);
                         Fraction c = piCoeff;
                         while (c < Fraction(0)) c = c + two;
                         while (c >= two) c = c - two;
-                        
+
                         if (func->name == "sin") {
                             if (c == Fraction(0) || c == Fraction(1)) return SymExpr(BigInt(0));
                             if (c == Fraction(BigInt(1), BigInt(2))) return SymExpr(BigInt(1));
@@ -4581,13 +4581,13 @@ namespace jc {
                         }
                     }
                 }
-                
+
                 if (func->name == "sinh" || func->name == "cosh" || func->name == "tanh") {
                     if (inner.isZero()) {
                         if (func->name == "sinh" || func->name == "tanh") return SymExpr(BigInt(0));
                         if (func->name == "cosh") return SymExpr(BigInt(1));
                     }
-                    
+
                     if (isNegativeArg(inner)) {
                         SymExpr posInner = simplifyCore(-inner);
                         if (func->name == "sinh" || func->name == "tanh") {
@@ -4597,7 +4597,7 @@ namespace jc {
                         }
                     }
                 }
-                
+
                 if (inner.isZero()) {
                     if (func->name == "erf" || func->name == "fresnel_s" || func->name == "fresnel_c" || func->name == "Si" || func->name == "Li") return SymExpr(BigInt(0));
                 }
@@ -4608,7 +4608,7 @@ namespace jc {
                     return inner ^ SymExpr(Fraction(BigInt(1), BigInt(3)));
                 }
             }
-            
+
             if (nArgs.size() == 3 && (func->name == "RootOf" || func->name == "RootSum")) {
                 if (nArgs[1]->getType() == SymType::VAR) {
                     std::string dummy = static_cast<SymVar*>(nArgs[1])->name;
@@ -4671,7 +4671,7 @@ namespace jc {
                     }
                 }
             }
-            
+
             newNode = SymExpr::makeFunc(func->name, std::move(nArgs)).ptr;
             break;
         }
@@ -4881,7 +4881,7 @@ namespace jc {
         if (!isPolynomialIn(expr, var)) return {};
         auto polyOpt = toPolynomial(expr, var);
         if (!polyOpt) return {};
-        
+
         int maxDeg = -1;
         for (const auto& kv : polyOpt->coeffs) {
             if (!kv.second.isZero()) {
@@ -4889,7 +4889,7 @@ namespace jc {
             }
         }
         if (maxDeg < 0) return {};
-        
+
         std::vector<SymExpr> coeffs(static_cast<size_t>(maxDeg + 1), SymExpr(BigInt(0)));
         for (const auto& kv : polyOpt->coeffs) {
             coeffs[static_cast<size_t>(kv.first)] = kv.second;
@@ -4915,12 +4915,12 @@ namespace jc {
         if (B.empty()) JC2_THROW(MathError, "Division by zero polynomial.");
         int degA = static_cast<int>(A.size()) - 1;
         int degB = static_cast<int>(B.size()) - 1;
-        
+
         if (degA < degB) return {{}, A};
-        
+
         std::vector<SymExpr> Q(degA - degB + 1, SymExpr(BigInt(0)));
         SymExpr leadB = B.back();
-        
+
         for (int i = degA - degB; i >= 0; --i) {
             checkInterrupt();
             if (A[i + degB].isZero()) continue;
@@ -4940,40 +4940,40 @@ namespace jc {
         if (B.empty()) JC2_THROW(MathError, "Division by zero polynomial.");
         int degA = static_cast<int>(A.size()) - 1;
         int degB = static_cast<int>(B.size()) - 1;
-        
+
         if (degB == 0) return {}; // 任何多项式对常数的伪余数均为 0
-        
+
         int d = degA - degB + 1;
         if (d <= 0) return A;
-        
+
         SymExpr leadB = B.back();
-        
+
         while (degA >= degB) {
             checkInterrupt();
             if (getAstNodeCount(A.back()) > SymConfig::maxAstNodes) {
                 JC2_THROW(MathError, "polyPseudoRemCoeffs failed due to coefficient explosion.");
             }
             SymExpr leadA = A.back();
-            
+
             for (int i = 0; i <= degA; ++i) {
                 A[i] = simplifyFrac(A[i] * leadB);
             }
-            
+
             int shift = degA - degB;
             for (int i = 0; i <= degB; ++i) {
                 A[i + shift] = simplifyFrac(A[i + shift] - B[i] * leadA);
             }
-            
+
             trimCoeffs(A);
             degA = static_cast<int>(A.size()) - 1;
             d--;
         }
-        
+
         if (d > 0) {
             SymExpr multiplier = simplifyFrac(leadB ^ SymExpr(BigInt(d)));
             for (auto& c : A) c = simplifyFrac(c * multiplier);
         }
-        
+
         return A;
     }
 
@@ -4986,12 +4986,12 @@ namespace jc {
     std::pair<SymExpr, SymExpr> polyDiv(const SymExpr& dividend, const SymExpr& divisor, const std::string& var) {
         auto coeffsA = extractCoeffs(dividend, var);
         auto coeffsB = extractCoeffs(divisor, var);
-        
+
         if (coeffsB.empty()) JC2_THROW(MathError, "Divisor is not a polynomial in " + var);
         if (coeffsA.empty()) return {SymExpr(BigInt(0)), dividend};
-        
+
         auto [coeffsQ, coeffsR] = polyDivCoeffs(coeffsA, coeffsB);
-        
+
         auto toExpr = [&](const std::vector<SymExpr>& coeffs) {
             SymExpr res(BigInt(0));
             SymExpr X = SymExpr::makeVar(var);
@@ -5004,7 +5004,7 @@ namespace jc {
             }
             return res;
         };
-        
+
         return {toExpr(coeffsQ), toExpr(coeffsR)};
     }
 
@@ -5022,17 +5022,17 @@ namespace jc {
     SymExpr bareissExactDiv(const SymExpr& dividend, const SymExpr& divisor) {
         if (divisor.isOne()) return dividend;
         if (divisor.isZero()) JC2_THROW(MathError, "Bareiss exact division by zero.");
-        
+
         std::set<std::string> varsDivisor;
         collectAllVars(divisor.ptr, varsDivisor);
-        
+
         if (varsDivisor.empty()) {
             return simplifyCore(expand_core(dividend / divisor, SymConfig::maxExpandTerms));
         }
-        
+
         std::set<std::string> varsDividend;
         collectAllVars(dividend.ptr, varsDividend);
-        
+
         std::string var = "";
         for (const auto& v : varsDivisor) {
             if (varsDividend.count(v)) {
@@ -5040,27 +5040,27 @@ namespace jc {
                 break;
             }
         }
-        
+
         if (var.empty()) {
             return simplifyCore(expand_core(dividend / divisor, SymConfig::maxExpandTerms));
         }
-        
+
         auto coeffsA = extractCoeffs(dividend, var);
         auto coeffsB = extractCoeffs(divisor, var);
-        
+
         if (coeffsB.empty() || coeffsA.empty()) return simplifyCore(expand_core(dividend / divisor, SymConfig::maxExpandTerms));
-        
+
         int degA = static_cast<int>(coeffsA.size()) - 1;
         int degB = static_cast<int>(coeffsB.size()) - 1;
         if (degA < degB) return SymExpr(BigInt(0));
-        
+
         std::vector<SymExpr> Q(degA - degB + 1, SymExpr(BigInt(0)));
         SymExpr leadB = coeffsB.back();
-        
+
         for (int i = degA - degB; i >= 0; --i) {
             checkInterrupt();
             if (coeffsA[i + degB].isZero()) continue;
-            
+
             // Bareiss 保证这里的除法在环内是精确的，直接展开化简即可，绝不引入未化简的分数 AST
             SymExpr q = simplifyCore(expand_core(coeffsA[i + degB] / leadB, SymConfig::maxExpandTerms));
             Q[i] = q;
@@ -5068,7 +5068,7 @@ namespace jc {
                 coeffsA[i + j] = simplifyCore(expand_core(coeffsA[i + j] - q * coeffsB[j], SymConfig::maxExpandTerms));
             }
         }
-        
+
         SymExpr res(BigInt(0));
         SymExpr X = SymExpr::makeVar(var);
         for (size_t i = 0; i < Q.size(); ++i) {
@@ -5084,12 +5084,12 @@ namespace jc {
     SymExpr polyPseudoRem(const SymExpr& dividend, const SymExpr& divisor, const std::string& var) {
         auto coeffsA = extractCoeffs(dividend, var);
         auto coeffsB = extractCoeffs(divisor, var);
-        
+
         if (coeffsB.empty()) JC2_THROW(MathError, "Divisor is not a polynomial in " + var);
         if (coeffsA.empty()) return dividend;
-        
+
         auto coeffsR = polyPseudoRemCoeffs(coeffsA, coeffsB);
-        
+
         SymExpr res(BigInt(0));
         SymExpr X = SymExpr::makeVar(var);
         for (size_t i = 0; i < coeffsR.size(); ++i) {
@@ -5108,16 +5108,16 @@ namespace jc {
 
         auto coeffsA = extractCoeffs(a, var);
         auto coeffsB = extractCoeffs(b, var);
-        
+
         if (coeffsA.empty() || coeffsB.empty()) return SymExpr(BigInt(1));
-        
+
         if (coeffsA.size() < coeffsB.size()) {
             std::swap(coeffsA, coeffsB);
         }
 
         SymExpr g(BigInt(1));
         SymExpr h(BigInt(1));
-        
+
         int iter = 0;
         while (!coeffsB.empty()) {
             checkInterrupt();
@@ -5127,25 +5127,25 @@ namespace jc {
             int degA = static_cast<int>(coeffsA.size()) - 1;
             int degB = static_cast<int>(coeffsB.size()) - 1;
             int delta = degA - degB;
-            
+
             auto coeffsR = polyPseudoRemCoeffs(coeffsA, coeffsB);
             if (coeffsR.empty()) {
                 coeffsA = coeffsB;
                 break;
             }
-            
+
             SymExpr leadB = coeffsB.back();
-            
+
             SymExpr divisor = simplifyFrac(-(g * (h ^ SymExpr(BigInt(delta)))));
             if (delta % 2 == 0) {
                 divisor = simplifyFrac(-divisor);
             }
-            
+
             coeffsA = coeffsB;
             coeffsB = coeffsR;
             for (auto& c : coeffsB) c = simplifyFrac(c / divisor);
             trimCoeffs(coeffsB);
-            
+
             g = leadB;
             if (delta > 0) {
                 SymExpr h_pow = simplifyFrac(h ^ SymExpr(BigInt(delta - 1)));
@@ -5167,7 +5167,7 @@ namespace jc {
                 }
             }
         }
-        
+
         SymExpr res(BigInt(0));
         SymExpr X = SymExpr::makeVar(var);
         for (size_t i = 0; i < coeffsA.size(); ++i) {
@@ -5233,16 +5233,16 @@ namespace jc {
             SymExpr W_minus_dV = simplifyFrac(W - dV);
             SymExpr Y = polyGCD(V, W_minus_dV, var);
             if (SymConfig::debugIntegration) std::cout << "   [SQF] i=" << i << ", V: " << V.toString() << ", W-dV: " << W_minus_dV.toString() << ", Y(GCD): " << Y.toString() << std::endl;
-            
+
             if (getDegree(Y, var) > 0) {
                 result.push_back({Y, i});
             }
-            
+
             V = polyDiv(V, Y, var).first;
             W = polyDiv(W_minus_dV, Y, var).first;
             i++;
         }
-        
+
         if (!c.isOne()) {
             if (!result.empty() && result[0].second == 1) {
                 result[0].first = simplifyFrac(result[0].first * c);
@@ -5270,7 +5270,7 @@ namespace jc {
             s0 = s1; s1 = s_temp;
             SymExpr t_temp = simplifyFrac(t0 - q * t1);
             t0 = t1; t1 = t_temp;
-            
+
             if (getAstNodeCount(s1) > SymConfig::maxAstNodes || getAstNodeCount(t1) > SymConfig::maxAstNodes) {
                 JC2_THROW(MathError, "polyEGCD failed due to coefficient explosion.");
             }
@@ -5295,7 +5295,7 @@ namespace jc {
                 }
             }
         }
-        
+
         // 最终清理，防止 Bezout 系数中残留未合并的代数数
         return { simplifyFrac(r0), simplifyFrac(s0), simplifyFrac(t0) };
     }
@@ -5303,12 +5303,12 @@ namespace jc {
     SymExpr polyResultant(const SymExpr& a, const SymExpr& b, const std::string& var) {
         auto coeffsA = extractCoeffs(a, var);
         auto coeffsB = extractCoeffs(b, var);
-        
+
         if (coeffsA.empty() || coeffsB.empty()) return SymExpr(BigInt(0));
-        
+
         int degA = static_cast<int>(coeffsA.size()) - 1;
         int degB = static_cast<int>(coeffsB.size()) - 1;
-        
+
         if (degA == 0 && degB == 0) return SymExpr(BigInt(1));
         if (degA == 0) return simplifyFrac(coeffsA[0] ^ SymExpr(BigInt(degB)));
         if (degB == 0) return simplifyFrac(coeffsB[0] ^ SymExpr(BigInt(degA)));
@@ -5577,7 +5577,7 @@ namespace jc {
                 int64_t s = static_cast<int64_t>(std::round(std::sqrt(static_cast<double>(n))));
                 // 精度保护：回代验证
                 if (s * s == n) return { true, SymExpr(BigInt(s)) };
-                
+
                 if (allowPartial) {
                     int64_t outside = 1;
                     int64_t inside = n;
@@ -5664,7 +5664,7 @@ namespace jc {
                 auto add = static_cast<SymAdd*>(expr.ptr);
                 std::vector<std::pair<SymExpr, SymExpr>> nds;
                 for (auto& arg : add->args) nds.push_back(getFraction(SymExpr(arg)));
-                
+
                 struct DenomData {
                     BigInt num_factor;
                     SymExpr sym_part;
@@ -5672,7 +5672,7 @@ namespace jc {
                 std::vector<std::pair<SymExpr, DenomData>> parsed_nds;
                 BigInt lcm_num(1);
                 std::vector<SymExpr> unique_sym_dens;
-                
+
                 for (auto& nd : nds) {
                     SymExpr d = nd.second;
                     BigInt c(1);
@@ -5698,33 +5698,33 @@ namespace jc {
                     } else {
                         s = d;
                     }
-                    
+
                     if (c.isNegative()) {
                         c = -c;
                         nd.first = simplifyCore(-nd.first);
                     }
-                    
+
                     if (c.isZero()) c = BigInt(1); // 防御性
                     lcm_num = BigInt::lcm(lcm_num, c);
-                    
+
                     bool found = false;
                     for (auto& usd : unique_sym_dens) {
                         if (usd == s) { found = true; break; }
                     }
                     if (!found && !s.isOne()) unique_sym_dens.push_back(s);
-                    
+
                     parsed_nds.push_back({nd.first, {c, s}});
                 }
-                
+
                 SymExpr final_den = SymExpr(lcm_num);
                 for (auto& usd : unique_sym_dens) final_den = simplifyCore(final_den * usd);
-                
+
                 SymExpr final_num(BigInt(0));
                 for (auto& pnd : parsed_nds) {
                     SymExpr term_num = pnd.first;
                     BigInt missing_c = lcm_num / pnd.second.num_factor;
                     if (missing_c > BigInt(1)) term_num = simplifyCore(term_num * SymExpr(missing_c));
-                    
+
                     for (auto& usd : unique_sym_dens) {
                         if (usd != pnd.second.sym_part) {
                             term_num = simplifyCore(expand_core(term_num * usd, SymConfig::maxExpandTerms));
@@ -5732,7 +5732,7 @@ namespace jc {
                     }
                     final_num = simplifyCore(expand_core(final_num + term_num, SymConfig::maxExpandTerms));
                 }
-                
+
                 return {final_num, final_den};
             }
             case SymType::MUL: {
@@ -5986,7 +5986,7 @@ namespace jc {
 
     SymExpr simplifyRational(const SymExpr& expr) {
         if (!expr.ptr) return expr;
-        
+
         SymExpr rationalized = rationalizeDenominator(expr);
         auto [num, den] = getFraction(rationalized);
         if (den.isOne()) {
@@ -5999,15 +5999,15 @@ namespace jc {
         std::set<std::string> vars;
         collectAllVars(num.ptr, vars);
         collectAllVars(den.ptr, vars);
-        
+
         if (!vars.empty()) {
             SymExpr numExp = simplifyCore(expand_core(num, SymConfig::maxExpandTerms));
             SymExpr denExp = simplifyCore(expand_core(den, SymConfig::maxExpandTerms));
-            
+
             SymExpr currentNum = numExp;
             SymExpr currentDen = denExp;
             bool reduced = false;
-            
+
             for (const std::string& var : vars) {
                 if (getDegree(currentNum, var) >= 1 && getDegree(currentDen, var) >= 1) {
                     SymExpr g = polyGCD(currentNum, currentDen, var);
@@ -6022,7 +6022,7 @@ namespace jc {
                     }
                 }
             }
-            
+
             if (reduced) {
                 SymExpr canceled = simplifyCore(currentNum / currentDen);
                 if (canceled != rationalized) {
@@ -6030,15 +6030,15 @@ namespace jc {
                 }
             }
         }
-        
+
         SymExpr factNum = factorReal(num);
         SymExpr factDen = factorReal(den);
         SymExpr canceled = simplifyCore(factNum / factDen);
-        
+
         if (canceled != rationalized) {
             return canceled;
         }
-        
+
         return rationalized;
     }
 
@@ -6202,7 +6202,7 @@ namespace jc {
 
             // 第一阶段：核心化简 + 身份吸收
             current = simplifyCore(current);
-            
+
             // 强制进行一次三角化简，消除反三角嵌套等，将超越函数转化为代数式
             try { current = trigsimp(current); } catch (const EngineInterruptError&) { throw; } catch (...) {}
 
@@ -6230,7 +6230,7 @@ namespace jc {
             }
             catch (const EngineInterruptError&) { throw; }
             catch (const std::runtime_error&) {}
-            
+
             try {
                 if (c_contract.ptr != current.ptr) {
                     c_trig_contract = trigsimp(c_contract);
@@ -6251,7 +6251,7 @@ namespace jc {
                         SymExpr currentNum = numExp;
                         SymExpr currentDen = denExp;
                         bool reduced = false;
-                        
+
                         auto getIntContent = [](const SymExpr& e) -> BigInt {
                             if (e.ptr->getType() == SymType::NUM) {
                                 auto [isInt, val] = extractExactInt(static_cast<SymNum*>(e.ptr)->value);
@@ -6287,7 +6287,7 @@ namespace jc {
                             }
                             return BigInt(1);
                         };
-                        
+
                         BigInt cNum = getIntContent(currentNum);
                         BigInt cDen = getIntContent(currentDen);
                         BigInt cGcd = BigInt::gcd(cNum, cDen);
@@ -6589,7 +6589,7 @@ namespace jc {
             SymExpr q = simplifyCore((SymExpr(2) * b * b * b - SymExpr(9) * a * b * c + SymExpr(27) * a * a * d) / (SymExpr(27) * a * a * a));
             SymExpr delta = simplifyCore(((q / SymExpr(2)) ^ SymExpr(2)) + ((p / SymExpr(3)) ^ SymExpr(3)));
             SymExpr sqrt_delta = delta ^ SymExpr(Fraction(1, 2));
-            
+
             SymExpr u, v_val;
             if (p.isZero()) {
                 u = (-q) ^ SymExpr(Fraction(1, 3));
@@ -6598,12 +6598,12 @@ namespace jc {
                 u = (-q / SymExpr(2) + sqrt_delta) ^ SymExpr(Fraction(1, 3));
                 v_val = -p / (SymExpr(3) * u);
             }
-            
+
             SymExpr I = SymExpr::makeConst(SymConstId::I);
             SymExpr sqrt3 = SymExpr(3) ^ SymExpr(Fraction(1, 2));
             SymExpr omega = (SymExpr(-1) + I * sqrt3) / SymExpr(2);
             SymExpr omega2 = (SymExpr(-1) - I * sqrt3) / SymExpr(2);
-            
+
             SymExpr shift = b / (SymExpr(3) * a);
             roots.push_back(simplifyCore(u + v_val - shift));
             roots.push_back(simplifyCore(omega * u + omega2 * v_val - shift));
@@ -6613,7 +6613,7 @@ namespace jc {
             SymExpr p = simplifyCore((SymExpr(8) * a * c - SymExpr(3) * b * b) / (SymExpr(8) * a * a));
             SymExpr q = simplifyCore((SymExpr(8) * a * a * d - SymExpr(4) * a * b * c + b * b * b) / (SymExpr(8) * a * a * a));
             SymExpr r_val = simplifyCore((SymExpr(256) * a * a * a * e - SymExpr(64) * a * a * b * d + SymExpr(16) * a * b * b * c - SymExpr(3) * b * b * b * b) / (SymExpr(256) * a * a * a * a));
-            
+
             SymExpr shift = b / (SymExpr(4) * a);
             if (q.isZero()) {
                 SymExpr sqrt_delta_bq = (p * p - SymExpr(4) * r_val) ^ SymExpr(Fraction(1, 2));
@@ -6630,12 +6630,12 @@ namespace jc {
                 SymExpr B3 = p;
                 SymExpr C3 = p * p / SymExpr(4) - r_val;
                 SymExpr D3 = -q * q / SymExpr(8);
-                
+
                 SymExpr p3 = simplifyCore((SymExpr(3) * A3 * C3 - B3 * B3) / (SymExpr(3) * A3 * A3));
                 SymExpr q3 = simplifyCore((SymExpr(2) * B3 * B3 * B3 - SymExpr(9) * A3 * B3 * C3 + SymExpr(27) * A3 * A3 * D3) / (SymExpr(27) * A3 * A3 * A3));
                 SymExpr delta3 = simplifyCore(((q3 / SymExpr(2)) ^ SymExpr(2)) + ((p3 / SymExpr(3)) ^ SymExpr(3)));
                 SymExpr sqrt_delta3 = delta3 ^ SymExpr(Fraction(1, 2));
-                
+
                 SymExpr u3, v3;
                 if (p3.isZero()) {
                     u3 = (-q3) ^ SymExpr(Fraction(1, 3));
@@ -6645,14 +6645,14 @@ namespace jc {
                     v3 = -p3 / (SymExpr(3) * u3);
                 }
                 SymExpr m = simplifyCore(u3 + v3 - B3 / (SymExpr(3) * A3));
-                
+
                 SymExpr sqrt_2m = (SymExpr(2) * m) ^ SymExpr(Fraction(1, 2));
                 SymExpr term1 = -(SymExpr(2) * p + SymExpr(2) * m + SymExpr(2) * q / sqrt_2m);
                 SymExpr term2 = -(SymExpr(2) * p + SymExpr(2) * m - SymExpr(2) * q / sqrt_2m);
-                
+
                 SymExpr sqrt_term1 = term1 ^ SymExpr(Fraction(1, 2));
                 SymExpr sqrt_term2 = term2 ^ SymExpr(Fraction(1, 2));
-                
+
                 roots.push_back(simplifyCore((sqrt_2m + sqrt_term1) / SymExpr(2) - shift));
                 roots.push_back(simplifyCore((sqrt_2m - sqrt_term1) / SymExpr(2) - shift));
                 roots.push_back(simplifyCore((-sqrt_2m + sqrt_term2) / SymExpr(2) - shift));
@@ -6809,7 +6809,7 @@ namespace jc {
                         if (add->args.size() == 2) {
                             SymExpr term1(add->args[0]);
                             SymExpr term2(add->args[1]);
-                            
+
                             auto checkExpEq = [&](SymExpr t1, SymExpr t2) {
                                 if (!containsVar(t2.ptr, var)) {
                                     if (t1.ptr->getType() == SymType::POW) {
@@ -6857,7 +6857,7 @@ namespace jc {
                                 }
                                 return false;
                             };
-                            
+
                             if (checkExpEq(term1, term2)) return;
                             if (checkExpEq(term2, term1)) return;
                         }
@@ -7025,7 +7025,7 @@ namespace jc {
                 }
                 if (eIsNeg) return std::nullopt; // Division by zero
             }
-            
+
             try {
                 return (*baseSub) ^ (*expSub);
             } catch (...) {
@@ -7042,11 +7042,11 @@ namespace jc {
                 }
                 auto sub0 = trySubsQuiet(SymExpr(func->args[0]), var, val);
                 if (!sub0) return std::nullopt;
-                
+
                 std::vector<SymNode*> newArgs;
                 newArgs.push_back(sub0->ptr);
                 newArgs.push_back(func->args[1]);
-                
+
                 if (func->name == "RootSum") {
                     auto sub2 = trySubsQuiet(SymExpr(func->args[2]), var, val);
                     if (!sub2) return std::nullopt;
@@ -7097,7 +7097,7 @@ namespace jc {
             } else {
                 JC2_THROW(MathError, "Cannot compute Taylor expansion (derivative undefined at expansion point).");
             }
-            
+
             if (!coeff.isZero()) {
                 SymExpr term = coeff / SymExpr(fact);
                 if (n > 0) {
@@ -7115,28 +7115,28 @@ namespace jc {
     // 废弃洛必达法则，采用自底向上的渐近线展开 (Asymptotic Expansion)
     // 避免高阶导数导致的表达式膨胀 (Expression Swell) 和死锁
     // =================================================================
-    
+
     // 辅助结构：渐近级数 (Asymptotic Series)
     struct AsympSeries {
         std::map<Fraction, SymExpr> terms; // exponent -> coefficient
         Fraction order;
-        
+
         AsympSeries(Fraction ord = Fraction(6)) : order(ord) {}
-        
+
         void addTerm(Fraction deg, SymExpr coeff) {
             if (deg > order) return;
             if (terms.count(deg)) terms[deg] = simplifyCore(terms[deg] + coeff);
             else terms[deg] = coeff;
             if (terms[deg].isZero()) terms.erase(deg);
         }
-        
+
         AsympSeries operator+(const AsympSeries& other) const {
             AsympSeries res(std::max(order, other.order));
             for (auto& kv : terms) res.addTerm(kv.first, kv.second);
             for (auto& kv : other.terms) res.addTerm(kv.first, kv.second);
             return res;
         }
-        
+
         AsympSeries operator*(const AsympSeries& other) const {
             AsympSeries res(std::min(order, other.order));
             for (auto& kv1 : terms) {
@@ -7146,19 +7146,19 @@ namespace jc {
             }
             return res;
         }
-        
+
         AsympSeries inverse() const {
             if (terms.empty()) JC2_THROW(MathError, "Division by zero in asymptotic expansion.");
             auto lead = *terms.begin();
             Fraction leadDeg = lead.first;
             SymExpr leadCoeff = lead.second;
-            
+
             AsympSeries res(order - leadDeg);
             res.addTerm(-leadDeg, simplifyCore(SymExpr(BigInt(1)) / leadCoeff));
-            
+
             AsympSeries rem = *this;
             rem.terms.erase(leadDeg);
-            
+
             AsympSeries currentTerm = res;
             int max_i = std::max(5, static_cast<int>(order.toFloat()));
             for (int i = 1; i <= max_i; ++i) {
@@ -7169,7 +7169,7 @@ namespace jc {
                 AsympSeries negLead(order);
                 negLead.addTerm(-leadDeg, simplifyCore(SymExpr(BigInt(-1)) / leadCoeff));
                 currentTerm = currentTerm * negLead;
-                
+
                 for (auto& kv : currentTerm.terms) res.addTerm(kv.first, kv.second);
             }
             return res;
@@ -7178,7 +7178,7 @@ namespace jc {
 
     static AsympSeries computeGruntzSeries(const SymExpr& expr, const std::string& t_var, Fraction order) {
         if (!expr.ptr) return AsympSeries(order);
-        
+
         switch (expr.ptr->getType()) {
             case SymType::NUM: {
                 AsympSeries s(order);
@@ -7236,12 +7236,12 @@ namespace jc {
                         auto lead = *baseS.terms.begin();
                         Fraction leadDeg = lead.first;
                         SymExpr leadCoeff = lead.second;
-                        
+
                         AsympSeries res(order);
                         Fraction newLeadDeg = leadDeg * f;
                         SymExpr newLeadCoeff = simplifyCore(leadCoeff ^ SymExpr(f));
                         res.addTerm(newLeadDeg, newLeadCoeff);
-                        
+
                         // 二项式展开 (1 + x)^f = 1 + f*x + f*(f-1)/2 * x^2 + ...
                         AsympSeries rem = baseS;
                         rem.terms.erase(leadDeg);
@@ -7249,15 +7249,15 @@ namespace jc {
                             AsympSeries invLead(order);
                             invLead.addTerm(-leadDeg, simplifyCore(SymExpr(BigInt(1)) / leadCoeff));
                             AsympSeries x = rem * invLead;
-                            
+
                             AsympSeries binom(order);
                             binom.addTerm(Fraction(0), SymExpr(BigInt(1)));
-                            
+
                             AsympSeries currentX = x;
                             SymExpr coeffF(f);
                             SymExpr currentCoeff = coeffF;
                             BigInt fact(1);
-                            
+
                             int max_i = std::max(3, static_cast<int>(order.toFloat()));
                             for (int i = 1; i <= max_i; ++i) {
                                 if (currentX.terms.empty() || currentX.terms.begin()->first > order) break;
@@ -7266,12 +7266,12 @@ namespace jc {
                                     term.addTerm(kv.first, simplifyCore(kv.second * currentCoeff / SymExpr(fact)));
                                 }
                                 binom = binom + term;
-                                
+
                                 currentX = currentX * x;
                                 currentCoeff = simplifyCore(currentCoeff * (coeffF - SymExpr(BigInt(i))));
                                 fact = fact * BigInt(i + 1);
                             }
-                            
+
                             AsympSeries finalRes(order);
                             for (auto& kv : binom.terms) {
                                 finalRes.addTerm(kv.first + newLeadDeg, simplifyCore(kv.second * newLeadCoeff));
@@ -7307,27 +7307,27 @@ namespace jc {
                         c0 = lead.second;
                         argS.terms.erase(Fraction(0));
                     }
-                    
+
                     AsympSeries res(order);
                     res.addTerm(Fraction(0), SymExpr(BigInt(1)));
                     AsympSeries currentTerm(order);
                     currentTerm.addTerm(Fraction(0), SymExpr(BigInt(1)));
                     BigInt fact(1);
-                    
+
                     int max_i = std::max(5, static_cast<int>(order.toFloat()));
                     for (int i = 1; i <= max_i; ++i) {
                         if (argS.terms.empty()) break;
                         currentTerm = currentTerm * argS;
                         if (currentTerm.terms.empty() || currentTerm.terms.begin()->first > order) break;
                         fact = fact * BigInt(i);
-                        
+
                         AsympSeries termToAdd(order);
                         for (auto& kv : currentTerm.terms) {
                             termToAdd.addTerm(kv.first, simplifyCore(kv.second / SymExpr(fact)));
                         }
                         res = res + termToAdd;
                     }
-                    
+
                     if (!c0.isZero()) {
                         AsympSeries expC0(order);
                         expC0.addTerm(Fraction(0), simplifyCore(SymExpr::makeFunc("exp", std::vector<SymNode*>{c0.ptr})));
@@ -7335,7 +7335,7 @@ namespace jc {
                     }
                     return res;
                 }
-                if ((func->name == "sin" || func->name == "cos" || func->name == "tan" || 
+                if ((func->name == "sin" || func->name == "cos" || func->name == "tan" ||
                      func->name == "sinh" || func->name == "cosh" || func->name == "tanh" ||
                      func->name == "asin" || func->name == "atan" || func->name == "asinh" || func->name == "atanh" ||
                      func->name == "log") && func->args.size() == 1) {
@@ -7350,7 +7350,7 @@ namespace jc {
                         c0 = argS.terms.begin()->second;
                         argS.terms.erase(Fraction(0));
                     }
-                    
+
                     AsympSeries res(order);
                     if (func->name == "sin" || func->name == "sinh" || func->name == "asin" || func->name == "asinh" || func->name == "tan" || func->name == "tanh" || func->name == "atan" || func->name == "atanh") {
                         if (c0.isZero()) {
@@ -7370,7 +7370,7 @@ namespace jc {
                             else if (func->name == "atanh") coeff3 = SymExpr(Fraction(1, 3));
                             for (auto& kv : currentTerm.terms) term3.addTerm(kv.first, simplifyCore(kv.second * coeff3));
                             res = res + term3;
-                            
+
                             currentTerm = currentTerm * argS * argS;
                             AsympSeries term5(order);
                             SymExpr coeff5(BigInt(0));
@@ -7397,7 +7397,7 @@ namespace jc {
                             SymExpr coeff2 = (func->name == "cos") ? SymExpr(Fraction(-1, 2)) : SymExpr(Fraction(1, 2));
                             for (auto& kv : currentTerm.terms) term2.addTerm(kv.first, simplifyCore(kv.second * coeff2));
                             res = res + term2;
-                            
+
                             currentTerm = currentTerm * argS * argS;
                             AsympSeries term4(order);
                             SymExpr coeff4 = (func->name == "cos") ? SymExpr(Fraction(1, 24)) : SymExpr(Fraction(1, 24));
@@ -7417,44 +7417,44 @@ namespace jc {
                         auto lead = *argS.terms.begin();
                         Fraction leadDeg = lead.first;
                         SymExpr leadCoeff = lead.second;
-                        
+
                         AsympSeries res_log(order);
                         SymExpr logC(new SymFunc("log", std::vector<SymNode*>{leadCoeff.ptr}));
                         SymExpr log_t(new SymFunc("log", std::vector<SymNode*>{SymExpr::makeVar(t_var).ptr}));
                         SymExpr k_log_t = SymExpr(leadDeg) * log_t;
                         res_log.addTerm(Fraction(0), simplifyCore(logC + k_log_t));
-                        
+
                         AsympSeries rem = argS;
                         rem.terms.erase(leadDeg);
                         if (!rem.terms.empty()) {
                             AsympSeries invLead(order);
                             invLead.addTerm(-leadDeg, simplifyCore(SymExpr(BigInt(1)) / leadCoeff));
                             AsympSeries x = rem * invLead;
-                            
+
                             AsympSeries currentTerm = x;
                             AsympSeries log_rem(order);
                             log_rem = log_rem + currentTerm;
-                            
+
                             currentTerm = currentTerm * x;
                             AsympSeries term2(order);
                             for (auto& kv : currentTerm.terms) term2.addTerm(kv.first, simplifyCore(kv.second * SymExpr(Fraction(-1, 2))));
                             log_rem = log_rem + term2;
-                            
+
                             currentTerm = currentTerm * x;
                             AsympSeries term3(order);
                             for (auto& kv : currentTerm.terms) term3.addTerm(kv.first, simplifyCore(kv.second * SymExpr(Fraction(1, 3))));
                             log_rem = log_rem + term3;
-                            
+
                             currentTerm = currentTerm * x;
                             AsympSeries term4(order);
                             for (auto& kv : currentTerm.terms) term4.addTerm(kv.first, simplifyCore(kv.second * SymExpr(Fraction(-1, 4))));
                             log_rem = log_rem + term4;
-                            
+
                             currentTerm = currentTerm * x;
                             AsympSeries term5(order);
                             for (auto& kv : currentTerm.terms) term5.addTerm(kv.first, simplifyCore(kv.second * SymExpr(Fraction(1, 5))));
                             log_rem = log_rem + term5;
-                            
+
                             res_log = res_log + log_rem;
                         }
                         return res_log;
@@ -7475,7 +7475,7 @@ namespace jc {
     // =================================================================
     // 🚀 极限计算 (Limit) - 真正的工业级 Gruntz 算法 (True Gruntz Algorithm)
     // =================================================================
-    
+
     static SymExpr rewritePowToExp(const SymExpr& expr, const std::string& var) {
         if (!expr.ptr) return expr;
         switch (expr.ptr->getType()) {
@@ -7544,13 +7544,13 @@ namespace jc {
         }
         if (a.ptr->getType() == SymType::VAR) return B;
         if (b.ptr->getType() == SymType::VAR) return A;
-        
+
         SymExpr f = SymExpr(static_cast<SymFunc*>(a.ptr)->args[0]);
         SymExpr g = SymExpr(static_cast<SymFunc*>(b.ptr)->args[0]);
         int cmp = compareGrowth(f, g, var, depth);
         if (cmp == 1) return A;
         if (cmp == -1) return B;
-        
+
         std::vector<SymExpr> res = A;
         for (auto& x : B) {
             bool found = false;
@@ -7609,7 +7609,7 @@ namespace jc {
                         }
                     }
                 }
-                
+
                 if (isInf) {
                     return mrvMax(arg_mrv, {expr}, var, depth);
                 } else {
@@ -7630,7 +7630,7 @@ namespace jc {
         if (expr.ptr->getType() == SymType::VAR && static_cast<SymVar*>(expr.ptr)->name == var) {
             return expr;
         }
-        
+
         for (auto& o : omega) {
             if (expr == o) {
                 if (expr.ptr->getType() == SymType::FUNC && static_cast<SymFunc*>(expr.ptr)->name == "exp") {
@@ -7643,7 +7643,7 @@ namespace jc {
                 }
             }
         }
-        
+
         switch (expr.ptr->getType()) {
             case SymType::ADD: {
                 SymExpr res(BigInt(0));
@@ -7672,11 +7672,11 @@ namespace jc {
     static SymExpr gruntzInf(SymExpr expr, const std::string& var, int depth) {
         if (depth > SymConfig::maxDepth * 3) JC2_THROW(MathError, "Gruntz limit depth exceeded.");
         if (!containsVar(expr.ptr, var)) return expr;
-        
+
         expr = simplifyCore(rewritePowToExp(expr, var));
         std::vector<SymExpr> omega = mrv(expr, var, depth);
         if (omega.empty()) return expr;
-        
+
         auto getInfSign = [&](const SymExpr& C) -> SymExpr {
             SymExpr C_lim = gruntzInf(C, var, depth + 1);
             bool isNeg = false;
@@ -7690,7 +7690,7 @@ namespace jc {
             }
             return isNeg ? SymExpr::makeVar("-inf") : SymExpr::makeVar("inf");
         };
-        
+
         if (omega.size() == 1 && omega[0].ptr->getType() == SymType::VAR) {
             bool has_log = false;
             std::function<void(SymNode*)> check_log = [&](SymNode* node) {
@@ -7723,18 +7723,18 @@ namespace jc {
             std::string t_var = "_t_inf";
             SymExpr t = SymExpr::makeVar(t_var);
             SymExpr expr_t = simplifyCore(subs(expr, var, SymExpr(BigInt(1)) / t));
-            
+
             for (int order = 6; order <= 24; order += 6) {
                 try {
                     AsympSeries s = computeGruntzSeries(expr_t, t_var, Fraction(order));
                     if (s.terms.empty()) return SymExpr(BigInt(0));
                     auto lead = *s.terms.begin();
                     if (lead.first >= Fraction(order)) continue;
-                    
+
                     SymExpr leadCoeff = lead.second;
                     SymExpr log_t(new SymFunc("log", std::vector<SymNode*>{t.ptr}));
                     leadCoeff = simplifyCore(applyRule(leadCoeff, log_t, -SymExpr::makeFunc("log", std::vector<SymNode*>{SymExpr::makeVar(var).ptr})));
-                    
+
                     if (lead.first > Fraction(0)) return SymExpr(BigInt(0));
                     if (lead.first < Fraction(0)) return getInfSign(leadCoeff);
                     return gruntzInf(leadCoeff, var, depth + 1);
@@ -7742,9 +7742,9 @@ namespace jc {
             }
             return expr;
         }
-        
+
         SymExpr g = SymExpr(static_cast<SymFunc*>(omega[0].ptr)->args[0]);
-        
+
         // Ensure g -> +oo
         SymExpr L_g = gruntzInf(g, var, depth + 1);
         bool g_is_neg_inf = false;
@@ -7763,22 +7763,22 @@ namespace jc {
         if (g_is_neg_inf) {
             g = simplifyCore(-g);
         }
-        
+
         std::string w_var = "_w";
         SymExpr w = SymExpr::makeVar(w_var);
         SymExpr rewritten = rewriteMRV(expr, omega, var, w_var, g, depth);
-        
+
         for (int order = 6; order <= 24; order += 6) {
             try {
                 AsympSeries s = computeGruntzSeries(rewritten, w_var, Fraction(order));
                 if (s.terms.empty()) return SymExpr(BigInt(0));
                 auto lead = *s.terms.begin();
                 if (lead.first >= Fraction(order)) continue;
-                
+
                 SymExpr leadCoeff = lead.second;
                 SymExpr log_w(new SymFunc("log", std::vector<SymNode*>{w.ptr}));
                 leadCoeff = simplifyCore(applyRule(leadCoeff, log_w, -g));
-                
+
                 if (lead.first > Fraction(0)) return SymExpr(BigInt(0));
                 if (lead.first < Fraction(0)) return getInfSign(leadCoeff);
                 return gruntzInf(leadCoeff, var, depth + 1);
@@ -7793,7 +7793,7 @@ namespace jc {
 
         bool isInfLimit = false;
         bool isNegInfLimit = false;
-        
+
         if (val.ptr->getType() == SymType::VAR) {
             std::string vName = static_cast<SymVar*>(val.ptr)->name;
             if (vName == "inf" || vName == "Infinity") isInfLimit = true;
@@ -7825,7 +7825,7 @@ namespace jc {
         std::string t_var = "_t_inf";
         SymExpr t = SymExpr::makeVar(t_var);
         SymExpr expr_inf;
-        
+
         if (isInfLimit) {
             if (isNegInfLimit) {
                 expr_inf = subs(expr, var, -t);
@@ -7840,7 +7840,7 @@ namespace jc {
                 expr_inf = subs(expr, var, val + SymExpr(BigInt(1)) / t);
             }
         }
-        
+
         return gruntzInf(simplifyCore(expr_inf), t_var, 0);
     }
 
@@ -7850,12 +7850,12 @@ namespace jc {
             bool rightOk = false, leftOk = false;
             try { right = simplify(limitCore(expr, var, val, "+", 0)); rightOk = true; } catch (const EngineInterruptError&) { throw; } catch (...) {}
             try { left = simplify(limitCore(expr, var, val, "-", 0)); leftOk = true; } catch (const EngineInterruptError&) { throw; } catch (...) {}
-            
+
             if (rightOk && leftOk) {
                 if (right == left) return right;
                 JC2_THROW(MathError, "Limit does not exist (left and right limits differ).");
             }
-            
+
             JC2_THROW(MathError, "Limit does not exist or is undefined.");
         }
         return simplify(limitCore(expr, var, val, dir, 0));
@@ -7907,7 +7907,7 @@ namespace jc {
 
         SymExpr current = expr;
         bool changed = true;
-        
+
         // 循环尝试应用规则，直到表达式不再发生变化
         int iter = 0;
         while (changed && iter++ < SymConfig::maxIterations) {
@@ -8040,7 +8040,7 @@ namespace jc {
     SymExpr rischNormalize(const SymExpr& expr) {
         checkInterrupt();
         SymExpr flat = flattenLogExp(expand_core(expr, SymConfig::maxExpandTerms));
-        
+
         std::vector<SymExpr> allExps;
         std::function<void(const SymExpr&)> collectExps = [&](const SymExpr& e) {
             if (!e.ptr) return;
@@ -8163,7 +8163,7 @@ namespace jc {
                 if (v.isComplex()) return std::complex<double>(v.asComplex().real, v.asComplex().imag);
                 return v.asFloat();
             }
-            
+
             // 内置常见数学函数，避免跨界调用开销并支持复数
             if (f->args.size() == 1) {
                 std::complex<double> arg = fastEvalComplex(f->args[0], env, resolver);
@@ -8246,7 +8246,7 @@ namespace jc {
             Value b = evalUniversal(p->base, env, resolver);
             Value e = evalUniversal(p->exp, env, resolver);
             Value res = b ^ e;
-            
+
             if (res.isFloat() && std::isnan(res.asFloatRaw())) {
                 double br = 0.0, bi = 0.0, er = 0.0, ei = 0.0;
                 bool ok_cast = true;
@@ -8256,7 +8256,7 @@ namespace jc {
                     if (e.isComplex()) { er = e.asComplex().real; ei = e.asComplex().imag; }
                     else { er = e.asFloat(); }
                 } catch (const EngineInterruptError&) { throw; } catch (...) { ok_cast = false; }
-                
+
                 if (ok_cast) {
                     std::complex<double> bc(br, bi);
                     std::complex<double> ec(er, ei);
@@ -8274,7 +8274,7 @@ namespace jc {
                     return evalUniversal(e.ptr, env, resolver);
                 });
             }
-            
+
             // 内置常见数学函数，避免跨界调用开销并支持复数
             if (f->args.size() == 1) {
                 Value arg = evalUniversal(f->args[0], env, resolver);
@@ -8284,7 +8284,7 @@ namespace jc {
                 else if (arg.isFloat() || arg.isInt32() || arg.isObjType(ObjType::BIGINT) || arg.isObjType(ObjType::FRACTION)) {
                     c = std::complex<double>(arg.asFloat(), 0.0); is_c = true;
                 }
-                
+
                 if (is_c) {
                     std::complex<double> res;
                     bool handled = true;
@@ -8303,7 +8303,7 @@ namespace jc {
                     else if (f->name == "tanh") res = std::tanh(c);
                     else if (f->name == "abs") res = std::abs(c);
                     else handled = false;
-                    
+
                     if (handled) {
                         if (res.imag() == 0.0) return Value(res.real());
                         return Value(Complex(res.real(), res.imag()));

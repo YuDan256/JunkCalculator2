@@ -27,9 +27,8 @@ Value VM::makeTokenInstance(const Token& t) {
     return Value(inst);
 }
 
-void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType, int defaultCount) {
+void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::vector<std::string> paramNames, std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount, std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType, int defaultCount) {
     nativeBuiltins[name] = fn;
-    builtinArity[name] = arity;
     builtinParamNames[name] = paramNames;
     builtinRestName[name] = std::move(restName);
     builtinKwargNames[name] = std::move(kwargNames);
@@ -131,13 +130,13 @@ Value VM::getBuiltinClosure(const std::string& name) {
             nullptr
         );
         closure->nativeFn = std::make_any<NativeCallable>(nit->second);
-        auto ait = builtinArity.find(name);
         auto pit = builtinParamNames.find(name);
         auto rit = builtinRestName.find(name);
         auto kwit = builtinKwargNames.find(name);
         auto kwnit = builtinKwargsName.find(name);
         auto kwdcit = builtinKwargDefaultCount.find(name);
         auto kwdtit = builtinKwargDefaultValueTexts.find(name);
+        int defaultCount = builtinDefaultCount[name];
         if (pit != builtinParamNames.end()) {
             closure->paramNames = pit->second;
             for (size_t j = 0; j < closure->paramNames.size(); ++j) {
@@ -149,20 +148,10 @@ Value VM::getBuiltinClosure(const std::string& name) {
         if (kwnit != builtinKwargsName.end()) closure->kwargsName = kwnit->second;
         if (kwdcit != builtinKwargDefaultCount.end()) closure->setKwargDefaultsFromCount(kwdcit->second);
         if (kwdtit != builtinKwargDefaultValueTexts.end()) closure->kwargDefaultValueTexts = kwdtit->second;
-        if (ait != builtinArity.end() && !ait->second.empty()) {
-            int minA = *ait->second.begin();
-            int maxA = *ait->second.rbegin();
-            if (closure->paramNames.empty()) {
-                for (int j = 0; j < maxA; ++j) {
-                    closure->paramNames.push_back("_" + std::to_string(j));
-                    closure->isRef.push_back(false);
-                }
-            }
-            for (int j = minA; j < maxA; ++j) {
-                closure->defaultValues.push_back(Value::uninit());
-            }
+        for (int j = 0; j < defaultCount; ++j) {
+            closure->defaultValues.push_back(Value::uninit());
         }
-        closure->padOptionals = builtinDefaultCount[name] > 0;
+        closure->padOptionals = defaultCount > 0;
         auto nameFactoryIt = nameOperationFactories.find(name);
         if (nameFactoryIt != nameOperationFactories.end()) {
             if (name == "print") {

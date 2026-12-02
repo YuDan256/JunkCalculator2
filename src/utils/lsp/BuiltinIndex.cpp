@@ -78,8 +78,8 @@ namespace lsp {
         if (helpAst.isObject() && helpAst.has("global_functions")) funcsNode = &helpAst["global_functions"];
 
         if (!VM::activeVM) return;
-        const auto& arities = VM::activeVM->getBuiltinArity();
         const auto& paramNames = VM::activeVM->getBuiltinParamNames();
+        const auto& defaultCounts = VM::activeVM->getBuiltinDefaultCount();
         const auto& restNames = VM::activeVM->getBuiltinRestName();
         const auto& kwargNames = VM::activeVM->getBuiltinKwargNames();
         const auto& kwargsNames = VM::activeVM->getBuiltinKwargsName();
@@ -87,15 +87,20 @@ namespace lsp {
         const auto& paramTypesMap = VM::activeVM->getBuiltinParamTypes();
         const auto& returnTypeMap = VM::activeVM->getBuiltinReturnType();
 
-        for (const auto& [name, arity] : arities) {
+        for (const auto& [name, pnames] : paramNames) {
             BuiltinSymbol sym;
             sym.name = name;
             sym.kind = BuiltinKind::Function;
-            sym.arity = arity;
-            auto itP = paramNames.find(name);
-            if (itP != paramNames.end()) sym.paramNames = itP->second;
+            sym.paramNames = pnames;
+            int def = 0;
+            auto itDefault = defaultCounts.find(name);
+            if (itDefault != defaultCounts.end()) def = itDefault->second;
+            sym.hasArity = true;
+            sym.maxArgs = static_cast<int>(pnames.size());
+            sym.minArgs = sym.maxArgs - def;
             auto itR = restNames.find(name);
             if (itR != restNames.end()) sym.restName = itR->second;
+            if (!sym.restName.empty()) sym.maxArgs = -1;
             auto itK = kwargNames.find(name);
             if (itK != kwargNames.end()) sym.kwargNames = itK->second;
             auto itKs = kwargsNames.find(name);
@@ -158,9 +163,9 @@ namespace lsp {
                 sym.name = fnName;
                 sym.kind = BuiltinKind::ModuleMember;
                 sym.owner = modName;
-                int minA = cl->minArgs();
-                int maxA = cl->maxArgs();
-                for (int i = minA; i <= maxA; ++i) sym.arity.insert(i);
+                sym.hasArity = true;
+                sym.minArgs = cl->minArgs();
+                sym.maxArgs = cl->restName.empty() ? cl->maxArgs() : -1;
                 sym.paramNames = cl->paramNames;
                 if (!cl->restName.empty()) sym.restName = cl->restName;
                 sym.kwargNames = cl->kwargNames;

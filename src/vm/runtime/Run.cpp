@@ -265,7 +265,7 @@ Value VM::run(int targetFrameDepth) {
         }
         return std::nullopt;
     };
-    
+
     // 提取 EXTRAARG 扩展操作数 (24-bit)
     #define FETCH_EXTRA() (code[ip++] >> 8)
 
@@ -547,14 +547,14 @@ Value VM::run(int targetFrameDepth) {
                 }
 
                 bool breakHit = g_autoDebug;
-                
+
                 if (!breakHit && currentLine > 0 && currentLine != lastBrokenLine) {
                     if (breakpoints.count(currentLine)) {
                         breakHit = true;
                         std::cout << jc::col(jc::Ansi::BRIGHT_YELLOW) << "=== Breakpoint Hit at Line " << currentLine << " ===" << jc::col(jc::Ansi::RESET) << "\n";
                     }
                 }
-                
+
                 if (!breakHit && !watchpoints.empty()) {
                     int maxRegs = frame->function ? (frame->function->localCount + frame->function->refCount) : 0;
                     int locals = frame->function ? frame->function->localCount : 0;
@@ -589,7 +589,7 @@ Value VM::run(int targetFrameDepth) {
                         std::cout << jc::col(jc::Ansi::BRIGHT_CYAN) << "(debug) " << jc::col(jc::Ansi::RESET);
                         std::string line;
                         if (!std::getline(std::cin, line)) std::exit(1);
-                        
+
                         if (line.empty() || line == "s" || line == "step") {
                             break;
                         } else if (line == "c" || line == "continue") {
@@ -665,20 +665,20 @@ Value VM::run(int targetFrameDepth) {
                             int params = frame->function ? frame->function->maxArity : 0;
                             int locals = frame->function ? frame->function->localCount : 0;
                             int refs = frame->function ? frame->function->refCount : 0;
-                            
+
                             std::cout << "Registers (Total: " << (locals + refs) << "):\n";
                             for (int i = 0; i < locals; ++i) {
                                 std::string group = "Local";
                                 if (i < params) group = "Param";
                                 else if (i >= 128) group = "Spill";
-                                
+
                                 Value v = registers[frame->registerBase + i];
-                                std::cout << "  [" << std::setw(5) << group << "] R(" << i << ") = " 
+                                std::cout << "  [" << std::setw(5) << group << "] R(" << i << ") = "
                                           << std::left << std::setw(15) << getTypeName(v) << " " << v << "\n";
                             }
                             for (int i = 0; i < refs; ++i) {
                                 Value v = registers[frame->refParamsBase + i];
-                                std::cout << "  [ Ref  ] R(" << (locals + i) << ") = " 
+                                std::cout << "  [ Ref  ] R(" << (locals + i) << ") = "
                                           << std::left << std::setw(15) << getTypeName(v) << " " << v << "\n";
                             }
                         } else if (line == "g" || line == "globals") {
@@ -697,7 +697,7 @@ Value VM::run(int targetFrameDepth) {
                 int op_ip = ip; // ★ 记录当前指令的真实偏移量，用于 Profiling
                 Instruction instruction = code[ip++];
                 OpCode op = static_cast<OpCode>(instruction & 0xFF);
-                
+
                 int a = (instruction >> 8) & 0xFF;
                 int b = (instruction >> 16) & 0xFF;
                 int c = instruction >> 24;
@@ -785,7 +785,7 @@ Value VM::run(int targetFrameDepth) {
                 const std::string& name = chunk->constants.data()[ic.nameIdx].asString();
                 if (name == "<class>") JC2_THROW(SyntaxError, "cannot override context keyword 'class'.");
                 if (name == "<namespace>") JC2_THROW(SyntaxError, "cannot override context keyword 'namespace'.");
-                
+
                 if (constGlobals.count(name) && op != OpCode::DEFINE_CONST_GLOBAL) {
                     JC2_THROW(RuntimeError, "Cannot modify const variable '" + name + "'.");
                 }
@@ -814,7 +814,7 @@ Value VM::run(int targetFrameDepth) {
                         ic.cachedGlobalSlot = newSlot;
                     }
                 }
-                
+
                 if (op == OpCode::DEFINE_CONST_GLOBAL) {
                     constGlobals.insert(name);
                 }
@@ -864,7 +864,7 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::CLOSURE: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
-                        
+
                 int fnIdx = static_cast<int>(std::round(chunk->constants.data()[bx].asFloat()));
                 if (fnIdx < 0 || fnIdx >= static_cast<int>(compiledFunctions.size()))
                     JC2_THROW(RuntimeError, "Invalid function index.");
@@ -924,7 +924,7 @@ Value VM::run(int targetFrameDepth) {
                         }
                     }
                 }
-                        
+
                 int capturedFnIdx = fnIdx;
                 VM* vm = this;
                 Value currentSelf = frame->selfContext;
@@ -933,9 +933,9 @@ Value VM::run(int targetFrameDepth) {
                     [vm, capturedFnIdx, closure, currentSelf, currentClass](const std::vector<Value>& args) -> Value {
                         Value s = !helpers::nativeSelfStack.empty() ? helpers::nativeSelfStack.back() : currentSelf;
                         Value c = !helpers::nativeClassStack.empty() ? helpers::nativeClassStack.back() : currentClass;
-                        
+
                         auto& fnDef = vm->compiledFunctions[capturedFnIdx];
-                        
+
                         std::vector<Value> actualArgs = args;
                         int totalArgc = static_cast<int>(actualArgs.size());
 
@@ -975,18 +975,18 @@ Value VM::run(int targetFrameDepth) {
                         newFrame.closure = closure;
                         newFrame.selfContext = s;
                         newFrame.classContext = c;
-                        
+
                         for (size_t i = 0; i < actualArgs.size(); ++i) {
                             vm->registers[newFrame.registerBase + i] = actualArgs[i];
                         }
                         for (int i = static_cast<int>(actualArgs.size()); i < fnDef->localCount; ++i) {
                             vm->registers[newFrame.registerBase + i] = Value::none();
                         }
-                        
+
                         vm->populateRefParams(newFrame, fnDef.get());
                         vm->profileFrameStart(&newFrame);
                         vm->frames[vm->frameCount++] = newFrame;
-                        
+
                         int targetDepth = vm->frameCount - 1;
                         try {
                             return vm->run(targetDepth);
@@ -1025,7 +1025,7 @@ Value VM::run(int targetFrameDepth) {
                 closure->kwargHasDefault = fn->kwargHasDefault;
                 closure->kwargsName = fn->kwargsName;
                 closure->owner_class = frame->closure ? frame->closure->owner_class : nullptr;
-                
+
                 if (!fn->paramTypeRegs.empty()) {
                     closure->paramTypesCount = static_cast<int>(fn->paramTypeRegs.size());
                     closure->paramTypes = new Value[closure->paramTypesCount];
@@ -1037,7 +1037,7 @@ Value VM::run(int targetFrameDepth) {
                 if (fn->returnTypeReg != -1) {
                     closure->returnType = getReg(fn->returnTypeReg);
                 }
-                
+
                 getReg(a) = Value(closure);
                 break;
             }
@@ -1130,9 +1130,9 @@ Value VM::run(int targetFrameDepth) {
                     int64_t res = static_cast<int64_t>(vb.asInt32()) + vc.asInt32();
                     if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
-                } else if (vb.isFloat() && vc.isFloat()) { 
+                } else if (vb.isFloat() && vc.isFloat()) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
-                    getReg(a) = Value::fromFloat(vb.asFloatRaw() + vc.asFloatRaw()); break; 
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() + vc.asFloatRaw()); break;
                 } else if (vb.isString() && vc.isString()) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04; // Monomorphic String
                     getReg(a) = Value(vb.asString() + vc.asString()); break;
@@ -1155,9 +1155,9 @@ Value VM::run(int targetFrameDepth) {
                     int64_t res = static_cast<int64_t>(vb.asInt32()) - vc.asInt32();
                     if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
-                } else if (vb.isFloat() && vc.isFloat()) { 
+                } else if (vb.isFloat() && vc.isFloat()) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
-                    getReg(a) = Value::fromFloat(vb.asFloatRaw() - vc.asFloatRaw()); break; 
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() - vc.asFloatRaw()); break;
                 }
                 if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
@@ -1177,9 +1177,9 @@ Value VM::run(int targetFrameDepth) {
                     int64_t res = static_cast<int64_t>(vb.asInt32()) * vc.asInt32();
                     if (res >= INT32_MIN && res <= INT32_MAX) { getReg(a) = Value::fromInt32(static_cast<int32_t>(res)); break; }
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
-                } else if (vb.isFloat() && vc.isFloat()) { 
+                } else if (vb.isFloat() && vc.isFloat()) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
-                    getReg(a) = Value::fromFloat(vb.asFloatRaw() * vc.asFloatRaw()); break; 
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() * vc.asFloatRaw()); break;
                 }
                 if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
@@ -1211,10 +1211,10 @@ Value VM::run(int targetFrameDepth) {
                         getReg(a) = Value(Fraction(BigInt(num), BigInt(den)));
                     }
                     break;
-                } else if (vb.isFloat() && vc.isFloat()) { 
+                } else if (vb.isFloat() && vc.isFloat()) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02; // Monomorphic Double
                     if (vc.asFloatRaw() == 0.0) errDivByZero();
-                    getReg(a) = Value::fromFloat(vb.asFloatRaw() / vc.asFloatRaw()); break; 
+                    getReg(a) = Value::fromFloat(vb.asFloatRaw() / vc.asFloatRaw()); break;
                 }
                 if ((vb.isInt32() && vc.isFloat()) || (vb.isFloat() && vc.isInt32())) {
                     const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x20; // Numeric Mixed (int↔double)
@@ -1234,10 +1234,10 @@ Value VM::run(int targetFrameDepth) {
                     int32_t num = vb.asInt32();
                     int32_t den = vc.asInt32();
                     if (den == 0) errDivByZero();
-                    if (num == -2147483648 && den == -1) { 
+                    if (num == -2147483648 && den == -1) {
                         const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x10; // Overflow
-                        getReg(a) = Value(BigInt(2147483648LL)); 
-                        break; 
+                        getReg(a) = Value(BigInt(2147483648LL));
+                        break;
                     }
                     getReg(a) = Value::fromInt32(num / den); break;
                 } else if (vb.isFloat() && vc.isFloat()) {
@@ -1445,7 +1445,7 @@ Value VM::run(int targetFrameDepth) {
                 else if (vb.isFloat() && vc.isFloat()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x02;
                 else if (vb.isString() && vc.isString()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x04;
                 else const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
-                
+
                 if (vb.as_bits == vc.as_bits) {
                     getReg(a) = Value(!vb.isFloat() || !std::isnan(vb.asFloatRaw()));
                     break;
@@ -1582,12 +1582,12 @@ Value VM::run(int targetFrameDepth) {
                     getReg(a) = Value(vb.asFloatRaw() <= vc.asFloatRaw()); break;
                 }
                 const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
-                if (vb.isInstance()) { 
+                if (vb.isInstance()) {
                     auto [meth, owner] = findDunder(vb, DUNDER_LE);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc})));
+                        break;
                     }
                     if (suppressOrderLtOp == op_ip) {
                         suppressOrderLtOp = -1;
@@ -1608,12 +1608,12 @@ Value VM::run(int targetFrameDepth) {
                         break;
                     }
                 }
-                if (vc.isInstance()) { 
+                if (vc.isInstance()) {
                     auto [meth, owner] = findDunder(vc, DUNDER_GE);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb})));
+                        break;
                     }
                     if (suppressOrderLtOp == op_ip) {
                         suppressOrderLtOp = -1;
@@ -1653,12 +1653,12 @@ Value VM::run(int targetFrameDepth) {
                     getReg(a) = Value(vb.asFloatRaw() > vc.asFloatRaw()); break;
                 }
                 const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
-                if (vb.isInstance()) { 
+                if (vb.isInstance()) {
                     auto [meth, owner] = findDunder(vb, DUNDER_GT);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc})));
+                        break;
                     }
                     auto [methLt, ownerLt] = findDunder(vb, DUNDER_LT);
                     if (methLt) {
@@ -1673,12 +1673,12 @@ Value VM::run(int targetFrameDepth) {
                         }
                     }
                 }
-                if (vc.isInstance()) { 
+                if (vc.isInstance()) {
                     auto [meth, owner] = findDunder(vc, DUNDER_LT);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb})));
+                        break;
                     }
                     auto [methGt, ownerGt] = findDunder(vc, DUNDER_GT);
                     if (methGt) {
@@ -1712,12 +1712,12 @@ Value VM::run(int targetFrameDepth) {
                     getReg(a) = Value(vb.asFloatRaw() >= vc.asFloatRaw()); break;
                 }
                 const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x80;
-                if (vb.isInstance()) { 
+                if (vb.isInstance()) {
                     auto [meth, owner] = findDunder(vb, DUNDER_GE);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vb, meth, owner, {vc}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vb, meth, owner, {vc})));
+                        break;
                     }
                     auto [methLt, ownerLt] = findDunder(vb, DUNDER_LT);
                     if (methLt) {
@@ -1726,12 +1726,12 @@ Value VM::run(int targetFrameDepth) {
                         break;
                     }
                 }
-                if (vc.isInstance()) { 
+                if (vc.isInstance()) {
                     auto [meth, owner] = findDunder(vc, DUNDER_LE);
-                    if (meth) { 
+                    if (meth) {
                         if (scheduleDunderFrame(vc, meth, owner, {vb}, a, ProtocolContinuation::Truthiness)) break;
-                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb}))); 
-                        break; 
+                        getReg(a) = Value(evaluateTruthiness(callDunder(vc, meth, owner, {vb})));
+                        break;
                     }
                     auto [methGt, ownerGt] = findDunder(vc, DUNDER_GT);
                     if (methGt) {
@@ -2117,7 +2117,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const auto& shape = chunk->matrixShapes.data()[c];
                 uint16_t rows = shape.rows;
                 const std::vector<uint16_t>& rowCols = shape.rowCols;
@@ -2261,7 +2261,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 bool allStrings = true;
                 size_t totalLen = 0;
                 for (int i = 0; i < c; ++i) {
@@ -2273,7 +2273,7 @@ Value VM::run(int targetFrameDepth) {
                         break;
                     }
                 }
-                
+
                 std::string result;
                 if (allStrings) {
                     result.reserve(totalLen);
@@ -2304,7 +2304,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const std::string& spec = chunk->constants.data()[c].asString();
                 Value val = getReg(b);
                 getReg(a) = Value(applyFormatSpec(val, spec));
@@ -2314,10 +2314,10 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 bool noThrow = (c & 0x80) != 0;
                 int dims = c & 0x7F;
-                
+
                 Value obj = getReg(b);
                 std::vector<Value> args;
                 args.reserve(dims);
@@ -2433,7 +2433,7 @@ Value VM::run(int targetFrameDepth) {
                             int n = m.getCols();
                             auto range = idx.parseIndex(n, noThrow);
                             if (!range.isSlice && range.scalarIdx == -1) return Value::uninit();
-                            
+
                             if (!range.isSlice) {
                                 // 列优先：A[i] 返回第 i 列（M×1）
                                 using ElemType = std::decay_t<decltype(m(0,0))>;
@@ -2479,9 +2479,9 @@ Value VM::run(int targetFrameDepth) {
                         auto processMatGet2D = [&](const auto& m) -> Value {
                             auto rRange = rowIdx.parseIndex(m.getRows(), noThrow);
                             auto cRange = colIdx.parseIndex(m.getCols(), noThrow);
-                            
+
                             if ((!rRange.isSlice && rRange.scalarIdx == -1) || (!cRange.isSlice && cRange.scalarIdx == -1)) return Value::uninit();
-                            
+
                             if (!rRange.isSlice && !cRange.isSlice) {
                                 return Value(m(rRange.scalarIdx, cRange.scalarIdx));
                             } else if (!rRange.isSlice && cRange.isSlice) {
@@ -2512,11 +2512,11 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::INDEX_SET: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 int dims = c;
                 Value obj = getReg(a);
                 Value val = getReg(a + c + 1);
-                
+
                 std::vector<Value> args;
                 args.reserve(dims);
                 for (int i = 0; i < dims; ++i) {
@@ -2613,7 +2613,7 @@ Value VM::run(int targetFrameDepth) {
                         if (isReservedInternalName(key)) {
                             errAccessPrivateDynamic();
                         }
-                        
+
                         bool found = false;
                         ObjClass* ctxOwner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
                         if (ctxOwner) {
@@ -2675,7 +2675,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 uint8_t destructFlag = static_cast<uint8_t>(c);
                 Value iterable = getReg(b);
 
@@ -2701,7 +2701,7 @@ Value VM::run(int targetFrameDepth) {
                         break;
                     }
                 }
-                
+
                 if (iterable.isTask()) {
                     getReg(a) = taskIteratorInit(static_cast<ObjTask*>(iterable.asObj()));
                     break;
@@ -2730,10 +2730,10 @@ Value VM::run(int targetFrameDepth) {
                     getReg(a) = Value(state);
                     break;
                 }
-                
+
                 ObjList* elements = GcHeap::get().allocate<ObjList>();
                 getReg(a) = Value(elements); // ★ 立即 Root 防止 GC 误杀
-                
+
                 if (iterable.isObjType(ObjType::DICT)) {
                     const auto* d = static_cast<ObjDict*>(iterable.asObj());
                     if (destructFlag) {
@@ -2816,7 +2816,7 @@ Value VM::run(int targetFrameDepth) {
                 } else {
                     JC2_THROW(RuntimeError, "Cannot iterate over this type.");
                 }
-                
+
                 ObjList* state = GcHeap::get().allocate<ObjList>();
                 state->vec.push_back(Value(elements));
                 state->vec.push_back(Value::fromInt32(0));
@@ -2826,9 +2826,9 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::ITER_NEXT: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
-                
+
                 Value& stateVal = getReg(b);
-                
+
                 auto state = static_cast<ObjList*>(stateVal.asObj());
                 if (!state->vec.empty() && state->vec[0].isTask()) {
                     frame->ip = ip;
@@ -2841,7 +2841,7 @@ Value VM::run(int targetFrameDepth) {
                 if (state->vec.size() >= 2 && state->vec[1].isInt32()) {
                     Value iterTarget = state->vec[0];
                     int i = state->vec[1].asInt32();
-                
+
                     if (iterTarget.isObjType(ObjType::LIST)) {
                             const auto& elems = static_cast<ObjList*>(iterTarget.asObj())->vec;
                             if (i >= static_cast<int>(elems.size())) {
@@ -2866,7 +2866,7 @@ Value VM::run(int targetFrameDepth) {
                                     if ((ch & 0xE0) == 0xC0) charLen = 2;
                                     else if ((ch & 0xF0) == 0xE0) charLen = 3;
                                     else if ((ch & 0xF8) == 0xF0) charLen = 4;
-                                
+
                                     getReg(a) = Value(objStr->str.substr(byteOffset, charLen));
                                     state->vec[1] = Value::fromInt32(i + 1);
                                     if (state->vec.size() > 2) state->vec[2] = Value::fromInt32(byteOffset + charLen);
@@ -2912,7 +2912,7 @@ Value VM::run(int targetFrameDepth) {
                             break;
                         }
                     }
-                
+
                 Value iterObj = state->vec[0];
                 if (iterObj.isInstance() && iterObj.asInstance()->c_nativeNext) {
                     getReg(a) = iterObj.asInstance()->c_nativeNext(iterObj.asInstance());
@@ -2958,7 +2958,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 Value needle = getReg(b);
                 Value haystack = getReg(c);
                 if (haystack.isObjType(ObjType::DICT) || haystack.isObjType(ObjType::SET)) {
@@ -2985,7 +2985,7 @@ Value VM::run(int targetFrameDepth) {
                 }
 
                 bool found = false;
-                
+
                 if (needle.isString() && haystack.isString()) {
                     found = haystack.asString().find(needle.asString()) != std::string::npos;
                 } else if (haystack.isObjType(ObjType::LIST)) {
@@ -3139,7 +3139,7 @@ Value VM::run(int targetFrameDepth) {
                 } else {
                     JC2_THROW(RuntimeError, "'in' requires a string, list, dict, set, matrix, or instance.");
                 }
-                
+
                 getReg(a) = Value(found);
                 break;
             }
@@ -3200,14 +3200,14 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const std::string& methodName = chunk->constants.data()[b].asString();
                 Value classVal = getReg(a);
                 Value closureVal = getReg(c);
-                
+
                 if (!classVal.isClass()) JC2_THROW(RuntimeError, "METHOD requires a class.");
                 auto cls = static_cast<ObjClass*>(classVal.asObj());
-                
+
                 if (closureVal.isFunctionClosure()) {
                     ObjClosure* fn = closureVal.asFunction();
                     bool isAbstract = (op == OpCode::METHOD_ABSTRACT || op == OpCode::METHOD_ABSTRACT_PRIVATE);
@@ -3256,16 +3256,16 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::INHERIT: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
-                
+
                 Value subClass = getReg(a);
                 Value superClass = getReg(b);
-                
+
                 if (!subClass.isClass() || !superClass.isClass()) JC2_THROW(RuntimeError, "Inheritance requires two classes.");
                 auto sub = static_cast<ObjClass*>(subClass.asObj());
                 auto sup = static_cast<ObjClass*>(superClass.asObj());
                 if (sup->isTrait)
                     JC2_THROW(TypeError, "'" + sup->name + "' is a trait; compose it with 'with', not 'extends'.");
-                
+
                 if (sub) {
                     sub->parent = sup;
                     sub->inheritSlotsFrom(sup);   // ★ 父类编号在前
@@ -3275,7 +3275,7 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::WITH_TRAIT: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
-                
+
                 Value classVal = getReg(a);
                 Value traitVal = getReg(b);
                 if (!classVal.isClass() || !traitVal.isClass()) JC2_THROW(RuntimeError, "WITH_TRAIT requires two classes.");
@@ -3298,17 +3298,17 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(b);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     ObjClass* owner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
                     if (!owner) errAccessPrivateOutsideClass();
                     ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
-                    
+
                     Value* pdv = nullptr; PropFlags pdf;
                     ObjClass* foundIn = nullptr;
                     if (VM::findPrivateMember(owner, inst, keyVal.asString(), pdv, pdf, lexical, &foundIn)) {
@@ -3320,14 +3320,14 @@ Value VM::run(int targetFrameDepth) {
                         }
                         break;
                     }
-                    
+
                     JC2_THROW(RuntimeError, "Private property '" + keyVal.asString() + "' is not accessible on this receiver.");
                 } else if (obj.isClass()) {
                     ObjClass* owner = frame->classContext.isClass()
                         ? static_cast<ObjClass*>(frame->classContext.asObj())
                         : static_cast<ObjClass*>(obj.asObj());
                     ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
-                    
+
                     Value* pdv = nullptr; PropFlags pdf;
                     ObjClass* foundIn = nullptr;
                     if (VM::findPrivateMember(owner, static_cast<ObjInstance*>(nullptr), keyVal.asString(), pdv, pdf, lexical, &foundIn)) {
@@ -3347,11 +3347,11 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(b);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     const PropFlags pdesc = inst->propFlags(keyVal.asString());
@@ -3378,7 +3378,7 @@ Value VM::run(int targetFrameDepth) {
                 const std::string& field = keyVal.asString();
                 bool found = false;
                 Value result;
-                
+
                 BuiltinType objBt = BuiltinType::UNKNOWN;
                 if (obj.isObjType(ObjType::LIST)) objBt = BuiltinType::LIST;
                 else if (obj.isObjType(ObjType::DICT)) objBt = BuiltinType::DICT;
@@ -3486,7 +3486,7 @@ Value VM::run(int targetFrameDepth) {
                         }
                     }
                 }
-                
+
                 bool strictNamespaceMissing = false;
                 if (!found && obj.isObjType(ObjType::NAMESPACE)) {
                     auto ns = static_cast<ObjNamespace*>(obj.asObj());
@@ -3533,20 +3533,20 @@ Value VM::run(int targetFrameDepth) {
                         }
                     }
                 }
-                
+
                 if (!found) {
                     if (strictNamespaceMissing) {
                         JC2_THROW(RuntimeError, "Property '" + field + "' not found.");
                     }
                     if (ic.cachedGlobalSlot == -4) {
-                        
+
 
                         result = getBuiltinClosure(field);
                         found = true;
                     } else {
                         if (ic.cachedGlobalSlot >= 0) {
                             if (globals[ic.cachedGlobalSlot].isFunctionClosure()) {
-                            
+
 
                                 result = Value(globals[ic.cachedGlobalSlot].asFunction());
                                 found = true;
@@ -3555,7 +3555,7 @@ Value VM::run(int targetFrameDepth) {
                             auto gIt = globalNames.find(field);
                             if (gIt != globalNames.end() && globals[gIt->second].isFunctionClosure()) {
                                 ic.cachedGlobalSlot = gIt->second;
-                            
+
 
                                 result = Value(globals[gIt->second].asFunction());
                                 found = true;
@@ -3565,17 +3565,13 @@ Value VM::run(int targetFrameDepth) {
                         if (!found) {
                             auto nIt = nativeBuiltins.find(field);
                             if (nIt != nativeBuiltins.end()) {
-                                
+
 
                                 NativeCallable nativeFn = nIt->second;
-                                
-                                auto ait = builtinArity.find(field);
-                                std::set<int> allowedArities;
-                                if (ait != builtinArity.end()) allowedArities = ait->second;
 
                                 ic.cachedGlobalSlot = -4;
                                 ic.cachedNativeFn = std::make_any<NativeCallable>(nativeFn);
-                                
+
                                 result = getBuiltinClosure(field);
                                 found = true;
                             }
@@ -3593,11 +3589,11 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(b);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     const PropFlags pdesc = inst->propFlags(keyVal.asString());
@@ -3624,7 +3620,7 @@ Value VM::run(int targetFrameDepth) {
                 const std::string& field = keyVal.asString();
                 bool found = false;
                 Value result;
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     if (ic.cachedClassId == inst->classDef->classId && ic.cachedMethod) {
@@ -3715,7 +3711,7 @@ Value VM::run(int targetFrameDepth) {
                         }
                     }
                 }
-                
+
                 if (!found && obj.isObjType(ObjType::NAMESPACE)) {
                     auto ns = static_cast<ObjNamespace*>(obj.asObj());
                     auto it = ns->fields.find(field);
@@ -3737,7 +3733,7 @@ Value VM::run(int targetFrameDepth) {
                         found = true;
                     }
                 }
-                
+
                 if (!found) {
                     if (ic.cachedGlobalSlot == -4) {
                         result = getBuiltinClosure(field);
@@ -3745,7 +3741,7 @@ Value VM::run(int targetFrameDepth) {
                     } else {
                         if (ic.cachedGlobalSlot >= 0) {
                             if (globals[ic.cachedGlobalSlot].isFunctionClosure()) {
-                            
+
                                 result = Value(globals[ic.cachedGlobalSlot].asFunction());
                                 found = true;
                             }
@@ -3753,7 +3749,7 @@ Value VM::run(int targetFrameDepth) {
                             auto gIt = globalNames.find(field);
                             if (gIt != globalNames.end() && globals[gIt->second].isFunctionClosure()) {
                                 ic.cachedGlobalSlot = gIt->second;
-                            
+
                                 result = Value(globals[gIt->second].asFunction());
                                 found = true;
                             }
@@ -3762,12 +3758,12 @@ Value VM::run(int targetFrameDepth) {
                         if (!found) {
                             auto nIt = nativeBuiltins.find(field);
                             if (nIt != nativeBuiltins.end()) {
-                                
 
-                                
+
+
                                 ic.cachedGlobalSlot = -4;
                                 ic.cachedNativeFn = std::make_any<NativeCallable>(nIt->second);
-                                
+
                                 result = getBuiltinClosure(field);
                                 found = true;
                             }
@@ -3790,19 +3786,19 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(a);
                 Value val = getReg(c);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     inst->checkModify();
                     ObjClass* owner = frame->classContext.isClass() ? static_cast<ObjClass*>(frame->classContext.asObj()) : nullptr;
                     if (!owner) errAccessPrivateOutsideClass();
                     ObjClass* lexical = frame->closure ? frame->closure->owner_class : nullptr;
-                    
+
                     const std::string& pname = keyVal.asString();
                     if (op == OpCode::SET_PRIVATE) {
                         Value* pdv = nullptr; PropFlags pdf;
@@ -3864,17 +3860,17 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(a);
                 Value val = getReg(c);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     inst->checkModify();
                     std::string keyStr = keyVal.asString();
-                    
+
                     if (inst->ownHas(keyStr)) {if (inst->propFlags(keyStr).is_local) JC2_THROW(RuntimeError, "Cannot access private property '" + keyStr + "' externally.");
                         // ★ 字段默认值初始化可能来自多个初始化器（本类 + 各 trait + 父类），
                         // 按「派生优先」顺序执行时后写者即为最终值，因此这里**不是**重复定义错误。
@@ -3883,7 +3879,7 @@ Value VM::run(int targetFrameDepth) {
                         if (op == OpCode::DEFINE_PROP_CONST) inst->ownFlagSet(keyStr, true, false);
                         break;}
 
-                    
+
                     // ★ 类链上的 const 成员不许被实例影子覆盖（docs/OOP_MODEL_DESIGN.md §2.6）：
                     //   const 只管它所在的那个域——类域那份在类上写会被拒，实例域这份在这里被拒。
                     for (auto* cc = inst->classDef; cc; cc = cc->parent) {
@@ -3927,16 +3923,16 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[b]);
                 Value keyVal = chunk->constants.data()[ic.nameIdx];
                 Value obj = getReg(a);
                 Value val = getReg(c);
-                
+
                 if (obj.isInstance()) {
                     auto inst = obj.asInstance();
                     std::string keyStr = keyVal.asString();
-                    
+
                     auto [setattrMethod, owner] = findDunder(obj, DUNDER_SETATTR);
                     if (setattrMethod) {
                         inst->checkModify();
@@ -3991,7 +3987,7 @@ Value VM::run(int targetFrameDepth) {
                     auto cls = static_cast<ObjClass*>(obj.asObj());
                     if (cls->is_frozen) JC2_THROW(RuntimeError, "Cannot modify frozen trait '" + cls->name + "'.");
                     std::string keyStr = keyVal.asString();
-                    
+
                     bool found = false;
                     auto c_cls = cls;
                     while (c_cls) {
@@ -4030,7 +4026,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 Value obj = getReg(b);
                 Value excludeKeysVal = getReg(c);
                 std::unordered_set<std::string> excludeKeys;
@@ -4039,7 +4035,7 @@ Value VM::run(int targetFrameDepth) {
                         if (k.isString()) excludeKeys.insert(k.asString());
                     }
                 }
-                
+
                 ObjDict* restDict = GcHeap::get().allocate<ObjDict>();
                 getReg(a) = Value(restDict); // ★ 立即 Root 防止 GC 误杀
                 if (obj.isObjType(ObjType::DICT)) {
@@ -4088,7 +4084,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const std::string& nsName = chunk->constants.data()[b].asString();
                 ObjNamespace* pendingIncludes = nullptr;
                 if (!includeNamespaceStack.empty()) {
@@ -4101,18 +4097,18 @@ Value VM::run(int targetFrameDepth) {
                     : GcHeap::get().allocate<ObjNamespace>();
                 getReg(a) = Value(ns); // ★ 立即 Root 防止 GC 误杀
                 ns->name = nsName;
-                
+
                 for (int i = 0; i < c; ++i) {
                     Value keyVal = getReg(a + 1 + i * 3);
                     Value fieldVal = getReg(a + 1 + i * 3 + 1);
                     Value isConstVal = getReg(a + 1 + i * 3 + 2);
-                    
+
                     std::string key = keyVal.asString();
                     bool isConst = isConstVal.truthy();
                     if (ns->includedFields.count(key)) {
                         JC2_THROW(RuntimeError, "Include conflict for member '" + key + "'.");
                     }
-                    
+
                     ObjUpVal* upval = GcHeap::get().allocate<ObjUpVal>();
                     upval->closed = fieldVal;
                     upval->location = &upval->closed;
@@ -4156,13 +4152,13 @@ Value VM::run(int targetFrameDepth) {
                 auto l = static_cast<ObjList*>(getReg(a).asObj());
                 auto& vec = l->vec;
                 if (vec.empty()) { getReg(a) = Value(RealMatrix(1, 0)); break; }
-                
+
                 bool hasComplex = false, hasSymbolic = false;
                 for (const auto& v : vec) {
                     if (v.isObjType(ObjType::COMPLEX_MATRIX)) hasComplex = true;
                     if (v.isObjType(ObjType::SYM_MATRIX)) hasSymbolic = true;
                 }
-                
+
                 try {
                     Value rowResult = Value::none();
                     for (int j = 0; j < static_cast<int>(vec.size()); ++j) {
@@ -4205,10 +4201,10 @@ Value VM::run(int targetFrameDepth) {
             case OpCode::BUILD_SLICE: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
-                
+
                 ObjSlice* slice = GcHeap::get().allocate<ObjSlice>();
                 getReg(a) = Value(slice); // ★ 立即 Root 防止 GC 误杀
-                
+
                 auto readInt = [&](int idx) -> int {
                     Value v = getReg(b + idx);
                     if (v.isNone()) return ObjSlice::SLICE_NONE;
@@ -4231,7 +4227,7 @@ Value VM::run(int targetFrameDepth) {
                     }
                     return static_cast<int>(val64);
                 };
-                
+
                 slice->start = readInt(0);
                 slice->end = readInt(1);
                 slice->step = readInt(2);
@@ -4319,7 +4315,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 Value val = getReg(b);
                 Value typeVal = getReg(c);
                 if (typeVal.isClass()) {
@@ -4360,7 +4356,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const auto& sp = chunk->shapePatterns.data()[c];
                 uint32_t minRows = sp.minRows;
                 uint32_t maxRows = sp.maxRows;
@@ -4369,7 +4365,7 @@ Value VM::run(int targetFrameDepth) {
                 uint8_t exactMask = sp.exactMask;
                 Value val = getReg(b);
                 bool matched = false;
-                
+
                 bool is1DPattern = (exactMask & 2) != 0;
 
                 if (val.isObjType(ObjType::LIST)) {
@@ -4418,15 +4414,15 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 bool isTailCall = (op == OpCode::TAIL_INVOKE || op == OpCode::TAIL_INVOKE_PRIVATE);
                 bool isPrivate = (op == OpCode::INVOKE_PRIVATE || op == OpCode::TAIL_INVOKE_PRIVATE);
                 frame->ip = ip;
                 int prevIp = ip;
-                
+
                 InlineCache& ic = const_cast<InlineCache&>(chunk->inlineCaches.data()[c]);
                 std::string methodName = chunk->constants.data()[ic.nameIdx].asString();
-                
+
                 int kwArgc = pendingKwArgc;
                 pendingKwArgc = 0;
 
@@ -4436,7 +4432,7 @@ Value VM::run(int targetFrameDepth) {
                 execInvoke(a, b, kwArgc, c, isTailCall, -1, isPrivate, op_ip);
                 currentCallDest = prevCallDest;
                 if (frame->operation) break;
-                
+
                 if (isTailCall && frame->ip == prevIp) {
                     Value res = std::move(getReg(a));
                     auto tailResult = finishTailReturn(std::move(res));
@@ -4455,7 +4451,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 bool isTailCall = (op == OpCode::TAIL_INVOKE_FALLBACK);
                 frame->ip = ip;
                 int prevIp = ip;
@@ -4488,12 +4484,12 @@ Value VM::run(int targetFrameDepth) {
                     frameCount--;
                     deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
-                    
+
                     frame = &frames[frameCount - 1];
                     chunk = frame->chunk;
                     code = chunk->code.data();
                     frameRegs = &registers[frame->registerBase];
-                    
+
                     if (targetReg >= 0) {
                         if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
                         else getReg(targetReg) = res;
@@ -4511,17 +4507,17 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 const std::string& field = chunk->constants.data()[c].asString();
                 Value selfVal = getReg(b);
                 if (!selfVal.isInstance()) errSuperInstanceContext();
-                
+
                 Value classVal = frame->classContext;
                 if (!classVal.isClass()) errSuperClassContext();
                 auto currentClass = static_cast<ObjClass*>(classVal.asObj());
                 auto parentClass = currentClass->parent;
                 if (!parentClass) errNoParentClass();
-                
+
                 ObjClosure* rawMethod = nullptr;
                 ObjClass* ownerClass = nullptr;
                 // ★ 生命周期钩子不在成员表里：super.init / super.finalize 直接取父类链上的槽位
@@ -4542,8 +4538,8 @@ Value VM::run(int targetFrameDepth) {
                     }
                 }
                 if (!rawMethod) JC2_THROW(RuntimeError, "Parent class has no method '" + field + "'.");
-                
-                
+
+
                 getReg(a) = Value(rawMethod);
                 break;
             }
@@ -4552,7 +4548,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 bool isTailCall = (op == OpCode::TAIL_SUPER_INVOKE);
                 frame->ip = ip;
                 int prevIp = ip;
@@ -4581,12 +4577,12 @@ Value VM::run(int targetFrameDepth) {
                     frameCount--;
                     deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
-                    
+
                     frame = &frames[frameCount - 1];
                     chunk = frame->chunk;
                     code = chunk->code.data();
                     frameRegs = &registers[frame->registerBase];
-                    
+
                     if (targetReg >= 0) {
                         if (isInit) getReg(targetReg) = selfCtx.isNone() ? res : selfCtx;
                         else getReg(targetReg) = res;
@@ -4616,7 +4612,7 @@ Value VM::run(int targetFrameDepth) {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
                 if (b == ESCAPE_NORMAL_8) b = FETCH_EXTRA();
                 if (c == ESCAPE_NORMAL_8) c = FETCH_EXTRA();
-                
+
                 if (c > 0) {
                     Value& arg1 = getReg(b + 1);
                     if (arg1.isInt32()) const_cast<Chunk*>(chunk)->typeFeedback[op_ip] |= 0x01;
@@ -4714,7 +4710,7 @@ Value VM::run(int targetFrameDepth) {
                     frameCount--;
                     deliverToOperationOwner(res);
                     if (frameCount <= targetFrameDepth) return res;
-                    
+
                     frame = &frames[frameCount - 1];
                     chunk = frame->chunk;
                     code = chunk->code.data();
@@ -4847,13 +4843,13 @@ Value VM::run(int targetFrameDepth) {
                 // Save the current instruction before leaving this frame; a
                 // traceback from a deferred closure reports this line.
                 frame->ip = ip;
-            
+
                 while (!exceptionHandlers.empty() && exceptionHandlers.back().frameIndex >= frameCount - 1) {
                     exceptionHandlers.pop_back();
                 }
-                
+
                 closeUpvalues(frame->registerBase);
-                
+
                 int targetReg = frame->returnRegister;
                 bool isInit = (frame->function && frame->function->name == "init");
                 Value selfCtx = frame->selfContext;
@@ -4955,7 +4951,7 @@ Value VM::run(int targetFrameDepth) {
                 if (frameCount <= targetFrameDepth) {
                     return frameResult;
                 }
-                
+
                 // 恢复调用方帧状态
                 frame = &frames[frameCount - 1];
                 chunk = frame->chunk;
@@ -5516,5 +5512,3 @@ bool VM::needsResumableLookup(const Value& container, const Value& key) const {
 // JIT 守卫谓词：判断容器操作是否需要交给解释器的可恢复查找。纯查询，无副作用。
 
 }  // namespace jc
-
-

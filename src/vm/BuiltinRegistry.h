@@ -429,7 +429,6 @@ public:
     void registerAll();
 
     std::map<std::string, NativeCallable>& getBuiltins() { return builtins; }
-    std::map<std::string, std::set<int>>& getArity() { return builtinArity; }
     std::map<std::string, std::vector<std::string>>& getParamNames() { return builtinParamNames; }
     std::map<std::string, std::string>& getRestName() { return builtinRestName; }
     std::map<std::string, std::vector<std::string>>& getKwargNames() { return builtinKwargNames; }
@@ -437,7 +436,6 @@ public:
     std::map<std::string, int>& getKwargDefaultCount() { return builtinKwargDefaultCount; }
     std::map<std::string, std::vector<std::string>>& getKwargDefaultValueTexts() { return builtinKwargDefaultValueTexts; }
     const std::map<std::string, NativeCallable>& getBuiltins() const { return builtins; }
-    const std::map<std::string, std::set<int>>& getArity() const { return builtinArity; }
     const std::map<std::string, std::vector<std::string>>& getParamNames() const { return builtinParamNames; }
     const std::map<std::string, std::string>& getRestName() const { return builtinRestName; }
     const std::map<std::string, std::vector<std::string>>& getKwargNames() const { return builtinKwargNames; }
@@ -452,7 +450,6 @@ public:
 
 private:
     std::map<std::string, NativeCallable> builtins;
-    std::map<std::string, std::set<int>> builtinArity;
     std::map<std::string, std::vector<std::string>> builtinParamNames;
     std::map<std::string, std::string> builtinRestName;
     std::map<std::string, std::vector<std::string>> builtinKwargNames;
@@ -463,14 +460,11 @@ private:
     std::map<std::string, TypeSig> builtinReturnType;
     std::map<std::string, int> builtinDefaultCount;
 
-    void reg(const std::string& name, std::set<int> arity, NativeCallable fn,
-        std::vector<std::string> paramNames = {}, std::string restName = "",
-        std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0,
-        std::vector<std::string> kwargDefaultValueTexts = {},
-        std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig()) {
+    void regFixed(const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn,
+        std::string restName, std::vector<std::string> kwargNames, std::string kwargsName, int kwargDefaultCount,
+        std::vector<std::string> kwargDefaultValueTexts, std::vector<TypeSig> paramTypes, TypeSig returnType) {
         builtins[name] = std::move(fn);
-        if (!builtinDefaultCount.count(name)) builtinDefaultCount[name] = 0;
-        builtinArity[name] = std::move(arity);
+        builtinDefaultCount[name] = defaultCount;
         builtinParamNames[name] = std::move(paramNames);
         builtinRestName[name] = std::move(restName);
         builtinKwargNames[name] = std::move(kwargNames);
@@ -479,6 +473,22 @@ private:
         builtinKwargDefaultValueTexts[name] = std::move(kwargDefaultValueTexts);
         builtinParamTypes[name] = std::move(paramTypes);
         builtinReturnType[name] = std::move(returnType);
+    }
+
+    void reg(const std::string& name, std::set<int> arity, NativeCallable fn,
+        std::vector<std::string> paramNames = {}, std::string restName = "",
+        std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0,
+        std::vector<std::string> kwargDefaultValueTexts = {},
+        std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig()) {
+        int minA = 0, maxA = 0;
+        if (!arity.empty()) { minA = *arity.begin(); maxA = *arity.rbegin(); }
+        if (maxA > 0) {
+            for (int i = static_cast<int>(paramNames.size()); i < maxA; ++i)
+                paramNames.push_back("_" + std::to_string(i));
+        }
+        regFixed(name, std::move(paramNames), maxA - minA, std::move(fn), std::move(restName),
+            std::move(kwargNames), std::move(kwargsName), kwargDefaultCount,
+            std::move(kwargDefaultValueTexts), std::move(paramTypes), std::move(returnType));
     }
 
     void regDefault(const std::string& name, std::vector<std::string> paramNames, int defaultCount, NativeCallable fn,

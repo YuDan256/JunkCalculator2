@@ -212,17 +212,9 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
                 if (kwArgc > 0) {
                     callee = getBuiltinClosure(tag);
                 } else {
-                    auto ait = builtinArity.find(tag);
-                    if (ait != builtinArity.end() && !ait->second.empty()) {
-                        if (ait->second.find(argc) == ait->second.end()) {
-                            std::string expected;
-                            for (auto aIt = ait->second.begin(); aIt != ait->second.end(); ++aIt) {
-                                if (aIt != ait->second.begin()) expected += " or ";
-                                expected += std::to_string(*aIt);
-                            }
-                            JC2_THROW(RuntimeError, "Function '" + tag +
-                                "' expects " + expected + " arguments, got " + std::to_string(argc) + ".");
-                        }
+                    if (!builtinAcceptsArgc(tag, argc)) {
+                        JC2_THROW(RuntimeError, "Function '" + tag +
+                            "' expects " + builtinArityDescription(tag) + " arguments, got " + std::to_string(argc) + ".");
                     }
                     std::vector<Value> args;
                     args.reserve(argc);
@@ -496,34 +488,20 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
             }
 
             int totalArgc = static_cast<int>(args.size());
-            auto ait = builtinArity.find(closure->rawBody);
-            if (ait != builtinArity.end() && !ait->second.empty()) {
-                // For builtins with specific arities, we need to count non-uninit args if kwArgc > 0
-                int actualArgc = totalArgc;
-                if (kwArgc > 0) {
-                    actualArgc = 0;
-                    for (const auto& arg : args) {
-                        if (!arg.isUninit()) actualArgc++;
-                    }
+            int actualArgc = totalArgc;
+            if (kwArgc > 0) {
+                actualArgc = 0;
+                for (const auto& arg : args) {
+                    if (!arg.isUninit()) actualArgc++;
                 }
-                if (ait->second.find(actualArgc) == ait->second.end()) {
-                    std::string expected;
-                    for (auto aIt = ait->second.begin(); aIt != ait->second.end(); ++aIt) {
-                        if (aIt != ait->second.begin()) expected += " or ";
-                        expected += std::to_string(*aIt);
-                    }
-                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody +
-                        "' expects " + expected + " arguments, got " + std::to_string(actualArgc) + ".");
-                }
-            } else if (closure->restName.empty()) {
-                int expectedMin = closure->minArgs();
-                int expectedMax = closure->maxArgs();
-                if (totalArgc < expectedMin || totalArgc > expectedMax) {
-                    JC2_THROW(RuntimeError, "Function '" + closure->rawBody +
-                        "' expects " + std::to_string(closure->minArgs()) + " to " +
-                        std::to_string(closure->maxArgs()) + " arguments, got " +
-                        std::to_string(totalArgc) + ".");
-                }
+            }
+            if (!closure->acceptsArgCount(actualArgc)) {
+                std::string expected = closure->minArgs() == closure->maxArgs()
+                    ? std::to_string(closure->minArgs())
+                    : std::to_string(closure->minArgs()) + " to " + std::to_string(closure->maxArgs());
+                JC2_THROW(RuntimeError, "Function '" + closure->rawBody +
+                    "' expects " + expected + " arguments, got " +
+                    std::to_string(actualArgc) + ".");
             }
 
             // 固定签名的原生函数在调用前补齐尾部可选形参（uninit 哨兵）。

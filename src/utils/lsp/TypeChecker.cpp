@@ -61,20 +61,16 @@ namespace lsp {
     void TypeChecker::checkCallArity(const NameRes& res, int argCount, const Token& callee) {
         if (!res.builtin) return;
         const BuiltinSymbol& sym = *res.builtin;
-        if (sym.arity.empty()) return;
-        if (sym.arity.count(argCount)) return;
-        bool hasRest = !sym.restName.empty() || !sym.kwargsName.empty();
-        if (hasRest && argCount >= *sym.arity.begin()) return;
+        if (!sym.hasArity) return;
+        if (argCount >= sym.minArgs && (argCount <= sym.maxArgs || sym.maxArgs < 0)) return;
         std::string expect = sym.signatureText.empty() ? sym.name : sym.signatureText;
         addDiag("Warning: '" + callee.lexeme + "' expects " + expect + ", got " + std::to_string(argCount) + " argument(s).",
                 callee.position, callee.position + (int)callee.lexeme.size());
     }
 
     void TypeChecker::checkMemberArity(const BuiltinSymbol& sym, int argCount, const Token& member) {
-        if (sym.arity.empty()) return;
-        if (sym.arity.count(argCount)) return;
-        bool hasRest = !sym.restName.empty() || !sym.kwargsName.empty();
-        if (hasRest && argCount >= *sym.arity.begin()) return;
+        if (!sym.hasArity) return;
+        if (argCount >= sym.minArgs && (argCount <= sym.maxArgs || sym.maxArgs < 0)) return;
         std::string expect = sym.signatureText.empty() ? sym.name : sym.signatureText;
         addDiag("Warning: '" + member.lexeme + "' expects " + expect + ", got " + std::to_string(argCount) + " argument(s).",
                 member.position, member.position + (int)member.lexeme.size());

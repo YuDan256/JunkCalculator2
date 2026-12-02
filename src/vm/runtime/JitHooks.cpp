@@ -61,7 +61,7 @@ void VM::invalidateJITOnContainerReplace(const Value& oldVal, const Value& newVa
 
 void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
     auto& fnDef = compiledFunctions[fnIdx];
-    
+
     bool supported = true;
     for (Instruction inst : fnDef->chunk.code) {
         OpCode op = GET_OPCODE(inst);
@@ -75,7 +75,7 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
         osrEntryPoints[fnIdx][loopHeaderIp] = nullptr;
         return;
     }
-    
+
     try {
         jit::HIRGraph hirGraph;
         jit::HIRBuilder hirBuilder(&hirGraph, fnDef->localCount + fnDef->refCount, jit::DeoptRegistry::get().allocateBailoutIdBase());
@@ -94,7 +94,7 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
         jit::LoopPromotion(hirGraph).run();
         jit::CommonSubexpressionElimination(hirGraph, hirBuilder).run();
         jit::DeadCodeElimination(hirGraph, hirBuilder).run();
-        
+
         if (g_showHIR) {
             std::cout << "--- OSR HIR Graph (Optimized) ---\n";
             hirGraph.printDOT(std::cout);
@@ -116,7 +116,7 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
 
         jit::MacroAssembler masm;
         jit::CodeEmitter emitter(lirGraph, masm, reinterpret_cast<void*>(jit::jc2_jit_deoptimize), reinterpret_cast<void**>(&globalsDataPtr), reinterpret_cast<void*>(jc2_jit_call_helper));
-        
+
         emitter.emit(allocator.getStackSize(), true); // ★ Step 81: 触发 OSR Prologue
         masm.emitConstantPool();
 
@@ -138,10 +138,10 @@ void VM::compileForOSR(int fnIdx, int loopHeaderIp) {
     } catch (const std::exception& e) {
         if (g_profile) std::cout << "[JIT] OSR Compilation failed: " << e.what() << "\n";
         // OSR 编译失败，回退到解释器，并标记不再尝试编译
-        osrEntryPoints[fnIdx][loopHeaderIp] = nullptr; 
+        osrEntryPoints[fnIdx][loopHeaderIp] = nullptr;
     } catch (...) {
         if (g_profile) std::cout << "[JIT] OSR Compilation failed with unknown error.\n";
-        osrEntryPoints[fnIdx][loopHeaderIp] = nullptr; 
+        osrEntryPoints[fnIdx][loopHeaderIp] = nullptr;
     }
 }
 
@@ -211,7 +211,7 @@ void VM::profileFrameStart(CallFrame* frame) {
 
                     jit::MacroAssembler masm;
                     jit::CodeEmitter emitter(lirGraph, masm, reinterpret_cast<void*>(jit::jc2_jit_deoptimize), reinterpret_cast<void**>(&globalsDataPtr), reinterpret_cast<void*>(jc2_jit_call_helper));
-                    
+
                     emitter.emit(allocator.getStackSize());
                     masm.emitConstantPool();
 
@@ -231,7 +231,7 @@ void VM::profileFrameStart(CallFrame* frame) {
                 } catch (const std::exception& e) {
                     if (g_profile) std::cout << "[JIT] Tier 2 Compilation failed for function '" << fn->name << "': " << e.what() << "\n";
                     // JIT 编译失败，回退到解释器，并标记不再尝试编译
-                    jitEntryPoints[fnIdx] = nullptr; 
+                    jitEntryPoints[fnIdx] = nullptr;
                 }
             }
         }
@@ -283,25 +283,25 @@ void VM::profileFrameEnd(CallFrame* frame) {
 void VM::printProfileInfo() {
     if (!g_profile || profileData.empty()) return;
     std::cout << "\n" << jc::col(jc::Ansi::BRIGHT_CYAN) << "=== Profiler Results ===" << jc::col(jc::Ansi::RESET) << "\n";
-    std::cout << std::left << std::setw(30) << "Function" 
-              << std::right << std::setw(10) << "Calls" 
-              << std::setw(15) << "Insts" 
-              << std::setw(15) << "Total(ms)" 
+    std::cout << std::left << std::setw(30) << "Function"
+              << std::right << std::setw(10) << "Calls"
+              << std::setw(15) << "Insts"
+              << std::setw(15) << "Total(ms)"
               << std::setw(15) << "Self(ms)" << "\n";
     std::cout << std::string(85, '-') << "\n";
-    
+
     std::vector<std::pair<std::string, ProfileRecord>> sortedData(profileData.begin(), profileData.end());
     std::sort(sortedData.begin(), sortedData.end(), [](const auto& a, const auto& b) {
         return a.second.selfTimeMs > b.second.selfTimeMs;
     });
-    
+
     for (const auto& [name, record] : sortedData) {
         std::string dispName = name;
         if (dispName.length() > 28) dispName = dispName.substr(0, 25) + "...";
-        std::cout << std::left << std::setw(30) << dispName 
-                  << std::right << std::setw(10) << record.callCount 
+        std::cout << std::left << std::setw(30) << dispName
+                  << std::right << std::setw(10) << record.callCount
                   << std::setw(15) << record.instructionCount
-                  << std::setw(15) << std::fixed << std::setprecision(3) << record.totalTimeMs 
+                  << std::setw(15) << std::fixed << std::setprecision(3) << record.totalTimeMs
                   << std::setw(15) << std::fixed << std::setprecision(3) << record.selfTimeMs << "\n";
     }
     std::cout << std::string(85, '-') << "\n";
@@ -313,7 +313,7 @@ VM::VM() {
     registers = new Value[MAX_REGISTERS];
     frames = new CallFrame[MAX_FRAMES];
     globalsDataPtr = globals.data();
-    
+
     GcHeap::get().markExtraCallback = [](Obj* obj) {
         if (obj->type == ObjType::TASK) {
             auto* t = static_cast<ObjTask*>(obj);
@@ -357,7 +357,7 @@ VM::VM() {
         for (size_t i = 0; i < globals.size(); ++i) {
             GcHeap::get().markValue(globals[i]);
         }
-        
+
         int maxReg = 0;
         for (int i = 0; i < frameCount; ++i) {
             CallFrame& f = frames[i];
@@ -374,30 +374,30 @@ VM::VM() {
                     if (ic.cachedClass) GcHeap::get().markObj(ic.cachedClass);
                 }
             }
-            
+
             int frameEnd = f.registerBase + f.function->localCount + f.function->refCount;
             if (frameEnd > maxReg) maxReg = frameEnd;
         }
         for (int i = 0; i < maxReg; ++i) {
             GcHeap::get().markValue(registers[i]);
         }
-        
+
         if (pendingFrameBase >= 0 && pendingFrameCount > 0) {
             for (int i = 0; i < pendingFrameCount; ++i) {
                 GcHeap::get().markValue(registers[pendingFrameBase + i]);
             }
         }
-        
+
         ObjUpVal* uv = openUpvalues;
         while (uv) {
             GcHeap::get().markObj(uv);
             uv = uv->nextOpen;
         }
-        
+
         for (auto& pr : pendingCallRefs) {
             GcHeap::get().markObj(pr.upval);
         }
-        
+
         for (auto* closure : deferStack) {
             GcHeap::get().markObj(closure);
         }
@@ -408,11 +408,11 @@ VM::VM() {
             GcHeap::get().markValue(pendingExceptionUnwind.error);
         }
         if (taskFailureActive) GcHeap::get().markValue(taskFailureError);
-        
+
         for (auto& [k, v] : builtinClosures) {
             GcHeap::get().markValue(v);
         }
-        
+
         for (auto& [k, v] : builtinValues) {
             GcHeap::get().markValue(v);
         }
@@ -436,7 +436,7 @@ VM::VM() {
             GcHeap::get().markValue(overrideInvokeValue);
             if (overrideInvokeOwner) GcHeap::get().markObj(overrideInvokeOwner);
         }
-        
+
         for (auto& fn : compiledFunctions) {
             if (fn) {
                 for (auto& v : fn->chunk.constants) GcHeap::get().markValue(v);
@@ -883,7 +883,8 @@ VM::VM() {
         }
         JC2_THROW(RuntimeError, "Register " + std::to_string(reg) + " out of bounds (0.." + std::to_string(maxRegs - 1) + ").");
     };
-    builtinArity["__dbg_reg"] = {1};
+    builtinParamNames["__dbg_reg"] = {"reg"};
+    builtinDefaultCount["__dbg_reg"] = 0;
 
     nativeBuiltins["__dbg_type_feedback"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty() || !args[0].isFunctionClosure()) JC2_THROW(TypeError, "Expected a function.");
@@ -896,7 +897,8 @@ VM::VM() {
         }
         return Value(list);
     };
-    builtinArity["__dbg_type_feedback"] = {1};
+    builtinParamNames["__dbg_type_feedback"] = {"fn"};
+    builtinDefaultCount["__dbg_type_feedback"] = 0;
 
     nativeBuiltins["__dbg_is_jitted"] = [this](const std::vector<Value>& args) -> Value {
         if (args.empty() || !args[0].isFunctionClosure()) return Value(false);
@@ -904,7 +906,8 @@ VM::VM() {
         if (!closure->isBytecode()) return Value(false);
         return Value(getJitEntryPoint(closure->compiledFnIndex) != nullptr);
     };
-    builtinArity["__dbg_is_jitted"] = {1};
+    builtinParamNames["__dbg_is_jitted"] = {"fn"};
+    builtinDefaultCount["__dbg_is_jitted"] = 0;
 }
 
 VM::~VM() {
@@ -920,4 +923,3 @@ void VM::triggerDebugger() {
 
 
 }  // namespace jc
-

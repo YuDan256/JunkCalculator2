@@ -214,7 +214,10 @@ namespace lsp {
                 sym.owner = moduleName;
                 int minA = fn.has("minArity") && fn["minArity"].isNumber() ? static_cast<int>(fn["minArity"].numVal) : 0;
                 int maxA = fn.has("maxArity") && fn["maxArity"].isNumber() ? static_cast<int>(fn["maxArity"].numVal) : 0;
-                for (int i = minA; i <= maxA; ++i) sym.arity.insert(i);
+                sym.hasArity = true;
+                sym.minArgs = minA;
+                sym.maxArgs = maxA;
+                if (fn.has("rest") && fn["rest"].isString() && !fn["rest"].strVal.empty()) sym.maxArgs = -1;
                 if (fn.has("params") && fn["params"].isArray()) {
                     for (const auto& prm : fn["params"].arrVal) if (prm.isString()) sym.paramNames.push_back(prm.strVal);
                 }

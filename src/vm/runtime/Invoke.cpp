@@ -12,7 +12,7 @@ void VM::execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, i
     InlineCache& ic = const_cast<InlineCache&>(currentFrame->function->chunk.inlineCaches.data()[icIdx]);
     uint32_t nameIdx = ic.nameIdx;
     Value keyVal = currentFrame->function->chunk.constants.data()[nameIdx];
-    
+
     int argc = b;
     const Value& obj = registers[currentFrame->registerBase + a];
 
@@ -46,7 +46,7 @@ void VM::execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, i
             auto inst = obj.asInstance();
             ObjClass* owner = currentFrame->classContext.isClass() ? static_cast<ObjClass*>(currentFrame->classContext.asObj()) : nullptr;
             if (!owner) JC2_THROW(RuntimeError, "Cannot access private method outside of class context.");
-            
+
             Value* pdv = nullptr; PropFlags pdf;
             ObjClass* foundIn = nullptr;
             if (!findPrivateMember(owner, inst, methodName, pdv, pdf, lexical, &foundIn)) {
@@ -66,7 +66,7 @@ void VM::execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, i
             ObjClass* owner = currentFrame->classContext.isClass()
                 ? static_cast<ObjClass*>(currentFrame->classContext.asObj())
                 : static_cast<ObjClass*>(obj.asObj());
-            
+
             Value* pdv = nullptr; PropFlags pdf;
             ObjClass* foundIn = nullptr;
             if (!findPrivateMember(owner, static_cast<ObjInstance*>(nullptr), methodName, pdv, pdf, lexical, &foundIn)) {
@@ -245,7 +245,7 @@ void VM::execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, i
                 }
                 c = c->parent;
             }
-            
+
             if (method) {
                 ic.cachedClassId = inst->classDef->classId;
                 ic.cachedMethod = method;
@@ -297,7 +297,7 @@ invoke_method:
             execCall(a, argc, kwArgc, a, isTailCall, recv);
             return;
         }
-        
+
         if (ic.cachedGlobalSlot == -4) {
             std::vector<Value> argsVec;
             if (kwArgc > 0) {
@@ -313,7 +313,7 @@ invoke_method:
                 return;
             }
         }
-        
+
         if (ic.cachedGlobalSlot >= 0) {
             if (globals[ic.cachedGlobalSlot].isFunctionClosure() || globals[ic.cachedGlobalSlot].isType() || globals[ic.cachedGlobalSlot].isClass()) {
                 Value recv = obj;
@@ -335,16 +335,9 @@ invoke_method:
         auto nIt = nativeBuiltins.find(methodName);
         if (nIt != nativeBuiltins.end()) {
             // 显式实参的 arity 预检（错误信息与旧路径一致；关键字实参交给闭包自身检查）
-            if (kwArgc == 0) {
-                auto ait = builtinArity.find(methodName);
-                if (ait != builtinArity.end() && !ait->second.empty() && ait->second.find(argc) == ait->second.end()) {
-                    std::string expected;
-                    for (auto aIt = ait->second.begin(); aIt != ait->second.end(); ++aIt) {
-                        if (aIt != ait->second.begin()) expected += " or ";
-                        expected += std::to_string(*aIt);
-                    }
-                    JC2_THROW(RuntimeError, "Function '" + methodName + "' expects " + expected + " arguments, got " + std::to_string(argc) + ".");
-                }
+            if (kwArgc == 0 && !builtinAcceptsArgc(methodName, argc)) {
+                JC2_THROW(RuntimeError, "Function '" + methodName + "' expects " +
+                    builtinArityDescription(methodName) + " arguments, got " + std::to_string(argc) + ".");
             }
 
             // ★ 接收者进隐藏 self 通道，不占实参位（与上面「已物化全局」和「关键字实参」两条分支一致）。
@@ -359,7 +352,7 @@ invoke_method:
                 return;
             }
         }
-        
+
         // 说明：这里**不做**「按类名兜底解析私有成员」的尝试。私有调用完全由编译期决定：
         // `self.name()` 只在 name 属于当前类/trait body 声明的 local 成员时才编译成
         // INVOKE_PRIVATE，因此私有解析严格遵循词法作用域。`trait Deep with LA` 的 body 在
@@ -371,7 +364,7 @@ invoke_method:
 
     if (method->isBytecode()) {
         auto& fnDef = compiledFunctions[method->compiledFnIndex];
-        
+
         int posArgc = argc - 2 * kwArgc;
         // ★ 帧基址与参数基址解耦（同 execCall）。
         int callerWindow = currentFrame->function
@@ -383,7 +376,7 @@ invoke_method:
 
         int effectivePosArgc = posArgc;
         std::vector<Value> alignedArgs = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + a + 1], method->paramNames, method->restName, method->kwargNames, method->kwargsName, Value::none(), method->kwargHasDefault, &effectivePosArgc);
-                
+
         for (int i = 0; i < fnDef->arity; ++i) {
             if (alignedArgs[i].isUninit()) {
                 JC2_THROW(RuntimeError, "'" + fnDef->name + "' requires at least " + std::to_string(fnDef->arity) + " arguments.");
@@ -392,7 +385,7 @@ invoke_method:
         if (fnDef->restName.empty() && static_cast<size_t>(effectivePosArgc) > static_cast<size_t>(fnDef->maxArity)) {
             JC2_THROW(RuntimeError, "'" + fnDef->name + "' expects at most " + std::to_string(fnDef->maxArity) + " arguments.");
         }
-                
+
         int totalArgc = static_cast<int>(alignedArgs.size());
 
         for (int i = 0; i < totalArgc; ++i) {
@@ -421,16 +414,16 @@ invoke_method:
             currentFrame->closure = method;
             currentFrame->selfContext = obj;
             currentFrame->classContext = owningClass ? Value(owningClass) : Value::none();
-            
+
             populateRefParams(*currentFrame, fnDef.get());
             profileFrameStart(currentFrame);
-            
+
             for (int i = newTotalCount; i < oldTotalCount; ++i) {
                 registers[newBase + i] = Value::none();
             }
             return;
         }
-        
+
         CallFrame newFrame;
         newFrame.function = fnDef.get();
         newFrame.chunk = &fnDef->chunk;
@@ -441,16 +434,16 @@ invoke_method:
         newFrame.closure = method;
         newFrame.selfContext = obj;
         newFrame.classContext = owningClass ? Value(owningClass) : Value::none();
-        
+
         populateRefParams(newFrame, fnDef.get());
-        
+
         if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
         profileFrameStart(&newFrame);
         frames[frameCount++] = newFrame;
     } else if (method->isNative()) {
         int posArgc = argc - 2 * kwArgc;
         std::vector<Value> args;
-        
+
         // ★ 统一调用约定
         bool hasRest = !method->restName.empty() || !method->kwargNames.empty() || !method->kwargsName.empty();
         if (kwArgc > 0 || hasRest) {
@@ -458,7 +451,7 @@ invoke_method:
                 JC2_THROW(TypeError, "Native method '" + methodName + "' does not support keyword arguments.");
             }
             args = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + a + 1], method->paramNames, method->restName, method->kwargNames, method->kwargsName, Value::none(), method->kwargHasDefault);
-            
+
             for (int i = 0; i < static_cast<int>(method->minArgs()); ++i) {
                 if (args[i].isUninit()) {
                     JC2_THROW(RuntimeError, "Method '" + methodName + "' requires at least " + std::to_string(method->minArgs()) + " arguments.");
@@ -474,9 +467,9 @@ invoke_method:
         int totalArgc = static_cast<int>(args.size());
         if (method->restName.empty()) {
             if (totalArgc < static_cast<int>(method->minArgs()) || totalArgc > static_cast<int>(method->maxArgs())) {
-                JC2_THROW(RuntimeError, "Method '" + methodName + 
-                    "' expects " + std::to_string(method->minArgs()) + " to " + 
-                    std::to_string(method->maxArgs()) + " arguments, got " + 
+                JC2_THROW(RuntimeError, "Method '" + methodName +
+                    "' expects " + std::to_string(method->minArgs()) + " to " +
+                    std::to_string(method->maxArgs()) + " arguments, got " +
                     std::to_string(totalArgc) + ".");
             }
         }
@@ -518,16 +511,16 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
     const std::string& methodName = currentFrame->function->chunk.constants.data()[nameIdx].asString();
     const Value& selfVal = registers[currentFrame->registerBase + a];
     int argc = b;
-    
+
     if (!selfVal.isInstance()) errSuperInstanceContext();
     auto inst = selfVal.asInstance();
-    
+
     Value classVal = currentFrame->classContext;
     if (!classVal.isClass()) errSuperClassContext();
     auto currentClass = static_cast<ObjClass*>(classVal.asObj());
     auto parentClass = currentClass->parent;
     if (!parentClass) errNoParentClass();
-    
+
     ObjClosure* method = nullptr;
     ObjClass* owningClass = nullptr;
     // ★ 生命周期钩子不在成员表里：super.init / super.finalize 取父类链上的槽位
@@ -549,10 +542,10 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
         }
     }
     if (!method) JC2_THROW(RuntimeError, "Parent class has no method '" + methodName + "'.");
-    
+
     if (method->isBytecode()) {
         auto& fnDef = compiledFunctions[method->compiledFnIndex];
-        
+
         int totalArgc = argc;
         // ★ 帧基址与参数基址解耦（同 execCall）。
         int callerWindow = currentFrame->function
@@ -575,7 +568,7 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
                     restList->vec.push_back(registers[currentFrame->registerBase + a + 1 + fixedMax + j]);
                 }
             }
-            
+
             for (int i = 0; i < std::min(totalArgc, fixedMax); ++i) {
                 registers[newBase + i] = registers[currentFrame->registerBase + a + 1 + i];
             }
@@ -614,16 +607,16 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
             currentFrame->closure = method;
             currentFrame->selfContext = Value(inst);
             currentFrame->classContext = Value(owningClass);
-            
+
             populateRefParams(*currentFrame, fnDef.get());
             profileFrameStart(currentFrame);
-            
+
             for (int i = newTotalCount; i < oldTotalCount; ++i) {
                 registers[newBase + i] = Value::none();
             }
             return;
         }
-        
+
         CallFrame newFrame;
         newFrame.function = fnDef.get();
         newFrame.chunk = &fnDef->chunk;
@@ -634,16 +627,16 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
         newFrame.closure = method;
         newFrame.selfContext = Value(inst);
         newFrame.classContext = Value(owningClass);
-        
+
         populateRefParams(newFrame, fnDef.get());
-        
+
         if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
         profileFrameStart(&newFrame);
         frames[frameCount++] = newFrame;
     } else if (method->isNative()) {
         int posArgc = argc - 2 * kwArgc;
         std::vector<Value> args;
-        
+
         // ★ 统一调用约定
         bool hasRest = !method->restName.empty() || !method->kwargNames.empty() || !method->kwargsName.empty();
         if (kwArgc > 0 || hasRest) {
@@ -651,7 +644,7 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
                 JC2_THROW(TypeError, "Native super method '" + methodName + "' does not support keyword arguments.");
             }
             args = alignArguments(posArgc, kwArgc, &registers[currentFrame->registerBase + a + 1], method->paramNames, method->restName, method->kwargNames, method->kwargsName, Value::none(), method->kwargHasDefault);
-            
+
             for (int i = 0; i < static_cast<int>(method->minArgs()); ++i) {
                 if (args[i].isUninit()) {
                     JC2_THROW(RuntimeError, "Super method '" + methodName + "' requires at least " + std::to_string(method->minArgs()) + " arguments.");
@@ -667,9 +660,9 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
         int totalArgc = static_cast<int>(args.size());
         if (method->restName.empty()) {
             if (totalArgc < static_cast<int>(method->minArgs()) || totalArgc > static_cast<int>(method->maxArgs())) {
-                JC2_THROW(RuntimeError, "Super method '" + methodName + 
-                    "' expects " + std::to_string(method->minArgs()) + " to " + 
-                    std::to_string(method->maxArgs()) + " arguments, got " + 
+                JC2_THROW(RuntimeError, "Super method '" + methodName +
+                    "' expects " + std::to_string(method->minArgs()) + " to " +
+                    std::to_string(method->maxArgs()) + " arguments, got " +
                     std::to_string(totalArgc) + ".");
             }
         }
@@ -703,13 +696,13 @@ int VM::pushInvocationFrame(const Invocation& invocation) {
     newFrame.function = fnDef.get();
     newFrame.chunk = &fnDef->chunk;
     newFrame.ip = 0;
-    
+
     int newBase = 0;
     if (frameCount > 0) {
         CallFrame* currentFrame = &frames[frameCount - 1];
         newBase = currentFrame->registerBase + currentFrame->function->localCount + currentFrame->function->refCount;
     }
-    
+
     int newTotalCount = fnDef->localCount + fnDef->refCount;
     if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
     PendingFrameGuard pfg(this, newBase, newTotalCount);
@@ -731,9 +724,9 @@ int VM::pushInvocationFrame(const Invocation& invocation) {
     // ★ classContext 走词法来源：调用方显式类上下文优先，否则使用闭包定义类。
     newFrame.classContext = (explicitClass.isNone() && closure && closure->owner_class)
         ? Value(closure->owner_class) : explicitClass;
-    
+
     std::vector<Value> actualArgs = args;
-    
+
     int totalArgc = static_cast<int>(actualArgs.size());
 
     if (!fnDef->restName.empty()) {
@@ -751,7 +744,7 @@ int VM::pushInvocationFrame(const Invocation& invocation) {
                 restList->vec.push_back(actualArgs[fixedMax + j]);
             }
         }
-        
+
         for (int i = 0; i < std::min(totalArgc, fixedMax); ++i) {
             registers[newBase + i] = actualArgs[i];
         }
@@ -781,9 +774,9 @@ int VM::pushInvocationFrame(const Invocation& invocation) {
             for (int i = paramSlotCount; i < fnDef->localCount; ++i) {
         registers[newBase + i] = Value::none();
     }
-    
+
     populateRefParams(newFrame, fnDef.get());
-    
+
     profileFrameStart(&newFrame);
     frames[frameCount++] = newFrame;
     return frameCount - 1;
@@ -815,7 +808,7 @@ Value VM::invoke(const Invocation& invocation) {
             // Fall through to run() below
         } else {
             Value retVal = Value::fromRawBits(retBits);
-                
+
             CallFrame* f = &frames[frameCount - 1];
             profileFrameEnd(f);
             int clearBase = f->registerBase;
@@ -829,7 +822,7 @@ Value VM::invoke(const Invocation& invocation) {
             f->closure = nullptr;
             f->refParamsBase = -1;
             frameCount--;
-                
+
             return retVal;
         }
     }
@@ -868,4 +861,3 @@ Value VM::callVMFunction(int fnIdx, const std::vector<Value>& args, ObjClosure* 
 }
 
 }  // namespace jc
-

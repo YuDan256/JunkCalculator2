@@ -808,7 +808,6 @@ int main(int argc, char* argv[]) {
     jc::BuiltinRegistry registry;
     registry.registerAll();
     for (const auto& [name, fn] : registry.getBuiltins()) {
-        const auto& arities = registry.getArity().find(name)->second;
         const auto& paramNames = registry.getParamNames().find(name)->second;
         const auto& restName = registry.getRestName().find(name)->second;
         const auto& kwargNames = registry.getKwargNames().find(name)->second;
@@ -818,7 +817,7 @@ int main(int argc, char* argv[]) {
         const auto& paramTypes = registry.getParamTypes().find(name)->second;
         const auto& returnType = registry.getReturnType().find(name)->second;
         int defaultCount = registry.getDefaultCount().find(name)->second;
-        vm.registerBuiltin(name, fn, arities, paramNames, restName, kwargNames, kwargsName, kwargDefaultCount, kwargDefaultValueTexts, paramTypes, returnType, defaultCount);
+        vm.registerBuiltin(name, fn, paramNames, restName, kwargNames, kwargsName, kwargDefaultCount, kwargDefaultValueTexts, paramTypes, returnType, defaultCount);
         // ★ 我们把内置方法只留给原生表处理！彻底释放 Globals 字典空间供用户自由重载调用！
     }
 

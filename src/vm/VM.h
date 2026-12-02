@@ -268,7 +268,6 @@ private:
     void runDefersDownTo(int targetBase, Value* currentException = nullptr);
 
     std::unordered_map<std::string, NativeCallable> nativeBuiltins;
-    std::unordered_map<std::string, std::set<int>> builtinArity;
     std::unordered_map<std::string, std::vector<std::string>> builtinParamNames;
     std::unordered_map<std::string, int> builtinDefaultCount;
     std::unordered_map<std::string, std::string> builtinRestName;
@@ -706,7 +705,7 @@ public:
         }
     }
 
-    void registerBuiltin(const std::string& name, NativeCallable fn, std::set<int> arity, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig(), int defaultCount = 0);
+    void registerBuiltin(const std::string& name, NativeCallable fn, std::vector<std::string> paramNames = {}, std::string restName = "", std::vector<std::string> kwargNames = {}, std::string kwargsName = "", int kwargDefaultCount = 0, std::vector<std::string> kwargDefaultValueTexts = {}, std::vector<TypeSig> paramTypes = {}, TypeSig returnType = TypeSig(), int defaultCount = 0);
     void setSymbolicNumericEvaluator(std::function<Value(const Value&)> fn) {
         symbolicNumericEvaluator = std::move(fn);
     }
@@ -728,9 +727,35 @@ public:
         return it != builtinValues.end() ? it->second : Value::none();
     }
     const std::unordered_map<std::string, NativeCallable>& getNativeBuiltins() const { return nativeBuiltins; }
-    const std::unordered_map<std::string, std::set<int>>& getBuiltinArity() const { return builtinArity; }
     const std::unordered_map<std::string, std::vector<std::string>>& getBuiltinParamNames() const { return builtinParamNames; }
+    const std::unordered_map<std::string, int>& getBuiltinDefaultCount() const { return builtinDefaultCount; }
     const std::unordered_map<std::string, std::string>& getBuiltinRestName() const { return builtinRestName; }
+    bool builtinAcceptsArgc(const std::string& name, int argc) const {
+        auto p = builtinParamNames.find(name);
+        if (p == builtinParamNames.end()) return true;
+        int maxA = static_cast<int>(p->second.size());
+        int def = 0;
+        auto d = builtinDefaultCount.find(name);
+        if (d != builtinDefaultCount.end()) def = d->second;
+        int minA = maxA - def;
+        auto r = builtinRestName.find(name);
+        bool hasRest = r != builtinRestName.end() && !r->second.empty();
+        if (hasRest) return argc >= minA;
+        return argc >= minA && argc <= maxA;
+    }
+    std::string builtinArityDescription(const std::string& name) const {
+        auto p = builtinParamNames.find(name);
+        int maxA = p == builtinParamNames.end() ? 0 : static_cast<int>(p->second.size());
+        int def = 0;
+        auto d = builtinDefaultCount.find(name);
+        if (d != builtinDefaultCount.end()) def = d->second;
+        int minA = maxA - def;
+        auto r = builtinRestName.find(name);
+        bool hasRest = r != builtinRestName.end() && !r->second.empty();
+        if (hasRest) return "at least " + std::to_string(minA);
+        if (minA == maxA) return std::to_string(minA);
+        return std::to_string(minA) + " to " + std::to_string(maxA);
+    }
     const std::unordered_map<std::string, std::vector<std::string>>& getBuiltinKwargNames() const { return builtinKwargNames; }
     const std::unordered_map<std::string, std::string>& getBuiltinKwargsName() const { return builtinKwargsName; }
     const std::unordered_map<std::string, int>& getBuiltinKwargDefaultCount() const { return builtinKwargDefaultCount; }

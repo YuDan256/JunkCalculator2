@@ -26,7 +26,9 @@ namespace lsp {
     struct BuiltinSymbol {
         std::string name;                 // 名字（模块成员/方法用短名）
         BuiltinKind kind = BuiltinKind::Function;
-        std::set<int> arity;              // 精确参数个数集合（BuiltinRegistry 权威）
+        bool hasArity = false;            // 是否声明了固定/可选参数范围
+        int minArgs = 0;
+        int maxArgs = 0;
         std::vector<std::string> paramNames;
         std::string restName;             // 空 = 无 rest
         std::vector<std::string> kwargNames;

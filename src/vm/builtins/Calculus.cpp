@@ -587,13 +587,25 @@ void BuiltinRegistry::registerCAS() {
         return Value(trigsimp(args[0].asSymbolic()));
         }, {"expr"});
 
-    auto doEvalf = [fnsPtr, this](const SymExpr& inputExpr) -> Value {
+    auto makeArityMap = []() {
+        std::map<std::string, std::set<int>> result;
+        if (!VM::activeVM) return result;
+        for (const auto& [name, params] : VM::activeVM->getBuiltinParamNames()) {
+            int maxA = static_cast<int>(params.size());
+            int def = 0;
+            auto it = VM::activeVM->getBuiltinDefaultCount().find(name);
+            if (it != VM::activeVM->getBuiltinDefaultCount().end()) def = it->second;
+            for (int i = maxA - def; i <= maxA; ++i) result[name].insert(i);
+        }
+        return result;
+    };
+    auto doEvalf = [fnsPtr, this, makeArityMap](const SymExpr& inputExpr) -> Value {
         SymExpr expr = evalFloat(inputExpr);
-        expr = collapseSymFuncs(expr, *fnsPtr, this->builtinArity);
+        expr = collapseSymFuncs(expr, *fnsPtr, makeArityMap());
         if (isConstantExpr(expr)) {
             try {
                 std::map<std::string, Value> emptyEnv;
-                auto arities = this->builtinArity;
+                auto arities = makeArityMap();
                 SymbolicFuncResolver resolver = [fnsPtr, arities](const std::string& name, const std::vector<Value>& fnArgs) -> Value {
                     auto it = fnsPtr->find(name);
                     if (it != fnsPtr->end()) {
@@ -615,7 +627,7 @@ void BuiltinRegistry::registerCAS() {
         return Value(expr);
     };
 
-    regModule(cas_ns, "subs", { 3 }, [fnsPtr, this](const std::vector<Value>& args) -> Value {
+    regModule(cas_ns, "subs", { 3 }, [fnsPtr, this, makeArityMap](const std::vector<Value>& args) -> Value {
         SymExpr result;
         SymMatrix matResult;
         bool isMat = args[0].isObjType(ObjType::SYM_MATRIX);
@@ -686,7 +698,7 @@ void BuiltinRegistry::registerCAS() {
             for (size_t i = 0; i < vars.size(); ++i)
                 result = subs(result, vars[i], vals[i]);
 
-            result = simplify(collapseSymFuncs(result, *fnsPtr, this->builtinArity));
+            result = simplify(collapseSymFuncs(result, *fnsPtr, makeArityMap()));
 
             // ★ 不再在此把 SymNum 降级为原生数值。
             //   符号族出口（diff / simplify / factor / limit …）一律走 Value(符号结果)，
@@ -741,16 +753,16 @@ void BuiltinRegistry::registerCAS() {
             });
     }
 
-    regModule(cas_ns, "evalv", { 1 }, [fnsPtr, this](const std::vector<Value>& args) -> Value {
+    regModule(cas_ns, "evalv", { 1 }, [fnsPtr, this, makeArityMap](const std::vector<Value>& args) -> Value {
         if (args[0].isObjType(ObjType::SYM_MATRIX)) return Value(static_cast<ObjSymMatrix*>(args[0].asObj())->mat.evalValue());
         SymExpr expr = args[0].asSymbolic();
         expr = evalValue(expr);
-        expr = simplify(collapseSymFuncs(expr, *fnsPtr, this->builtinArity));
+        expr = simplify(collapseSymFuncs(expr, *fnsPtr, makeArityMap()));
 
         if (isConstantExpr(expr)) {
             try {
                 std::map<std::string, Value> emptyEnv;
-                auto arities = this->builtinArity;
+                auto arities = makeArityMap();
                 SymbolicFuncResolver resolver = [fnsPtr, arities](const std::string& name, const std::vector<Value>& fnArgs) -> Value {
                     auto it = fnsPtr->find(name);
                     if (it != fnsPtr->end()) {

@@ -7,7 +7,8 @@ namespace jc {
 struct EncodedInst {
     IRNode* node = nullptr;
     std::vector<uint32_t> words;
-    
+    std::vector<int> wordLines;
+
     bool isJump = false;
     OpCode jumpOp = OpCode::MOVE;
     int jumpA = 0;
@@ -63,7 +64,7 @@ static std::vector<uint32_t> buildInstA(OpCode op, int a) {
 static std::vector<uint32_t> buildInstABx(OpCode op, int a, int bx) {
     int encA; bool extA;
     encodeOperand(a, OpType::NORMAL, encA, extA);
-    
+
     int encBx = bx; bool extBx = false;
     if (bx >= 0xFFFF) { encBx = 0xFFFF; extBx = true; }
     if (bx > 0xFFFFFF) JC2_THROW(EmitterError, "Bx exceeds 24-bit limit.");
@@ -93,6 +94,17 @@ static int ensureReg(IRNode* in, std::vector<uint32_t>& preWords, Chunk& chunk, 
         int idx = chunk.addConstant(in->constVal);
         auto loadk = buildInstABx(OpCode::LOADK, scratchReg, idx);
         preWords.insert(preWords.end(), loadk.begin(), loadk.end());
+        return scratchReg;
+    }
+    return in->physicalReg;
+}
+
+static int ensureReg(IRNode* in, EncodedInst& inst, Chunk& chunk, int scratchReg) {
+    if (in->op == IROp::Constant && in->physicalReg == -1) {
+        int idx = chunk.addConstant(in->constVal);
+        auto loadk = buildInstABx(OpCode::LOADK, scratchReg, idx);
+        inst.words.insert(inst.words.end(), loadk.begin(), loadk.end());
+        for (size_t i = 0; i < loadk.size(); ++i) inst.wordLines.push_back(in->line);
         return scratchReg;
     }
     return in->physicalReg;
@@ -260,7 +272,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
         BasicBlock* bb = graph->blocks[bbIdx].get();
         BasicBlock* nextBb = (bbIdx + 1 < graph->blocks.size()) ? graph->blocks[bbIdx + 1].get() : nullptr;
         blockToInstIdx[bb] = static_cast<int>(insts.size());
-        
+
         EncodedInst labelInst;
         labelInst.node = nullptr;
         insts.push_back(labelInst); // Dummy label
@@ -268,7 +280,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
         for (IRNode* node : bb->instructions) {
             EncodedInst inst;
             inst.node = node;
-            
+
             if (node->op == IROp::Constant && node->physicalReg != -1) {
                 int idx = chunk.addConstant(node->constVal);
                 auto w = buildInstABx(OpCode::LOADK, node->physicalReg, idx);
@@ -310,27 +322,27 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     case IROp::BitXor: inst.words = buildBinary(OpCode::BXOR); break;
                     case IROp::Shl: inst.words = buildBinary(OpCode::SHL); break;
                     case IROp::Shr: inst.words = buildBinary(OpCode::SHR); break;
-                    
+
                     case IROp::Neg: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::UNM, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::Not: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::NOT, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::BitNot: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::BNOT, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::ToBool: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::TO_BOOL, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -340,8 +352,9 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                             int idx = chunk.addConstant(node->dataInputs[0]->constVal);
                             auto w = buildInstABx(OpCode::LOADK, node->physicalReg, idx);
                             inst.words.insert(inst.words.end(), w.begin(), w.end());
+                            for (size_t wi = 0; wi < w.size(); ++wi) inst.wordLines.push_back(node->dataInputs[0]->line);
                         } else {
-                            int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                            int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                             if (node->physicalReg != b) {
                                 auto w = buildInstAB(OpCode::MOVE, node->physicalReg, b);
                                 inst.words.insert(inst.words.end(), w.begin(), w.end());
@@ -356,7 +369,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     }
                     case IROp::UpdateCaptured: {
                         int dst = node->dataInputs[0]->physicalReg;
-                        int src = ensureReg(node->dataInputs[1], inst.words, chunk, 124);
+                        int src = ensureReg(node->dataInputs[1], inst, chunk, 124);
                         if (dst != src) {
                             auto w = buildInstAB(OpCode::MOVE, dst, src);
                             inst.words.insert(inst.words.end(), w.begin(), w.end());
@@ -371,21 +384,21 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     }
                     case IROp::SetGlobal: {
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABx(OpCode::SET_GLOBAL, a, icIdx);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::SetGlobalRef: {
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABx(OpCode::SET_GLOBAL_REF, a, icIdx);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::DefineConstGlobal: {
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABx(OpCode::DEFINE_CONST_GLOBAL, a, icIdx);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -397,13 +410,13 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::IsUninit: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::IS_UNINIT, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::CheckInit: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         // C = name constant index + 1 (0 means legacy/no name).
                         uint32_t nameIdx = chunk.addConstant(Value(node->name));
                         auto w = buildInstABC(OpCode::CHECK_INIT, node->physicalReg, b, nameIdx + 1);
@@ -423,7 +436,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::SetUpvalue: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::SET_UPVAL, a, node->payload1);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -434,7 +447,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::SetRefParam: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABx(OpCode::SET_REF_PARAM, a, node->payload1);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -550,8 +563,8 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::DictRest: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstABC(OpCode::DICT_REST, node->physicalReg, b, c);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -563,7 +576,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     }
                     case IROp::BuildNamespace: {
                         int fieldCount = static_cast<int>(node->payload1) * 3;
-                        int nsReg = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int nsReg = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         std::vector<IRNode*> argsToPack;
                         for (uint32_t i = 0; i < node->payload1; ++i) {
                             IRNode* key = node->dataInputs[1 + i * 3];
@@ -594,8 +607,8 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::ListAppend: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstAB(OpCode::LIST_APPEND, a, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -606,14 +619,14 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::MatrixCompAppend: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstAB(OpCode::MATRIX_COMP_APPEND, a, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::MatrixCompEnd: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstA(OpCode::MATRIX_COMP_END, a);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         if (node->physicalReg != a) {
@@ -628,8 +641,8 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::SetAppend: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstAB(OpCode::SET_APPEND, a, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -640,9 +653,9 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::DictAppend: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
-                        int c = ensureReg(node->dataInputs[2], inst.words, chunk, 126);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
+                        int c = ensureReg(node->dataInputs[2], inst, chunk, 126);
                         auto w = buildInstABC(OpCode::DICT_APPEND, a, b, c);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -678,32 +691,32 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::IterInit: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABC(OpCode::ITER_INIT, node->physicalReg, b, node->payload1);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::IterNext: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::ITER_NEXT, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::In: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstABC(OpCode::IN, node->physicalReg, b, c);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::Stringify: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::STRINGIFY, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::FormatString: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         int c = chunk.addConstant(node->dataInputs[1]->constVal);
                         auto w = buildInstABC(OpCode::FORMAT_STRING, node->physicalReg, b, c, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
@@ -717,8 +730,8 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::Method: case IROp::MethodPrivate: case IROp::MethodConst: case IROp::MethodPrivateConst: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         uint32_t nameIdx = chunk.addConstant(Value(node->name));
                         OpCode op;
                         if (node->payload1) {
@@ -734,27 +747,27 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::Inherit: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstAB(OpCode::INHERIT, a, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::WithTrait: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstAB(OpCode::WITH_TRAIT, a, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::FreezeClass: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstA(OpCode::FREEZE_CLASS, a);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::GetProperty: case IROp::GetPrivate: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
                         OpCode op = node->op == IROp::GetPrivate ? OpCode::GET_PRIVATE : OpCode::GET_PROP;
                         auto w = buildInstABC(op, node->physicalReg, b, icIdx, OpType::NORMAL, OpType::NORMAL);
@@ -762,15 +775,15 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::TryGetProperty: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
                         auto w = buildInstABC(OpCode::TRY_GET_PROP, node->physicalReg, b, icIdx, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::SetProperty: case IROp::SetPrivate: case IROp::DefinePrivate: case IROp::DefinePrivateConst: case IROp::DefineProp: case IROp::DefinePropConst: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         uint32_t icIdx = chunk.addInlineCache(chunk.addConstant(Value(node->name)));
                         OpCode op = OpCode::SET_PROP;
                         if (node->op == IROp::SetPrivate) op = OpCode::SET_PRIVATE;
@@ -783,7 +796,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::GetSuper: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         uint32_t nameIdx = chunk.addConstant(Value(node->name));
                         auto w = buildInstABC(OpCode::GET_SUPER, node->physicalReg, b, nameIdx, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
@@ -800,66 +813,66 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::Import: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABC(OpCode::IMPORT, node->physicalReg, b, node->payload1 ? 1 : 0);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::Include: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::INCLUDE, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::AssertParamType: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstABC(OpCode::ASSERT_PARAM_TYPE, a, node->payload1, node->payload2, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::AssertReturnType: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstA(OpCode::ASSERT_RETURN_TYPE, a);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::AssertType: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int b = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int b = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         uint32_t nameIdx = chunk.addConstant(Value(node->name));
                         auto w = buildInstABC(OpCode::ASSERT_TYPE, a, b, nameIdx, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::MatchType: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstABC(OpCode::MATCH_TYPE, node->physicalReg, b, c, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::IsSubset: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
-                        int c = ensureReg(node->dataInputs[1], inst.words, chunk, 125);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
+                        int c = ensureReg(node->dataInputs[1], inst, chunk, 125);
                         auto w = buildInstABC(OpCode::IS_SUBSET, node->physicalReg, b, c, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::MatchShape: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         uint32_t shapeIdx = chunk.addShapePattern(node->payload1, node->payload2, node->payload3, node->payload4, static_cast<uint8_t>(node->payload5));
                         auto w = buildInstABC(OpCode::MATCH_SHAPE, node->physicalReg, b, shapeIdx, OpType::NORMAL, OpType::NORMAL);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::MatchInit: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstAB(OpCode::MATCH_INIT, node->physicalReg, b);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
                     }
                     case IROp::Yield: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         int a = node->physicalReg;
                         if (a < 0) a = b;
                         OpCode op = OpCode::YIELD;
@@ -868,7 +881,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::Spawn: {
-                        int b = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int b = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         int a = node->physicalReg;
                         if (a < 0) a = b;
                         int labelIdx = 0;
@@ -884,23 +897,24 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                             int idx = chunk.addConstant(node->dataInputs[0]->constVal);
                             auto loadk = buildInstABx(OpCode::LOADK, 124, idx);
                             inst.words.insert(inst.words.end(), loadk.begin(), loadk.end());
+                            for (size_t wi = 0; wi < loadk.size(); ++wi) inst.wordLines.push_back(node->dataInputs[0]->line);
                             auto ret = buildInstA(OpCode::RETURN, 124);
                             inst.words.insert(inst.words.end(), ret.begin(), ret.end());
                         } else {
-                            int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                            int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                             auto ret = buildInstA(OpCode::RETURN, a);
                             inst.words.insert(inst.words.end(), ret.begin(), ret.end());
                         }
                         break;
                     }
                     case IROp::Throw: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto thr = buildInstA(OpCode::THROW, a);
                         inst.words.insert(inst.words.end(), thr.begin(), thr.end());
                         break;
                     }
                     case IROp::ThrowTyped: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         int typeIdx = chunk.addConstant(node->dataInputs[1]->constVal);
                         auto thr = buildInstABx(OpCode::THROW_TYPED, a, typeIdx);
                         inst.words.insert(inst.words.end(), thr.begin(), thr.end());
@@ -912,7 +926,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         break;
                     }
                     case IROp::Defer: {
-                        int a = ensureReg(node->dataInputs[0], inst.words, chunk, 124);
+                        int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
                         auto w = buildInstA(OpCode::DEFER, a);
                         inst.words.insert(inst.words.end(), w.begin(), w.end());
                         break;
@@ -942,9 +956,9 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     if (kind == 2 || (!kind && succ->controlNode->op == IROp::IfFalse)) falseBlock = succ;
                 }
                 EncodedInst dummy;
-                int condReg = ensureReg(cNode->dataInputs[0], dummy.words, chunk, 124);
+                int condReg = ensureReg(cNode->dataInputs[0], dummy, chunk, 124);
                 if (!dummy.words.empty()) insts.push_back(dummy);
-                
+
                 if (falseBlock == nextBb) {
                     EncodedInst jmpTrue;
                     jmpTrue.isJump = true;
@@ -969,7 +983,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     jmpFalse.jumpTarget = falseBlock;
                     jmpFalse.ownerBlock = bb;
                     insts.push_back(jmpFalse);
-                    
+
                     EncodedInst jmpTrue;
                     jmpTrue.isJump = true;
                     jmpTrue.jumpOp = OpCode::JMP;
@@ -986,7 +1000,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     else tryBlock = succ;
                 }
                 int errReg = catchBlock->controlNode->physicalReg;
-                
+
                 EncodedInst tryInst;
                 tryInst.isJump = true;
                 tryInst.jumpOp = OpCode::TRY_BEGIN;
@@ -995,7 +1009,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                 tryInst.jumpTarget = catchBlock;
                 tryInst.ownerBlock = bb;
                 insts.push_back(tryInst);
-                
+
                 if (tryBlock != nextBb) {
                     EncodedInst jmpInst;
                     jmpInst.isJump = true;
@@ -1144,7 +1158,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                 while (targetIdx < static_cast<int>(insts.size())) {
                     if (visited.count(targetIdx)) break;
                     visited.insert(targetIdx);
-                    
+
                     int nextIdx = targetIdx;
                     while (nextIdx < static_cast<int>(insts.size()) && insts[nextIdx].words.empty() && !insts[nextIdx].isJump) {
                         nextIdx++;
@@ -1255,15 +1269,17 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
     int lastLine = 0;
     for (const auto& inst : insts) {
         if (inst.node && inst.node->line > 0) lastLine = inst.node->line;
-        for (uint32_t word : inst.words) {
-            chunk.write(word, lastLine);
+        for (size_t i = 0; i < inst.words.size(); ++i) {
+            int line = (i < inst.wordLines.size() && inst.wordLines[i] > 0)
+                ? inst.wordLines[i] : lastLine;
+            chunk.write(inst.words[i], line);
         }
     }
-    
+
     // Return the total number of registers used (localCount)
     int absoluteMaxReg = dynamicSpillBase;
     for (const auto& inst : insts) {
-        if (inst.node && (inst.node->op == IROp::Call || inst.node->op == IROp::TailCall || 
+        if (inst.node && (inst.node->op == IROp::Call || inst.node->op == IROp::TailCall ||
                           inst.node->op == IROp::Invoke || inst.node->op == IROp::TailInvoke ||
                           inst.node->op == IROp::InvokePrivate || inst.node->op == IROp::TailInvokePrivate ||
                           inst.node->op == IROp::InvokeFallback || inst.node->op == IROp::TailInvokeFallback ||

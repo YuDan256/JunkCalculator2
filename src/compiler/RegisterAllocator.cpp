@@ -142,6 +142,9 @@ void RegisterAllocator::allocate(IRGraph* graph) {
 
             BasicBlock* predBB = nodeToBB[predOwner];
             IRNode* moveNode = graph->createNode(IROp::Move);
+            // 常量入边用常量自身的首次定义行；非常量入边保留 Move 创建时
+            // 的控制流行（回边通常是循环体末行），避免把回边 move 错标成初值行。
+            if (src->op == IROp::Constant && src->line > 0) moveNode->line = src->line;
             moveNode->virtualReg = phi->virtualReg;
             moveNode->addData(src);
             moveNode->setControl(predC);

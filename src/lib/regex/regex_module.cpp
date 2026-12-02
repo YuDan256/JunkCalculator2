@@ -29,7 +29,7 @@ static uint32_t decodeUTF8(const std::string& str, size_t& pos) {
     else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; bytes = 2; }
     else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; bytes = 3; }
     else { pos++; return c; }
-    
+
     pos++;
     for (int i = 0; i < bytes; ++i) {
         if (pos >= str.length()) break;
@@ -50,7 +50,7 @@ struct CharClass {
     std::vector<uint32_t> chars;
     std::vector<std::pair<uint32_t, uint32_t>> ranges;
     std::vector<char> shorthands;
-    
+
     bool match(uint32_t cp) const {
         bool found = false;
         for (uint32_t c : chars) {
@@ -96,7 +96,7 @@ struct ASTNode {
     bool neg = false;
     std::vector<std::shared_ptr<ASTNode>> inner_list;
     std::shared_ptr<ASTNode> a, b, inner;
-    
+
     struct ClassSpec {
         std::string t;
         uint32_t v = 0;
@@ -141,17 +141,17 @@ public:
             auto right = alt();
             auto node = std::make_shared<ASTNode>();
             node->type = "alt";
-            
+
             auto leftNode = std::make_shared<ASTNode>();
             leftNode->type = "group";
             leftNode->inner_list = left;
             leftNode->idx = -1;
-            
+
             auto rightNode = std::make_shared<ASTNode>();
             rightNode->type = "group";
             rightNode->inner_list = right;
             rightNode->idx = -1;
-            
+
             node->a = leftNode;
             node->b = rightNode;
             return {node};
@@ -198,14 +198,14 @@ public:
                 nx();
                 std::string min_str = "";
                 while (ok() && isdigit(pk())) { min_str += (char)nx(); }
-                
+
                 bool has_comma = false;
                 std::string max_str = "";
                 if (ok() && pk() == ',') {
                     has_comma = true; nx();
                     while (ok() && isdigit(pk())) { max_str += (char)nx(); }
                 }
-                
+
                 if (ok() && pk() == '}') {
                     nx();
                     int min_val = min_str.length() > 0 ? std::stoi(min_str) : 0;
@@ -312,13 +312,13 @@ public:
         auto node = std::make_shared<ASTNode>();
         node->type = "class";
         node->neg = neg;
-        
+
         if (ok() && pk() == ']') {
             ASTNode::ClassSpec sp; sp.t = "c"; sp.v = ']';
             node->specs.push_back(sp);
             nx();
         }
-        
+
         while (ok() && pk() != ']') {
             uint32_t c = nx();
             if (c == '\\' && ok()) {
@@ -515,13 +515,13 @@ public:
         Parser p(pat);
         auto ast = p.parse();
         groupCount = p.gc;
-        
+
         BytecodeCompiler c;
         c.emit(Opcode::SAVE, 0);
         for (auto& n : ast) c.compile(n);
         c.emit(Opcode::SAVE, 1);
         c.emit(Opcode::MATCH);
-        
+
         insts = std::move(c.insts);
         classes = std::move(c.classes);
         hasBackref = c.hasBackref;
@@ -548,25 +548,25 @@ public:
 
     bool execute(const std::string& text, size_t startSp, std::vector<size_t>& outCaps) {
         std::vector<ThreadState> stack;
-        
+
         ThreadState current;
         current.pc = 0;
         current.sp = startSp;
         current.caps.assign((groupCount + 1) * 2, (size_t)-1);
-        
+
         size_t textLen = text.length();
-        
+
         if (!hasBackref) {
             const size_t need = insts.size() * (textLen + 1);
             if (seenTable.size() < need) { seenTable.assign(need, 0u); seenGen = 0u; }
             if (++seenGen == 0u) { std::fill(seenTable.begin(), seenTable.end(), 0u); seenGen = 1u; }
         }
-        
+
         int stepCount = 0;
 
         while (true) {
             if (current.pc >= insts.size()) goto backtrack;
-            
+
             if (!hasBackref) {
                 size_t vIdx = current.pc * (textLen + 1) + current.sp;
                 if (seenTable[vIdx] == seenGen) goto backtrack;
@@ -577,7 +577,7 @@ public:
                     throwRegexError("Catastrophic backtracking detected (step limit exceeded).");
                 }
             }
-            
+
             {
                 const Instruction& inst = insts[current.pc];
                 switch (inst.op) {
@@ -665,7 +665,7 @@ public:
                 }
             }
             continue;
-            
+
         backtrack:
             if (stack.empty()) return false;
             current = stack.back();
@@ -717,7 +717,7 @@ jc2::Value make_rematch(const std::string& text, const std::vector<size_t>& caps
             groups.push_back(jc2::Value(""));
         }
     }
-    
+
     jc2::Instance inst(*g_reMatchClass);
     inst.set("matched", jc2::Value(matched));
     inst.set("start", jc2::Value((int32_t)start));
@@ -839,7 +839,7 @@ JC2_ValueHandle regex_subst(JC2_VMContext, int, JC2_ValueHandle* argv, void*) {
             size_t start = caps[0];
             size_t end = caps[1];
             std::string matched = text.substr(start, end - start);
-            
+
             std::string r = "";
             size_t j = 0;
             while (j < repl.length()) {
@@ -1010,7 +1010,7 @@ JC2_ValueHandle global_subst(JC2_VMContext, int, JC2_ValueHandle* argv, void*) {
             size_t start = caps[0];
             size_t end = caps[1];
             std::string matched = text.substr(start, end - start);
-            
+
             std::string r = "";
             size_t j = 0;
             while (j < repl.length()) {
@@ -1050,7 +1050,7 @@ JC2_ValueHandle global_subst(JC2_VMContext, int, JC2_ValueHandle* argv, void*) {
 
 int jc2_init(jc2::Module& mod) {
     g_reMatchClass = new jc2::Class("ReMatch");
-    g_reMatchClass->bind_method("__str__", rematch_str, 0, 0);
+    g_reMatchClass->bind_method("__str__", rematch_str, 0);
     mod.register_value("ReMatch", *g_reMatchClass);
 
     // 注册 regex.RegexError
@@ -1061,25 +1061,25 @@ int jc2_init(jc2::Module& mod) {
 
     g_regexClass = new jc2::Class("Regex");
     g_regexClass->set_allocator(regex_init);
-    g_regexClass->bind_method("search", regex_search, 1, 1, {"text"});
-    g_regexClass->bind_method("match", regex_match, 1, 1, {"text"});
-    g_regexClass->bind_method("test", regex_test, 1, 1, {"text"});
-    g_regexClass->bind_method("findall", regex_findall, 1, 1, {"text"});
-    g_regexClass->bind_method("split", regex_split, 1, 1, {"text"});
-    g_regexClass->bind_method("subst", regex_subst, 2, 2, {"text", "repl"});
-    g_regexClass->bind_method("__str__", regex_str, 0, 0);
-    g_regexClass->bind_method("__call__", regex_search, 1, 1, {"text"});
+    g_regexClass->bind_method("search", regex_search, 1, {"text"});
+    g_regexClass->bind_method("match", regex_match, 1, {"text"});
+    g_regexClass->bind_method("test", regex_test, 1, {"text"});
+    g_regexClass->bind_method("findall", regex_findall, 1, {"text"});
+    g_regexClass->bind_method("split", regex_split, 1, {"text"});
+    g_regexClass->bind_method("subst", regex_subst, 2, {"text", "repl"});
+    g_regexClass->bind_method("__str__", regex_str, 0);
+    g_regexClass->bind_method("__call__", regex_search, 1, {"text"});
     mod.register_value("Regex", *g_regexClass);
 
-    mod.register_function("getcontext", global_getcontext, 0, 0);
-    mod.register_function("setcontext", global_setcontext, 1, 1, {"steps"});
-    mod.register_function("compile", global_compile, 1, 1, {"pat"});
-    mod.register_function("test", global_test, 2, 2, {"pat", "text"});
-    mod.register_function("match", global_match, 2, 2, {"pat", "text"});
-    mod.register_function("search", global_search, 2, 2, {"pat", "text"});
-    mod.register_function("findall", global_findall, 2, 2, {"pat", "text"});
-    mod.register_function("split", global_split, 2, 2, {"pat", "text"});
-    mod.register_function("subst", global_subst, 3, 3, {"pat", "text", "repl"});
+    mod.register_function("getcontext", global_getcontext, 0);
+    mod.register_function("setcontext", global_setcontext, 1, {"steps"});
+    mod.register_function("compile", global_compile, 1, {"pat"});
+    mod.register_function("test", global_test, 2, {"pat", "text"});
+    mod.register_function("match", global_match, 2, {"pat", "text"});
+    mod.register_function("search", global_search, 2, {"pat", "text"});
+    mod.register_function("findall", global_findall, 2, {"pat", "text"});
+    mod.register_function("split", global_split, 2, {"pat", "text"});
+    mod.register_function("subst", global_subst, 3, {"pat", "text", "repl"});
 
     mod.register_help("regex",
         "═══ Regular Expressions (Native Module) ═══\n\n"

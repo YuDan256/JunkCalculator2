@@ -345,12 +345,12 @@ void write_memory(uint8_t* ptr, const FFITypeDesc& t, const Value& v) {
 // Windows x64 通用调用蹦床 (JIT 机器码)
 const uint8_t win64_trampoline_code[] = {
     0x55, 0x48, 0x89, 0xE5, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55,
-    0x49, 0x89, 0xCC, 0x4D, 0x89, 0xCD, 
+    0x49, 0x89, 0xCC, 0x4D, 0x89, 0xCD,
     // Stack probe loop to safely allocate > 4KB
-    0x48, 0x89, 0xD0, 0x49, 0x89, 0xC3, 0x49, 0x81, 0xFB, 0x00, 
-    0x10, 0x00, 0x00, 0x7C, 0x14, 0x48, 0x81, 0xEC, 0x00, 0x10, 
-    0x00, 0x00, 0xC6, 0x04, 0x24, 0x00, 0x49, 0x81, 0xEB, 0x00, 
-    0x10, 0x00, 0x00, 0xEB, 0xE3, 0x4C, 0x29, 0xDC, 
+    0x48, 0x89, 0xD0, 0x49, 0x89, 0xC3, 0x49, 0x81, 0xFB, 0x00,
+    0x10, 0x00, 0x00, 0x7C, 0x14, 0x48, 0x81, 0xEC, 0x00, 0x10,
+    0x00, 0x00, 0xC6, 0x04, 0x24, 0x00, 0x49, 0x81, 0xEB, 0x00,
+    0x10, 0x00, 0x00, 0xEB, 0xE3, 0x4C, 0x29, 0xDC,
     // End stack probe
     0x48, 0x89, 0xD1, 0x48, 0xC1, 0xE9, 0x03, 0x4C,
     0x89, 0xC6, 0x48, 0x89, 0xE7, 0xF3, 0x48, 0xA5, 0x48, 0x8B,
@@ -416,7 +416,7 @@ public:
             uint64_t val64 = 0;
             FFIType current_type;
             FFITypeDesc current_desc;
-            
+
             if (i < types.size()) {
                 current_desc = types[i];
                 current_type = current_desc.type;
@@ -596,7 +596,7 @@ public:
             uint64_t val64 = 0;
             FFIType current_type;
             FFITypeDesc current_desc;
-            
+
             if (i < types.size()) {
                 current_desc = types[i];
                 current_type = current_desc.type;
@@ -613,7 +613,7 @@ public:
             }
 
             bool is_float = (current_type == FFIType::F32 || current_type == FFIType::F64);
-            
+
             if (current_type == FFIType::STRUCT) {
                 StructInstanceData* sdata = args[i].get_native_data<StructInstanceData>();
                 if (!sdata || sdata->layout != current_desc.layout) throwFfiError("Struct type mismatch.");
@@ -781,7 +781,7 @@ extern "C" void generic_callback_handler(CallbackData* data, uint64_t* gpr_space
         for (size_t i = 0; i < arg_count; ++i) {
             uint64_t raw_val = 0;
             const auto& t = data->arg_types[i];
-            
+
 #ifdef _WIN32
             if (i < 4) {
                 if (t.type == FFIType::F32 || t.type == FFIType::F64) {
@@ -999,7 +999,7 @@ JC2_ValueHandle ffi_read_memory(JC2_VMContext ctx, int argc, JC2_ValueHandle* ar
     if (addressRc == 1) addr = reinterpret_cast<uint64_t>(addressLease.views.back().data);
     else if (addressRc < 0) throwFfiError("Failed to acquire buffer view.");
     else addr = std::stoull(addressValue.to_string());
-    
+
     FFITypeDesc t;
     try {
         t = parseType(Value(argv[1]));
@@ -1021,7 +1021,7 @@ JC2_ValueHandle ffi_write_memory(JC2_VMContext ctx, int argc, JC2_ValueHandle* a
     if (addressRc == 1) addr = reinterpret_cast<uint64_t>(addressLease.views.back().data);
     else if (addressRc < 0) throwFfiError("Failed to acquire buffer view.");
     else addr = std::stoull(addressValue.to_string());
-    
+
     FFITypeDesc t;
     try {
         t = parseType(Value(argv[1]));
@@ -1037,19 +1037,19 @@ JC2_ValueHandle callback_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle* arg
     if (argc < 2) {
         throwFfiError("ffi.Callback requires func, ret_type, and [arg_types...].");
     }
-    
+
     Value func(argv[0]);
     if (!func.is_function()) {
         throwFfiError("First argument must be a function.");
     }
-    
+
     FFITypeDesc ret_type;
     try {
         ret_type = parseType(Value(argv[1]));
     } catch (...) {
         throw;
     }
-    
+
     std::vector<FFITypeDesc> arg_types;
     for (int i = 2; i < argc; ++i) {
         try {
@@ -1062,14 +1062,14 @@ JC2_ValueHandle callback_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle* arg
             throw;
         }
     }
-    
+
     void* thunk = g_execPool->allocate();
-    
+
     CallbackData* data = new CallbackData{func, ret_type, arg_types, thunk};
-    
+
     uint64_t data_ptr = reinterpret_cast<uint64_t>(data);
     uint64_t handler_ptr = reinterpret_cast<uint64_t>(&generic_callback_handler);
-    
+
 #ifdef _WIN32
     std::memcpy(thunk, win64_callback_thunk_template, sizeof(win64_callback_thunk_template));
     std::memcpy(static_cast<uint8_t*>(thunk) + 49, &data_ptr, 8);
@@ -1079,10 +1079,10 @@ JC2_ValueHandle callback_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle* arg
     std::memcpy(static_cast<uint8_t*>(thunk) + 88, &data_ptr, 8);
     std::memcpy(static_cast<uint8_t*>(thunk) + 119, &handler_ptr, 8);
 #endif
-    
+
     Instance inst(*g_callbackClass);
     inst.set("func", func); // Prevent GC of the closure
-    
+
     inst.set_native_data(data, [](void* ptr) {
         CallbackData* d = static_cast<CallbackData*>(ptr);
         g_execPool->deallocate(d->thunk_memory);
@@ -1099,7 +1099,7 @@ JC2_ValueHandle struct_layout_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle
     }
     Dict d(argv[0]);
     StructLayoutData* layout = new StructLayoutData();
-    
+
     List keys = d.keys();
     for (size_t i = 0; i < keys.size(); ++i) {
         Value k = keys.get(i);
@@ -1119,7 +1119,7 @@ JC2_ValueHandle struct_layout_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle
     if (layout->align > 0) {
         layout->size = (layout->size + layout->align - 1) & ~(layout->align - 1);
     }
-    
+
     Instance inst(*g_structLayoutClass);
     inst.set_native_data(layout, [](void* ptr) { delete static_cast<StructLayoutData*>(ptr); });
     inst.freeze();
@@ -1312,7 +1312,7 @@ JC2_ValueHandle lib_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, vo
     if (!handle) {
         throwFfiError("Failed to load library '" + path + "'.");
     }
-    
+
     Instance inst(*g_libClass);
     LibraryData* data = new LibraryData{handle};
     inst.set_native_data(data, [](void* ptr) {
@@ -1320,7 +1320,7 @@ JC2_ValueHandle lib_alloc(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, vo
         if (d->handle) FREE_LIB(d->handle);
         delete d;
     });
-    
+
     inst.freeze();
     return inst.get_handle();
 }
@@ -1334,21 +1334,21 @@ JC2_ValueHandle lib_bind(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, voi
     if (!data || !data->handle) {
         throwFfiError("Invalid library handle.");
     }
-    
+
     // ★ 统一调用约定：argv = [self, func_name, ret_type, rest_list(arg_types)]
     std::string func_name = Value(argv[1]).as_string();
     void* func_ptr = (void*)GET_PROC(data->handle, func_name.c_str());
     if (!func_ptr) {
         throwFfiError("Function '" + func_name + "' not found.");
     }
-    
+
     FFITypeDesc ret_type;
     try {
         ret_type = parseType(Value(argv[2]));
     } catch (...) {
         throw;
     }
-    
+
     std::vector<FFITypeDesc> arg_types;
     bool is_variadic = false;
     List arg_list(argv[3]);
@@ -1367,13 +1367,13 @@ JC2_ValueHandle lib_bind(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, voi
             throw;
         }
     }
-    
+
     Instance func_inst(*g_funcClass);
     FunctionData* fdata = new FunctionData{func_ptr, ret_type, arg_types, is_variadic};
     func_inst.set_native_data(fdata, [](void* ptr) {
         delete static_cast<FunctionData*>(ptr);
     });
-    
+
     func_inst.freeze();
     return func_inst.get_handle();
 }
@@ -1387,7 +1387,7 @@ JC2_ValueHandle func_call(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, vo
     if (!data || !data->func_ptr) {
         throwFfiError("Invalid function handle.");
     }
-    
+
     // ★ 统一调用约定：argv = [self, rest_list(call_args)]
     List arg_list(argv[1]);
     size_t provided_args = arg_list.size();
@@ -1400,12 +1400,12 @@ JC2_ValueHandle func_call(JC2_VMContext ctx, int argc, JC2_ValueHandle* argv, vo
             throwFfiError("Argument count mismatch. Expected " + std::to_string(data->arg_types.size()) + ", got " + std::to_string(provided_args) + ".");
         }
     }
-    
+
     std::vector<Value> call_args;
     for (size_t i = 0; i < arg_list.size(); ++i) {
         call_args.push_back(arg_list.get(i));
     }
-    
+
     try {
         Value result = g_abiHandler->invoke(data->func_ptr, call_args, data->arg_types, data->ret_type);
         return result.get_handle();
@@ -1424,7 +1424,7 @@ int jc2_init(jc2::Module& mod) {
     g_abiHandler = std::make_unique<SysV64ABIHandler>();
 #endif
     g_execPool = std::make_unique<ExecutableMemoryPool>();
-    
+
     g_libClass = std::make_unique<Class>("FFILibrary");
     g_funcClass = std::make_unique<Class>("FFIFunction");
     g_structLayoutClass = std::make_unique<Class>("StructLayout");
@@ -1432,27 +1432,27 @@ int jc2_init(jc2::Module& mod) {
     g_structInstClass->set_buffer_provider(ffi_struct_acquire_view);
     g_arrayViewClass = std::make_unique<Class>("FFIArrayView");
     g_callbackClass = std::make_unique<Class>("Callback");
-    
+
     g_libClass->set_allocator(lib_alloc);
-    g_libClass->bind_method("bind", lib_bind, 2, 16777215, {"func_name", "ret_type"}, "arg_types");
-    
-    g_funcClass->bind_method("__call__", func_call, 0, 16777215, {}, "_");
+    g_libClass->bind_method("bind", lib_bind, 2, {"func_name", "ret_type"}, "arg_types");
+
+    g_funcClass->bind_method("__call__", func_call, 0, {}, "_");
 
     g_structLayoutClass->set_allocator(struct_layout_alloc);
-    g_structLayoutClass->bind_method("__call__", struct_layout_call, 0, 0);
+    g_structLayoutClass->bind_method("__call__", struct_layout_call, 0);
 
-    g_structInstClass->bind_method("__getattr__", struct_inst_getattr, 1, 1, {"key"});
-    g_structInstClass->bind_method("__setattr__", struct_inst_setattr, 2, 2, {"key", "val"});
-    g_structInstClass->bind_method("__str__", struct_inst_str, 0, 0);
-    
-    g_arrayViewClass->bind_method("__getitem__", array_view_getitem, 1, 16777215, {}, "_");
-    g_arrayViewClass->bind_method("__setitem__", array_view_setitem, 2, 16777215, {}, "_");
-    g_arrayViewClass->bind_method("__len__", array_view_len, 0, 0);
-    g_arrayViewClass->bind_method("__str__", array_view_str, 0, 0);
+    g_structInstClass->bind_method("__getattr__", struct_inst_getattr, 1, {"key"});
+    g_structInstClass->bind_method("__setattr__", struct_inst_setattr, 2, {"key", "val"});
+    g_structInstClass->bind_method("__str__", struct_inst_str, 0);
+
+    g_arrayViewClass->bind_method("__getitem__", array_view_getitem, 1, {}, "_");
+    g_arrayViewClass->bind_method("__setitem__", array_view_setitem, 2, {}, "_");
+    g_arrayViewClass->bind_method("__len__", array_view_len, 0);
+    g_arrayViewClass->bind_method("__str__", array_view_str, 0);
 
     g_callbackClass->set_allocator(callback_alloc);
     g_callbackClass->set_buffer_provider(ffi_callback_acquire_view);
-    
+
     mod.register_value("FFILibrary", *g_libClass);
     mod.register_value("FFIFunction", *g_funcClass);
     mod.register_value("Struct", *g_structLayoutClass);
@@ -1463,11 +1463,11 @@ int jc2_init(jc2::Module& mod) {
     Value exceptionCls = get_global("Exception");
     g_ffiErrorClass->set_parent(Class(exceptionCls.get_handle()));
     mod.register_value("FFIError", *g_ffiErrorClass);
-    
-    mod.register_function("readMemory", ffi_read_memory, 2, 2, {"address", "type"});
-    mod.register_function("writeMemory", ffi_write_memory, 3, 3, {"address", "type", "value"});
-    
-    mod.register_help("ffi", 
+
+    mod.register_function("readMemory", ffi_read_memory, 2, {"address", "type"});
+    mod.register_function("writeMemory", ffi_write_memory, 3, {"address", "type", "value"});
+
+    mod.register_help("ffi",
         "═══ Zero-Dependency Foreign Function Interface (FFI) ═══\n\n"
         "  Requires: import \"ffi\"\n\n"
         "  The FFI module allows JC2 to dynamically load native C/C++ dynamic\n"
@@ -1549,18 +1549,15 @@ int jc2_init(jc2::Module& mod) {
         "    buf.seek(0)\n"
         "    print(buf.readU8())      // -> 255"
     );
-    
+
     mod.register_function_help("ffi.FFILibrary", "ffi.FFILibrary(path)", "Loads a native dynamic library (.dll) into memory.", "lib = ffi.FFILibrary(\"msvcrt.dll\")");
     mod.register_function_help("FFILibrary.bind", "lib.bind(func_name, ret_type, [arg_types...])", "Binds a C function from the loaded library with the specified return type and argument types.", "puts = lib.bind(\"puts\", \"i32\", \"string\")");
     mod.register_function_help("ffi.Struct", "ffi.Struct(layout_dict)", "Defines a C-compatible struct layout with automatic memory alignment and padding.", "Point = ffi.Struct(%{x: \"i32\", y: \"i32\"})\np = Point()");
     mod.register_function_help("ffi.Callback", "ffi.Callback(func, ret_type, [arg_types...])", "Wraps a JC2 function into a C-compatible function pointer.", "cb = ffi.Callback(my_func, \"i32\", \"i32\", \"i32\")");
     mod.register_function_help("ffi.readMemory", "ffi.readMemory(address, type)", "Reads a value of the specified FFI type from a raw memory address.", "val = ffi.readMemory(ptr, \"i32\")");
     mod.register_function_help("ffi.writeMemory", "ffi.writeMemory(address, type, value)", "Writes a value of the specified FFI type to a raw memory address.", "ffi.writeMemory(ptr, \"i32\", 42)");
-    
+
     return 0;
 }
 
 JC2_EXTENSION_INIT
-
-
-

@@ -18,7 +18,7 @@ namespace jcsym {
     }
 
     static void cb_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const char* name, JC2_NativeFunc,
-        int min_arity, int max_arity, const char** param_names, int param_count,
+        int required_count, const char** param_names, int param_count,
         const char* rest_name, const char** kwarg_names, int kwarg_count,
         const char* kwargs_name, int, void*) {
         auto it = g_collected.handleToClass.find(class_handle);
@@ -27,8 +27,8 @@ namespace jcsym {
             if (c.name != it->second) continue;
             Func f;
             f.name = name;
-            f.minArity = min_arity;
-            f.maxArity = max_arity;
+            f.minArity = required_count;
+            f.maxArity = param_count > 0 ? param_count : -1;
             for (int i = 0; i < param_count; ++i) if (param_names[i]) f.params.push_back(param_names[i]);
             if (rest_name) f.restName = rest_name;
             for (int i = 0; i < kwarg_count; ++i) if (kwarg_names[i]) f.kwargNames.push_back(kwarg_names[i]);
@@ -39,13 +39,13 @@ namespace jcsym {
     }
 
     static void cb_register_function(JC2_VMContext, JC2_ModuleHandle, const char* name, JC2_NativeFunc,
-        int min_arity, int max_arity, const char** param_names, int param_count,
+        int required_count, const char** param_names, int param_count,
         const char* rest_name, const char** kwarg_names, int kwarg_count,
         const char* kwargs_name, int, const char* return_type, void*) {
         Func f;
         f.name = name;
-        f.minArity = min_arity;
-        f.maxArity = max_arity;
+        f.minArity = required_count;
+        f.maxArity = param_count > 0 ? param_count : -1;
         for (int i = 0; i < param_count; ++i) if (param_names[i]) f.params.push_back(param_names[i]);
         if (rest_name) f.restName = rest_name;
         for (int i = 0; i < kwarg_count; ++i) if (kwarg_names[i]) f.kwargNames.push_back(kwarg_names[i]);
@@ -346,4 +346,3 @@ namespace jcsym {
     }
 
 } // namespace jcsym
-

@@ -126,7 +126,7 @@ JC2_ValueHandle create_image(JC2_VMContext, int argc, JC2_ValueHandle* argv, voi
     int h = Value(argv[1]).as_int();
     if (w <= 0 || h <= 0) throw_error(jc2::ErrorType::RuntimeError, "Dimensions must be positive.");
     jc::Color bg = (argc >= 3) ? parseColor(Value(argv[2])) : jc::Color{255, 255, 255};
-    
+
     Instance inst(*g_imageClass);
     inst.set_native_data(new jc::Image(w, h, bg), [](void* ptr) {
         delete static_cast<jc::Image*>(ptr);
@@ -139,7 +139,7 @@ JC2_ValueHandle create_image(JC2_VMContext, int argc, JC2_ValueHandle* argv, voi
 }
 
 int jc2_init(Module& mod) {
-    mod.register_help("image", 
+    mod.register_help("image",
         "═══ Image Processing — Native Module ═══\n"
         "\n"
         "  Requires: import image\n"
@@ -202,26 +202,26 @@ int jc2_init(Module& mod) {
 
     g_imageClass = new Class("Image");
     mod.register_value("Image", *g_imageClass);
-    
-    g_imageClass->bind_method("width", img_width, 0, 0);
-    g_imageClass->bind_method("height", img_height, 0, 0);
-    g_imageClass->bind_method("__str__", img_str, 0, 0);
-    g_imageClass->bind_method("setPixel", img_setPixel, 3, 3, {"x", "y", "color"});
-    g_imageClass->bind_method("getPixel", img_getPixel, 2, 2, {"x", "y"});
-    g_imageClass->bind_method("clear", img_clear, 1, 1, {"color"});
-    g_imageClass->bind_method("line", img_line, 5, 6, {"x0", "y0", "x1", "y1", "color", "thick"});
-    g_imageClass->bind_method("rect", img_rect, 5, 6, {"x", "y", "w", "h", "color", "thick"});
-    g_imageClass->bind_method("fillRect", img_fillRect, 5, 5, {"x", "y", "w", "h", "color"});
-    g_imageClass->bind_method("circle", img_circle, 4, 5, {"cx", "cy", "radius", "color", "thick"});
-    g_imageClass->bind_method("fillCircle", img_fillCircle, 4, 4, {"cx", "cy", "radius", "color"});
-    g_imageClass->bind_method("text", img_text, 4, 5, {"txt", "x", "y", "color", "scale"});
-    g_imageClass->bind_method("axes", img_axes, 4, 5, {"xMin", "xMax", "yMin", "yMax", "color"});
-    g_imageClass->bind_method("save", img_save, 1, 1, {"path"});
+
+    g_imageClass->bind_method("width", img_width, 0);
+    g_imageClass->bind_method("height", img_height, 0);
+    g_imageClass->bind_method("__str__", img_str, 0);
+    g_imageClass->bind_method("setPixel", img_setPixel, 3, {"x", "y", "color"});
+    g_imageClass->bind_method("getPixel", img_getPixel, 2, {"x", "y"});
+    g_imageClass->bind_method("clear", img_clear, 1, {"color"});
+    g_imageClass->bind_method("line", img_line, 5, {"x0", "y0", "x1", "y1", "color", "thick"});
+    g_imageClass->bind_method("rect", img_rect, 5, {"x", "y", "w", "h", "color", "thick"});
+    g_imageClass->bind_method("fillRect", img_fillRect, 5, {"x", "y", "w", "h", "color"});
+    g_imageClass->bind_method("circle", img_circle, 4, {"cx", "cy", "radius", "color", "thick"});
+    g_imageClass->bind_method("fillCircle", img_fillCircle, 4, {"cx", "cy", "radius", "color"});
+    g_imageClass->bind_method("text", img_text, 4, {"txt", "x", "y", "color", "scale"});
+    g_imageClass->bind_method("axes", img_axes, 4, {"xMin", "xMax", "yMin", "yMax", "color"});
+    g_imageClass->bind_method("save", img_save, 1, {"path"});
 
     g_imageClass->set_allocator(create_image);
 
-    mod.register_function("img", create_image, 2, 3, {"width", "height", "bg_color"}, "", {}, "", 0, "Image");
-    g_imageClass->bind_method("plot", img_plot, 6, 7, {"f", "xMin", "xMax", "yMin", "yMax", "color", "thick"});
+    mod.register_function("img", create_image, 2, {"width", "height", "bg_color"}, "", {}, "", 0, "Image");
+    g_imageClass->bind_method("plot", img_plot, 6, {"f", "xMin", "xMax", "yMin", "yMax", "color", "thick"});
 
     mod.register_function_help("image.Image", "image.Image(width, height, [bg_color])", "Allocates a new image surface in RAM. Colors can be hex strings (e.g., \"#FF0000\") or names (e.g., \"red\").", "im = image.Image(800, 600, \"black\")");
     mod.register_function_help("image.img", "image.img(width, height, [bg_color])", "Legacy alias for image.Image.", "im = image.img(800, 600, \"black\")");

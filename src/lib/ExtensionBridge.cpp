@@ -159,7 +159,7 @@ static JC2_ValueHandle host_make_instance(JC2_VMContext, JC2_ValueHandle class_h
     return protect(Value(inst));
 }
 
-static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const char* name, JC2_NativeFunc fn, int min_arity, int max_arity, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, void* user_data) {
+static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const char* name, JC2_NativeFunc fn, int required_count, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, void* user_data) {
     Value clsVal = from_handle(class_handle);
     if (!clsVal.isClass()) JC2_THROW(TypeError, "bind_method expects a Class handle.");
     ObjClass* cls = static_cast<ObjClass*>(clsVal.asObj());
@@ -195,15 +195,16 @@ static void host_bind_method(JC2_VMContext, JC2_ValueHandle class_handle, const 
             closure->paramNames.push_back(param_names[i]);
             closure->isRef.push_back(false);
         }
-        for (int i = min_arity; i < param_count; ++i) {
+        for (int i = required_count; i < param_count; ++i) {
             closure->defaultValues.push_back(Value::none());
         }
     } else if (!hasRest) {
+        int max_arity = param_count > 0 ? param_count : required_count;
         for (int i = 0; i < max_arity; ++i) {
             closure->paramNames.push_back("_" + std::to_string(i));
             closure->isRef.push_back(false);
         }
-        for (int i = min_arity; i < max_arity; ++i) {
+        for (int i = required_count; i < max_arity; ++i) {
             closure->defaultValues.push_back(Value::none());
         }
     }
@@ -242,7 +243,7 @@ static void host_register_function_help(JC2_VMContext, const char* name, const c
     jc::HelpRouter::addFunctionHelp(name, signature, desc, example);
 }
 
-static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const char* name, JC2_NativeFunc fn, int min_arity, int max_arity, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, const char* return_type, void* user_data) {
+static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const char* name, JC2_NativeFunc fn, int required_count, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, const char* return_type, void* user_data) {
     (void)return_type;  // 返回类型仅供 LSP 离线收集，运行时类型检查用不到
     ModuleLoadContext* mctx = static_cast<ModuleLoadContext*>(mod);
 
@@ -266,7 +267,8 @@ static void host_register_function(JC2_VMContext, JC2_ModuleHandle mod, const ch
 
     std::set<int> aritySet;
     if (!rest_name || !rest_name[0]) {
-        for (int i = min_arity; i <= max_arity; ++i) {
+        int max_arity = param_count > 0 ? param_count : required_count;
+        for (int i = required_count; i <= max_arity; ++i) {
             aritySet.insert(i);
         }
     }

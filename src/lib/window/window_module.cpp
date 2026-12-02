@@ -204,17 +204,17 @@ public:
     void show(const jc::Image* img) {
         if (!running || !hwnd || !img) return;
         const auto& src = img->getRawPixels();
-        
+
         // 严格使用图像自身的尺寸，防止越界
         int imgW = img->width();
         int imgH = img->height();
         int copyW = std::min(width, imgW);
         int copyH = std::min(height, imgH);
-        
+
         int rowBytes = width * 3;
         int rowPad = (4 - rowBytes % 4) % 4;
         int stride = rowBytes + rowPad;
-        
+
         {
             std::lock_guard<std::mutex> lock(bufMutex);
             if (displayBuffer.size() < stride * height) {
@@ -224,7 +224,7 @@ public:
                 for (int x = 0; x < copyW; ++x) {
                     int srcIdx = (y * imgW + x) * 3;
                     int dstIdx = y * stride + x * 3;
-                    
+
                     // 确保不会越界读取 src
                     if (srcIdx + 2 < src.size()) {
                         displayBuffer[dstIdx] = src[srcIdx + 2];     // B
@@ -396,13 +396,13 @@ int jc2_init(jc2::Module& mod) {
     mod.register_value("Window", *g_windowClass);
 
     g_windowClass->set_allocator(win_allocator);
-    g_windowClass->bind_method("isOpen", win_isOpen, 0, 0);
-    g_windowClass->bind_method("pollEvent", win_pollEvent, 0, 0);
-    g_windowClass->bind_method("isKeyDown", win_isKeyDown, 1, 1, {"key"});
-    g_windowClass->bind_method("show", win_show, 1, 1, {"img"});
-    g_windowClass->bind_method("setImeEnabled", win_setImeEnabled, 1, 1, {"enable"});
-    g_windowClass->bind_method("showCursor", win_showCursor, 1, 1, {"show"});
-    g_windowClass->bind_method("setCursorPos", win_setCursorPos, 2, 2, {"x", "y"});
+    g_windowClass->bind_method("isOpen", win_isOpen, 0);
+    g_windowClass->bind_method("pollEvent", win_pollEvent, 0);
+    g_windowClass->bind_method("isKeyDown", win_isKeyDown, 1, {"key"});
+    g_windowClass->bind_method("show", win_show, 1, {"img"});
+    g_windowClass->bind_method("setImeEnabled", win_setImeEnabled, 1, {"enable"});
+    g_windowClass->bind_method("showCursor", win_showCursor, 1, {"show"});
+    g_windowClass->bind_method("setCursorPos", win_setCursorPos, 2, {"x", "y"});
 
     mod.register_help("window",
         "═══ Native Window Engine — Native Module ═══\n\n"

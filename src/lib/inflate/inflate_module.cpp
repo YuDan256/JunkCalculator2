@@ -98,10 +98,10 @@ int jc2_init(jc2::Module& mod) {
     g_inflateErrorClass->set_parent(jc2::Class(exceptionCls.get_handle()));
     mod.register_value("InflateError", *g_inflateErrorClass);
 
-    mod.register_function("inflate", inflate_raw, 1, 1, {"data"});
-    mod.register_function("unzlib", inflate_unzlib, 1, 1, {"data"});
-    mod.register_function("gunzip", inflate_gunzip, 1, 1, {"data"});
-    mod.register_function("crc32", inflate_crc32, 1, 1, {"data"});
+    mod.register_function("inflate", inflate_raw, 1, {"data"});
+    mod.register_function("unzlib", inflate_unzlib, 1, {"data"});
+    mod.register_function("gunzip", inflate_gunzip, 1, {"data"});
+    mod.register_function("crc32", inflate_crc32, 1, {"data"});
 
     mod.register_function_help("inflate.inflate", "inflate.inflate(hex)",
         "Raw DEFLATE (RFC 1951) decompression. No container, no checksum. Raises InflateError.",

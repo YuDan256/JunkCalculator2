@@ -205,13 +205,13 @@ int jc2_init(jc2::Module& mod) {
     g_networkErrorClass->set_parent(jc2::Class(exceptionCls.get_handle()));
     mod.register_value("NetworkError", *g_networkErrorClass);
 
-    g_socketClass->bind_method("send", sock_send, 1, 1, {"data"});
-    g_socketClass->bind_method("recv", sock_recv, 0, 1, {"max_bytes"});
-    g_socketClass->bind_method("close", sock_close, 0, 0);
-    g_socketClass->bind_method("accept", sock_accept, 0, 0);
+    g_socketClass->bind_method("send", sock_send, 1, {"data"});
+    g_socketClass->bind_method("recv", sock_recv, 0, {"max_bytes"});
+    g_socketClass->bind_method("close", sock_close, 0);
+    g_socketClass->bind_method("accept", sock_accept, 0);
 
-    mod.register_function("connect", global_connect, 2, 2, {"host", "port"});
-    mod.register_function("server", global_server, 2, 2, {"host", "port"});
+    mod.register_function("connect", global_connect, 2, {"host", "port"});
+    mod.register_function("server", global_server, 2, {"host", "port"});
 
     mod.register_help("socket",
         "═══ Native Socket Binding — Native Module ═══\n\n"

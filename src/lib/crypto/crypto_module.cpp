@@ -515,31 +515,31 @@ int jc2_init(jc2::Module& mod) {
     mod.register_value("CryptoError", *g_cryptoErrorClass);
 
     // 约定：二进制一律十六进制字符串
-    mod.register_function("sha256", crypto_sha256, 1, 1, {"msg"});
-    mod.register_function("sha384", crypto_sha384, 1, 1, {"msg"});
-    mod.register_function("sha512", crypto_sha512, 1, 1, {"msg"});
-    mod.register_function("ecdsaVerifyRS", crypto_ecdsaVerifyRS, 6, 6,
+    mod.register_function("sha256", crypto_sha256, 1, {"msg"});
+    mod.register_function("sha384", crypto_sha384, 1, {"msg"});
+    mod.register_function("sha512", crypto_sha512, 1, {"msg"});
+    mod.register_function("ecdsaVerifyRS", crypto_ecdsaVerifyRS, 6,
                           {"curve", "public", "hash", "message", "r", "s"});
-    mod.register_function("hmacSha256", crypto_hmacSha256, 2, 2, {"key", "msg"});
-    mod.register_function("hkdfExtract", crypto_hkdfExtract, 2, 2, {"salt", "ikm"});
-    mod.register_function("hkdfExpand", crypto_hkdfExpand, 3, 3, {"prk", "info", "length"});
-    mod.register_function("hkdfExpandLabel", crypto_hkdfExpandLabel, 4, 4, {"secret", "label", "context", "length"});
-    mod.register_function("aesGcmSeal", crypto_aesGcmSeal, 4, 4, {"key", "iv", "aad", "pt"});
-    mod.register_function("aesGcmOpen", crypto_aesGcmOpen, 5, 5, {"key", "iv", "aad", "ct", "tag"});
-    mod.register_function("ecEcdh", crypto_ecEcdh, 3, 3, {"curve", "private", "point"});
-    mod.register_function("ecBasePointMul", crypto_ecBasePointMul, 2, 2, {"curve", "private"});
-    mod.register_function("ecdsaVerify", crypto_ecdsaVerify, 5, 5, {"curve", "public", "hash", "message", "signature"});
-    mod.register_function("x25519", crypto_x25519, 2, 2, {"scalar", "point"});
-    mod.register_function("x25519Base", crypto_x25519Base, 1, 1, {"scalar"});
-    mod.register_function("p256Ecdh", crypto_p256Ecdh, 2, 2, {"private", "point"});
-    mod.register_function("ecdsaVerifyP256", crypto_ecdsaVerifyP256, 4, 4, {"public", "hash", "r", "s"});
-    mod.register_function("rsaVerifyPkcs1", crypto_rsaVerifyPkcs1, 4, 4, {"n", "e", "hash", "signature"});
-    mod.register_function("rsaVerifyPss", crypto_rsaVerifyPss, 5, 5, {"n", "e", "hash", "signature", "saltLen"});
-    mod.register_function("hostnameMatch", crypto_hostnameMatch, 2, 2, {"pattern", "host"});
-    mod.register_function("x509Parse", crypto_x509Parse, 1, 1, {"der"});
-    mod.register_function("x509Verify", crypto_x509Verify, 5, 5, {"leaf", "intermediates", "roots", "hostname", "time"});
-    mod.register_function("systemRoots", crypto_systemRoots, 0, 0);
-    mod.register_function("randomBytes", crypto_randomBytes, 1, 1, {"length"});
+    mod.register_function("hmacSha256", crypto_hmacSha256, 2, {"key", "msg"});
+    mod.register_function("hkdfExtract", crypto_hkdfExtract, 2, {"salt", "ikm"});
+    mod.register_function("hkdfExpand", crypto_hkdfExpand, 3, {"prk", "info", "length"});
+    mod.register_function("hkdfExpandLabel", crypto_hkdfExpandLabel, 4, {"secret", "label", "context", "length"});
+    mod.register_function("aesGcmSeal", crypto_aesGcmSeal, 4, {"key", "iv", "aad", "pt"});
+    mod.register_function("aesGcmOpen", crypto_aesGcmOpen, 5, {"key", "iv", "aad", "ct", "tag"});
+    mod.register_function("ecEcdh", crypto_ecEcdh, 3, {"curve", "private", "point"});
+    mod.register_function("ecBasePointMul", crypto_ecBasePointMul, 2, {"curve", "private"});
+    mod.register_function("ecdsaVerify", crypto_ecdsaVerify, 5, {"curve", "public", "hash", "message", "signature"});
+    mod.register_function("x25519", crypto_x25519, 2, {"scalar", "point"});
+    mod.register_function("x25519Base", crypto_x25519Base, 1, {"scalar"});
+    mod.register_function("p256Ecdh", crypto_p256Ecdh, 2, {"private", "point"});
+    mod.register_function("ecdsaVerifyP256", crypto_ecdsaVerifyP256, 4, {"public", "hash", "r", "s"});
+    mod.register_function("rsaVerifyPkcs1", crypto_rsaVerifyPkcs1, 4, {"n", "e", "hash", "signature"});
+    mod.register_function("rsaVerifyPss", crypto_rsaVerifyPss, 5, {"n", "e", "hash", "signature", "saltLen"});
+    mod.register_function("hostnameMatch", crypto_hostnameMatch, 2, {"pattern", "host"});
+    mod.register_function("x509Parse", crypto_x509Parse, 1, {"der"});
+    mod.register_function("x509Verify", crypto_x509Verify, 5, {"leaf", "intermediates", "roots", "hostname", "time"});
+    mod.register_function("systemRoots", crypto_systemRoots, 0);
+    mod.register_function("randomBytes", crypto_randomBytes, 1, {"length"});
 
     mod.register_function_help("crypto.sha256", "crypto.sha256(msg)", "SHA-256 of msg; both are hex strings.", "crypto.sha256(\"616263\")");
     mod.register_function_help("crypto.hmacSha256", "crypto.hmacSha256(key, msg)", "HMAC-SHA256; key and msg are hex strings.", "crypto.hmacSha256(\"4a656665\", \"6869\")");

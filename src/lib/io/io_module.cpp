@@ -50,14 +50,14 @@ static std::string decode_to_utf8(const std::string& raw, const std::string& enc
         }
         return raw;
     }
-    
+
 #ifdef _WIN32
     if (lower_enc == "ansi" || lower_enc == "gbk" || lower_enc == "system") {
         int wlen = MultiByteToWideChar(CP_ACP, 0, raw.data(), (int)raw.size(), NULL, 0);
         if (wlen <= 0) return raw;
         std::wstring wstr(wlen, 0);
         MultiByteToWideChar(CP_ACP, 0, raw.data(), (int)raw.size(), &wstr[0], wlen);
-        
+
         int u8len = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), (int)wstr.size(), NULL, 0, NULL, NULL);
         if (u8len <= 0) return raw;
         std::string u8str(u8len, 0);
@@ -70,7 +70,7 @@ static std::string decode_to_utf8(const std::string& raw, const std::string& enc
         int wlen = (int)(raw.size() - offset) / 2;
         if (wlen <= 0) return "";
         const wchar_t* wptr = reinterpret_cast<const wchar_t*>(raw.data() + offset);
-        
+
         int u8len = WideCharToMultiByte(CP_UTF8, 0, wptr, wlen, NULL, 0, NULL, NULL);
         if (u8len <= 0) return "";
         std::string u8str(u8len, 0);
@@ -110,7 +110,7 @@ static std::string encode_from_utf8(const std::string& u8str, const std::string&
         if (wlen <= 0) return u8str;
         std::wstring wstr(wlen, 0);
         MultiByteToWideChar(CP_UTF8, 0, u8str.data(), (int)u8str.size(), &wstr[0], wlen);
-        
+
         int alen = WideCharToMultiByte(CP_ACP, 0, wstr.data(), (int)wstr.size(), NULL, 0, NULL, NULL);
         if (alen <= 0) return u8str;
         std::string astr(alen, 0);
@@ -122,7 +122,7 @@ static std::string encode_from_utf8(const std::string& u8str, const std::string&
         if (wlen <= 0) return "";
         std::wstring wstr(wlen, 0);
         MultiByteToWideChar(CP_UTF8, 0, u8str.data(), (int)u8str.size(), &wstr[0], wlen);
-        
+
         std::string res(wlen * 2, 0);
         std::memcpy(&res[0], wstr.data(), wlen * 2);
         return res;
@@ -132,7 +132,7 @@ static std::string encode_from_utf8(const std::string& u8str, const std::string&
         if (wlen <= 0) return "";
         std::wstring wstr(wlen, 0);
         MultiByteToWideChar(CP_UTF8, 0, u8str.data(), (int)u8str.size(), &wstr[0], wlen);
-        
+
         std::string res(wlen * 2, 0);
         for (int i = 0; i < wlen; ++i) {
             res[i*2] = (wstr[i] >> 8) & 0xFF;
@@ -194,7 +194,7 @@ METHOD(readLine) {
     GET_SELF;
     std::string lower_enc = ctx->encoding;
     std::transform(lower_enc.begin(), lower_enc.end(), lower_enc.begin(), [](unsigned char c) -> char { return static_cast<char>(std::tolower(c)); });
-    
+
     if (lower_enc == "utf-16le" || lower_enc == "utf-16") {
         std::string raw;
         char c[2];
@@ -313,7 +313,7 @@ METHOD(seek) {
     }
     int origin = 0;
     if (argc >= 3) origin = static_cast<int>(std::round(jc2::Value(argv[2]).as_float()));
-    
+
     stream.clear();
     if (origin == 0) {
         stream.seekg(static_cast<std::streampos>(offset));
@@ -358,15 +358,15 @@ METHOD(next) {
 static std::vector<std::vector<std::string>> parseCSV(const std::string& path, char delim, const std::string& encoding) {
     std::ifstream file(to_path(path), std::ios::binary);
     if (!file.is_open()) jc2::throw_error(jc2::ErrorType::IOError, "Cannot open file '" + path + "'.");
-    
+
     std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     content = decode_to_utf8(content, encoding);
-    
+
     std::vector<std::vector<std::string>> rows;
     std::vector<std::string> current_row;
     std::string current_field;
     bool in_quotes = false;
-    
+
     for (size_t i = 0; i < content.size(); ++i) {
         char c = content[i];
         if (in_quotes) {
@@ -413,7 +413,7 @@ JC2_ValueHandle io_readCSV(JC2_VMContext, int argc, JC2_ValueHandle* argv, void*
     }
     std::string encoding = "utf-8";
     if (argc >= 3) encoding = jc2::Value(argv[2]).as_string();
-    
+
     auto rowsData = parseCSV(path, delim, encoding);
     jc2::List rows;
     for (const auto& row : rowsData) {
@@ -435,13 +435,13 @@ JC2_ValueHandle io_parseCSVNum(JC2_VMContext, int argc, JC2_ValueHandle* argv, v
     }
     std::string encoding = "utf-8";
     if (argc >= 3) encoding = jc2::Value(argv[2]).as_string();
-    
+
     auto rowsData = parseCSV(path, delim, encoding);
     if (rowsData.empty()) return jc2::RealMatrix(0, 0).get_handle();
-    
+
     size_t maxCols = 0;
     for (const auto& row : rowsData) if (row.size() > maxCols) maxCols = row.size();
-    
+
     jc2::RealMatrix mat(static_cast<int>(rowsData.size()), static_cast<int>(maxCols));
     for (size_t i = 0; i < rowsData.size(); ++i) {
         for (size_t j = 0; j < maxCols; ++j) {
@@ -462,13 +462,13 @@ JC2_ValueHandle io_writeCSV(JC2_VMContext, int argc, JC2_ValueHandle* argv, void
     if (argc >= 3) delim = jc2::Value(argv[2]).as_string();
     std::string encoding = "utf-8";
     if (argc >= 4) encoding = jc2::Value(argv[3]).as_string();
-    
+
     std::ofstream file(to_path(path), std::ios::binary);
     if (!file.is_open()) jc2::throw_error(jc2::ErrorType::IOError, "Cannot write to file '" + path + "'.");
-    
+
     jc2::Value data = jc2::Value(argv[1]);
     std::ostringstream oss;
-    
+
     auto escapeCSV = [&](const std::string& s) {
         if (s.find(delim) != std::string::npos || s.find('"') != std::string::npos || s.find('\n') != std::string::npos || s.find('\r') != std::string::npos) {
             std::string res = "\"";
@@ -521,10 +521,10 @@ JC2_ValueHandle io_writeCSV(JC2_VMContext, int argc, JC2_ValueHandle* argv, void
     } else {
         jc2::throw_error(jc2::ErrorType::TypeError, "writeCSV expects a matrix or list.");
     }
-    
+
     std::string encoded = encode_from_utf8(oss.str(), encoding);
     file.write(encoded.data(), encoded.size());
-    
+
     return jc2::Value::none().get_handle();
 }
 
@@ -577,7 +577,7 @@ JC2_ValueHandle io_stat(JC2_VMContext, int argc, JC2_ValueHandle* argv, void*) {
     std::error_code ec;
     auto st = std::filesystem::status(to_path(path), ec);
     if (ec || !std::filesystem::exists(st)) jc2::throw_error(jc2::ErrorType::IOError, "Cannot stat path '" + path + "': " + fs_error_detail(ec));
-    
+
     jc2::Dict d;
     d.set(jc2::Value("isDir"), jc2::Value(std::filesystem::is_directory(st)));
     d.set(jc2::Value("isFile"), jc2::Value(std::filesystem::is_regular_file(st)));
@@ -701,33 +701,33 @@ int jc2_init(jc2::Module& mod) {
     g_fileClass = new jc2::Class("File");
     mod.register_value("File", *g_fileClass);
 
-    g_fileClass->bind_method("read", file_read, 0, 1, {"size"});
-    g_fileClass->bind_method("readLine", file_readLine, 0, 0);
-    g_fileClass->bind_method("write", file_write, 1, 1, {"content"});
-    g_fileClass->bind_method("readBuf", file_readBuf, 1, 3, {"buf", "size", "offset"});
-    g_fileClass->bind_method("writeBuf", file_writeBuf, 1, 3, {"buf", "size", "offset"});
-    g_fileClass->bind_method("seek", file_seek, 1, 2, {"offset", "origin"});
-    g_fileClass->bind_method("tell", file_tell, 0, 0);
-    g_fileClass->bind_method("flush", file_flush, 0, 0);
-    g_fileClass->bind_method("isEOF", file_isEOF, 0, 0);
-    g_fileClass->bind_method("close", file_close, 0, 0);
-    g_fileClass->bind_method("__iter__", file_iter, 0, 0);
-    g_fileClass->bind_method("__next__", file_next, 0, 0);
+    g_fileClass->bind_method("read", file_read, 0, {"size"});
+    g_fileClass->bind_method("readLine", file_readLine, 0);
+    g_fileClass->bind_method("write", file_write, 1, {"content"});
+    g_fileClass->bind_method("readBuf", file_readBuf, 1, {"buf", "size", "offset"});
+    g_fileClass->bind_method("writeBuf", file_writeBuf, 1, {"buf", "size", "offset"});
+    g_fileClass->bind_method("seek", file_seek, 1, {"offset", "origin"});
+    g_fileClass->bind_method("tell", file_tell, 0);
+    g_fileClass->bind_method("flush", file_flush, 0);
+    g_fileClass->bind_method("isEOF", file_isEOF, 0);
+    g_fileClass->bind_method("close", file_close, 0);
+    g_fileClass->bind_method("__iter__", file_iter, 0);
+    g_fileClass->bind_method("__next__", file_next, 0);
 
-    mod.register_function("open", io_open, 1, 3, {"path", "mode", "encoding"});
-    mod.register_function("readFile", io_readFile, 1, 2, {"path", "encoding"});
-    mod.register_function("writeFile", io_writeFile, 2, 3, {"path", "content", "encoding"});
-    mod.register_function("stat", io_stat, 1, 1, {"path"});
-    mod.register_function("mkdir", io_mkdir, 1, 2, {"path", "recursive"});
-    mod.register_function("remove", io_remove, 1, 2, {"path", "recursive"});
-    mod.register_function("rename", io_rename, 2, 2, {"old_path", "new_path"});
-    mod.register_function("copy", io_copy, 2, 2, {"src", "dst"});
-    mod.register_function("exists", io_exists, 1, 1, {"path"});
-    mod.register_function("listDir", io_listDir, 0, 1, {"path"});
-    mod.register_function("readCSV", io_readCSV, 1, 3, {"path", "delim", "encoding"});
-    mod.register_function("readCSVMat", io_readCSV, 1, 3, {"path", "delim", "encoding"});
-    mod.register_function("parseCSVNum", io_parseCSVNum, 1, 3, {"path", "delim", "encoding"});
-    mod.register_function("writeCSV", io_writeCSV, 2, 4, {"path", "data", "delim", "encoding"});
+    mod.register_function("open", io_open, 1, {"path", "mode", "encoding"});
+    mod.register_function("readFile", io_readFile, 1, {"path", "encoding"});
+    mod.register_function("writeFile", io_writeFile, 2, {"path", "content", "encoding"});
+    mod.register_function("stat", io_stat, 1, {"path"});
+    mod.register_function("mkdir", io_mkdir, 1, {"path", "recursive"});
+    mod.register_function("remove", io_remove, 1, {"path", "recursive"});
+    mod.register_function("rename", io_rename, 2, {"old_path", "new_path"});
+    mod.register_function("copy", io_copy, 2, {"src", "dst"});
+    mod.register_function("exists", io_exists, 1, {"path"});
+    mod.register_function("listDir", io_listDir, 0, {"path"});
+    mod.register_function("readCSV", io_readCSV, 1, {"path", "delim", "encoding"});
+    mod.register_function("readCSVMat", io_readCSV, 1, {"path", "delim", "encoding"});
+    mod.register_function("parseCSVNum", io_parseCSVNum, 1, {"path", "delim", "encoding"});
+    mod.register_function("writeCSV", io_writeCSV, 2, {"path", "data", "delim", "encoding"});
 
     mod.register_help("io",
         "═══ Industrial I/O Engine — Native Module ═══\n\n"

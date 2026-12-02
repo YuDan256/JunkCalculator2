@@ -386,22 +386,22 @@ int jc2_init(jc2::Module& mod) {
 
     g_tlsSocketClass = new jc2::Class("Socket");
     mod.register_value("Socket", *g_tlsSocketClass);
-    g_tlsSocketClass->bind_method("send", tls_send, 1, 1, {"text"});
-    g_tlsSocketClass->bind_method("recv", tls_recv, 0, 1, {"max_bytes"});
-    g_tlsSocketClass->bind_method("close", tls_close, 0, 0);
-    g_tlsSocketClass->bind_method("connected", tls_connected, 0, 0);
-    g_tlsSocketClass->bind_method("certificate", tls_socketCertificate, 0, 0);
+    g_tlsSocketClass->bind_method("send", tls_send, 1, {"text"});
+    g_tlsSocketClass->bind_method("recv", tls_recv, 0, {"max_bytes"});
+    g_tlsSocketClass->bind_method("close", tls_close, 0);
+    g_tlsSocketClass->bind_method("connected", tls_connected, 0);
+    g_tlsSocketClass->bind_method("certificate", tls_socketCertificate, 0);
 
-    mod.register_function("connect", tls_connect, 2, 3, {"host", "port", "options"});
+    mod.register_function("connect", tls_connect, 2, {"host", "port", "options"});
 
-    g_tlsClientClass->bind_method("start", tls_start, 0, 0);
-    g_tlsClientClass->bind_method("feed", tls_feed, 1, 1, {"bytes"});
-    g_tlsClientClass->bind_method("data", tls_data, 0, 0);
-    g_tlsClientClass->bind_method("complete", tls_complete, 0, 0);
-    g_tlsClientClass->bind_method("status", tls_status, 0, 0);
-    g_tlsClientClass->bind_method("secrets", tls_secrets, 0, 0);
-    g_tlsClientClass->bind_method("hello", tls_hello, 0, 0);
-    g_tlsClientClass->bind_method("certificate", tls_certificate, 0, 0);
+    g_tlsClientClass->bind_method("start", tls_start, 0);
+    g_tlsClientClass->bind_method("feed", tls_feed, 1, {"bytes"});
+    g_tlsClientClass->bind_method("data", tls_data, 0);
+    g_tlsClientClass->bind_method("complete", tls_complete, 0);
+    g_tlsClientClass->bind_method("status", tls_status, 0);
+    g_tlsClientClass->bind_method("secrets", tls_secrets, 0);
+    g_tlsClientClass->bind_method("hello", tls_hello, 0);
+    g_tlsClientClass->bind_method("certificate", tls_certificate, 0);
 
     mod.register_function_help("tls.connect", "tls.connect(host, port, options)",
         "Dials TCP, performs the TLS 1.3 handshake (certificate chain verified by default) and returns a tls.Socket.",

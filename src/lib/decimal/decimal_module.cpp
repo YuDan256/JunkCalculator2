@@ -65,21 +65,21 @@ METHOD(__mul__) { GET_SELF; return wrapDecimal(d1->mul(parseDecimalArg(jc2::Valu
 METHOD(__rmul__) { GET_SELF; return wrapDecimal(parseDecimalArg(jc2::Value(argv[1])).mul(*d1)).get_handle(); }
 METHOD(__div__) { GET_SELF; return wrapDecimal(d1->div(parseDecimalArg(jc2::Value(argv[1])))).get_handle(); }
 METHOD(__rdiv__) { GET_SELF; return wrapDecimal(parseDecimalArg(jc2::Value(argv[1])).div(*d1)).get_handle(); }
-METHOD(__eq__) { 
-    GET_SELF; 
+METHOD(__eq__) {
+    GET_SELF;
     jc2::Value rhs(argv[1]);
     if (!canConvertToDecimal(rhs)) return jc2::Value(false).get_handle();
-    return jc2::Value(d1->eq(parseDecimalArg(rhs))).get_handle(); 
+    return jc2::Value(d1->eq(parseDecimalArg(rhs))).get_handle();
 }
 METHOD(__lt__) { GET_SELF; return jc2::Value(d1->lt(parseDecimalArg(jc2::Value(argv[1])))).get_handle(); }
 METHOD(__gt__) { GET_SELF; return jc2::Value(d1->gt(parseDecimalArg(jc2::Value(argv[1])))).get_handle(); }
 METHOD(__le__) { GET_SELF; return jc2::Value(d1->le(parseDecimalArg(jc2::Value(argv[1])))).get_handle(); }
 METHOD(__ge__) { GET_SELF; return jc2::Value(d1->ge(parseDecimalArg(jc2::Value(argv[1])))).get_handle(); }
-METHOD(__neq__) { 
-    GET_SELF; 
+METHOD(__neq__) {
+    GET_SELF;
     jc2::Value rhs(argv[1]);
     if (!canConvertToDecimal(rhs)) return jc2::Value(true).get_handle();
-    return jc2::Value(d1->neq(parseDecimalArg(rhs))).get_handle(); 
+    return jc2::Value(d1->neq(parseDecimalArg(rhs))).get_handle();
 }
 METHOD(__neg__) { GET_SELF; return wrapDecimal(Decimal(DecInt(0), 0).sub(*d1)).get_handle(); }
 METHOD(__bool__) { GET_SELF; return jc2::Value(!d1->eq(Decimal(DecInt(0), 0))).get_handle(); }
@@ -98,9 +98,9 @@ METHOD(sinh) { GET_SELF; return wrapDecimal(d1->sinh_val()).get_handle(); }
 METHOD(cosh) { GET_SELF; return wrapDecimal(d1->cosh_val()).get_handle(); }
 METHOD(tanh) { GET_SELF; return wrapDecimal(d1->tanh_val()).get_handle(); }
 
-METHOD(__hash__) { 
-    GET_SELF; 
-    return jc2::Value(d1->to_string()).get_handle(); 
+METHOD(__hash__) {
+    GET_SELF;
+    return jc2::Value(d1->to_string()).get_handle();
 }
 
 JC2_ValueHandle global_Decimal(JC2_VMContext, int argc, JC2_ValueHandle* argv, void*) {
@@ -150,48 +150,48 @@ int jc2_init(jc2::Module& mod) {
     g_decimalClass = new jc2::Class("Decimal");
     mod.register_value("Decimal", *g_decimalClass);
 
-    g_decimalClass->bind_method("__str__", decimal___str__, 0, 0);
-    g_decimalClass->bind_method("__add__", decimal___add__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__radd__", decimal___radd__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__sub__", decimal___sub__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__rsub__", decimal___rsub__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__mul__", decimal___mul__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__rmul__", decimal___rmul__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__div__", decimal___div__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__rdiv__", decimal___rdiv__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__eq__", decimal___eq__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__lt__", decimal___lt__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__gt__", decimal___gt__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__le__", decimal___le__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__ge__", decimal___ge__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__neq__", decimal___neq__, 1, 1, {"other"});
-    g_decimalClass->bind_method("__hash__", decimal___hash__, 0, 0);
-    g_decimalClass->bind_method("__neg__", decimal___neg__, 0, 0);
-    g_decimalClass->bind_method("__bool__", decimal___bool__, 0, 0);
-    g_decimalClass->bind_method("__abs__", decimal___abs__, 0, 0);
-    g_decimalClass->bind_method("sqrt", decimal_sqrt, 0, 0);
-    g_decimalClass->bind_method("exp", decimal_exp, 0, 0);
-    g_decimalClass->bind_method("sin", decimal_sin, 0, 0);
-    g_decimalClass->bind_method("cos", decimal_cos, 0, 0);
-    g_decimalClass->bind_method("tan", decimal_tan, 0, 0);
-    g_decimalClass->bind_method("ln", decimal_ln, 0, 0);
-    g_decimalClass->bind_method("log10", decimal_log10, 0, 0);
-    g_decimalClass->bind_method("asin", decimal_asin, 0, 0);
-    g_decimalClass->bind_method("acos", decimal_acos, 0, 0);
-    g_decimalClass->bind_method("atan", decimal_atan, 0, 0);
-    g_decimalClass->bind_method("sinh", decimal_sinh, 0, 0);
-    g_decimalClass->bind_method("cosh", decimal_cosh, 0, 0);
-    g_decimalClass->bind_method("tanh", decimal_tanh, 0, 0);
+    g_decimalClass->bind_method("__str__", decimal___str__, 0);
+    g_decimalClass->bind_method("__add__", decimal___add__, 1, {"other"});
+    g_decimalClass->bind_method("__radd__", decimal___radd__, 1, {"other"});
+    g_decimalClass->bind_method("__sub__", decimal___sub__, 1, {"other"});
+    g_decimalClass->bind_method("__rsub__", decimal___rsub__, 1, {"other"});
+    g_decimalClass->bind_method("__mul__", decimal___mul__, 1, {"other"});
+    g_decimalClass->bind_method("__rmul__", decimal___rmul__, 1, {"other"});
+    g_decimalClass->bind_method("__div__", decimal___div__, 1, {"other"});
+    g_decimalClass->bind_method("__rdiv__", decimal___rdiv__, 1, {"other"});
+    g_decimalClass->bind_method("__eq__", decimal___eq__, 1, {"other"});
+    g_decimalClass->bind_method("__lt__", decimal___lt__, 1, {"other"});
+    g_decimalClass->bind_method("__gt__", decimal___gt__, 1, {"other"});
+    g_decimalClass->bind_method("__le__", decimal___le__, 1, {"other"});
+    g_decimalClass->bind_method("__ge__", decimal___ge__, 1, {"other"});
+    g_decimalClass->bind_method("__neq__", decimal___neq__, 1, {"other"});
+    g_decimalClass->bind_method("__hash__", decimal___hash__, 0);
+    g_decimalClass->bind_method("__neg__", decimal___neg__, 0);
+    g_decimalClass->bind_method("__bool__", decimal___bool__, 0);
+    g_decimalClass->bind_method("__abs__", decimal___abs__, 0);
+    g_decimalClass->bind_method("sqrt", decimal_sqrt, 0);
+    g_decimalClass->bind_method("exp", decimal_exp, 0);
+    g_decimalClass->bind_method("sin", decimal_sin, 0);
+    g_decimalClass->bind_method("cos", decimal_cos, 0);
+    g_decimalClass->bind_method("tan", decimal_tan, 0);
+    g_decimalClass->bind_method("ln", decimal_ln, 0);
+    g_decimalClass->bind_method("log10", decimal_log10, 0);
+    g_decimalClass->bind_method("asin", decimal_asin, 0);
+    g_decimalClass->bind_method("acos", decimal_acos, 0);
+    g_decimalClass->bind_method("atan", decimal_atan, 0);
+    g_decimalClass->bind_method("sinh", decimal_sinh, 0);
+    g_decimalClass->bind_method("cosh", decimal_cosh, 0);
+    g_decimalClass->bind_method("tanh", decimal_tanh, 0);
 
     g_decimalClass->set_allocator(global_Decimal);
 
-    mod.register_function("getcontext", global_getcontext, 0, 0);
-    mod.register_function("setcontext", global_setcontext, 1, 1, {"prec"});
-    mod.register_function("pi", global_pi, 0, 0);
-    mod.register_function("e", global_e, 0, 0);
-    mod.register_function("ln2", global_ln2, 0, 0);
-    mod.register_function("ln10", global_ln10, 0, 0);
-    mod.register_function("sqrt2", global_sqrt2, 0, 0);
+    mod.register_function("getcontext", global_getcontext, 0);
+    mod.register_function("setcontext", global_setcontext, 1, {"prec"});
+    mod.register_function("pi", global_pi, 0);
+    mod.register_function("e", global_e, 0);
+    mod.register_function("ln2", global_ln2, 0);
+    mod.register_function("ln10", global_ln10, 0);
+    mod.register_function("sqrt2", global_sqrt2, 0);
 
     mod.register_help("decimal",
         "═══ Arbitrary-Precision Decimal Arithmetic — Native Module ═══\n\n"

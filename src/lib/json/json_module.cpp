@@ -214,7 +214,7 @@ struct JsonParser {
         }
 
         try { return jc2::BigInt(numStr); }
-        catch (...) { 
+        catch (...) {
             try { return jc2::Value(std::stod(numStr)); }
             catch (...) { throwJsonError("Number out of range."); }
         }
@@ -233,9 +233,9 @@ struct JsonParser {
             jc2::Value v = parseValue();
             L.push_back(v);
             skipWS();
-            if (pos < s.size() && s[pos] == ',') { 
-                pos++; 
-                skipWS(); 
+            if (pos < s.size() && s[pos] == ',') {
+                pos++;
+                skipWS();
                 if (pos < s.size() && s[pos] == ']') break;
             }
             else break;
@@ -263,8 +263,8 @@ struct JsonParser {
             D.set(jc2::Value(key), v);
             skipWS();
 
-            if (pos < s.size() && s[pos] == ',') { 
-                pos++; 
+            if (pos < s.size() && s[pos] == ',') {
+                pos++;
                 skipWS();
                 if (pos < s.size() && s[pos] == '}') break;
             }
@@ -316,11 +316,11 @@ int jc2_init(jc2::Module& mod) {
     g_jsonErrorClass->set_parent(jc2::Class(exceptionCls.get_handle()));
     mod.register_value("JsonError", *g_jsonErrorClass);
 
-    mod.register_function("encode", global_encode, 1, 1, {"val"});
-    mod.register_function("stringify", global_encode, 1, 1, {"val"});
-    mod.register_function("pretty", global_pretty, 1, 2, {"val", "indent"});
-    mod.register_function("decode", global_decode, 1, 1, {"str"});
-    mod.register_function("parse", global_decode, 1, 1, {"str"});
+    mod.register_function("encode", global_encode, 1, {"val"});
+    mod.register_function("stringify", global_encode, 1, {"val"});
+    mod.register_function("pretty", global_pretty, 1, {"val", "indent"});
+    mod.register_function("decode", global_decode, 1, {"str"});
+    mod.register_function("parse", global_decode, 1, {"str"});
 
     mod.register_help("json",
         "═══ JSON Module — Native Module ═══\n\n"

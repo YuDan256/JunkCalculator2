@@ -120,9 +120,9 @@ int jc2_init(jc2::Module& mod) {
     g_deflateErrorClass->set_parent(jc2::Class(exceptionCls.get_handle()));
     mod.register_value("DeflateError", *g_deflateErrorClass);
 
-    mod.register_function("deflate", deflate_raw, 1, 1, {"data"});
-    mod.register_function("zlib", deflate_zlib, 1, 1, {"data"});
-    mod.register_function("gzip", deflate_gzip, 1, 1, {"data"});
+    mod.register_function("deflate", deflate_raw, 1, {"data"});
+    mod.register_function("zlib", deflate_zlib, 1, {"data"});
+    mod.register_function("gzip", deflate_gzip, 1, {"data"});
 
     mod.register_function_help("deflate.deflate", "deflate.deflate(hex)",
         "Raw DEFLATE (RFC 1951) compression. No container, no checksum. Raises DeflateError.",

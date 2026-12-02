@@ -263,6 +263,29 @@ void VM::profileResumeTaskFrames() {
     }
 }
 
+void VM::profileDroppedTaskFrames(TaskState* state) {
+    if (!g_profile || !state || state->frames.empty()) return;
+    auto& snapshots = state->frames;
+    // 挂起时每帧已暂停，父帧的 childTimeMs 还未包含子帧活跃时间。
+    for (size_t i = 1; i < snapshots.size(); ++i) {
+        if (snapshots[i].function) {
+            snapshots[i - 1].childTimeMs += snapshots[i].profileAccumMs;
+        }
+    }
+    for (size_t i = 0; i < snapshots.size(); ++i) {
+        auto& snap = snapshots[i];
+        if (!snap.function) continue;
+        std::string fnName = snap.function->name;
+        if (i == 0 && !state->name.empty()) fnName = state->name;
+        double elapsed = snap.profileAccumMs;
+        auto& record = profileData[fnName];
+        record.callCount++;
+        record.totalTimeMs += elapsed;
+        record.selfTimeMs += elapsed - snap.childTimeMs;
+        record.instructionCount += snap.instructionCount;
+    }
+}
+
 void VM::profileFrameEnd(CallFrame* frame) {
     if (!g_profile) return;
     auto endTime = std::chrono::steady_clock::now();
@@ -270,6 +293,10 @@ void VM::profileFrameEnd(CallFrame* frame) {
         std::chrono::duration<double, std::milli>(endTime - frame->startTime).count();
     frame->profileAccumMs = 0.0;
     std::string fnName = frame->function ? frame->function->name : "<unknown>";
+    if (runningTask && taskRootDepth >= 0 && frame == &frames[taskRootDepth]) {
+        auto* taskState = static_cast<TaskState*>(runningTask->state);
+        if (taskState && !taskState->name.empty()) fnName = taskState->name;
+    }
     auto& record = profileData[fnName];
     record.callCount++;
     record.totalTimeMs += elapsed;

@@ -362,6 +362,7 @@ private:
     void profileFrameEnd(CallFrame* frame);
     void profilePauseTaskFrames();
     void profileResumeTaskFrames();
+    void profileDroppedTaskFrames(TaskState* state);
 
     bool handleExceptionUnwind(Value* errValPtr);
     std::string buildStackTrace() const;

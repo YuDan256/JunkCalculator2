@@ -2501,7 +2501,7 @@ void IRBuilder::visitYieldExpr(YieldExpr* expr) {
 
 void IRBuilder::visitSpawnExpr(SpawnExpr* expr) {
     auto lambda = std::make_unique<LambdaExpr>(
-        "spawn", std::vector<Token>{}, std::vector<bool>{}, std::vector<bool>{},
+        "<spawn>", std::vector<Token>{}, std::vector<bool>{}, std::vector<bool>{},
         std::vector<std::shared_ptr<Expr>>{}, "", std::vector<std::shared_ptr<Expr>>{},
         nullptr, "", std::shared_ptr<Expr>(expr->body.release()));
     lambda->accept(*this);

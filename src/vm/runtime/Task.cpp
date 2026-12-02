@@ -455,6 +455,7 @@ void VM::cancelTask(ObjTask* task) {
         cs->cancelled = true;
         cs->done = true;
         cs->closure = nullptr;
+        profileDroppedTaskFrames(cs);
         cs->frames.clear();
         cs->refBindings.clear();
         cs->result = Value::none();

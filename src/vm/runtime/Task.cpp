@@ -173,6 +173,8 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
 
     runningTask = task;
     state->running = true;
+    taskSwitchPending = false;
+    pendingSwitchTask = nullptr;
     double runMs = 0.0;
     struct SliceProfileGuard {
         Profiler* profiler;
@@ -256,8 +258,10 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
             }
             outcome = timedRun(taskRootDepth);
         }
-    } catch (const TaskSwitchSignal&) {
-        switched = true;
+        if (taskSwitchPending) {
+            taskSwitchPending = false;
+            switched = true;
+        }
     } catch (const ValueException& ex) {
         state->failed = true;
         state->done = true;
@@ -324,9 +328,6 @@ void VM::suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int 
     auto* targetState = static_cast<TaskState*>(target->state);
     if (!state || !targetState) JC2_THROW(RuntimeError, "Invalid task state.");
     if (g_profile) profiler.taskSwitch();
-    suspendTask(task, Value::none(), -1);
-    taskYielded = false;
-    taskYieldValue = Value::none();
     state->waitTarget = target;
     state->waitKind = kind;
     state->waitDest = dest;
@@ -337,7 +338,8 @@ void VM::suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int 
         targetState->hasPendingSend = true;
     }
     targetState->resumeWaiter = task;
-    throw TaskSwitchSignal{};
+    pendingSwitchTask = task;
+    taskSwitchPending = true;
 }
 
 Value VM::requestTaskResume(ObjTask* task, Value value) {
@@ -351,6 +353,7 @@ Value VM::requestTaskResume(ObjTask* task, Value value) {
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "resume requires a script call site.");
     if (g_profile) profiler.taskResume();
     suspendTaskForSwitch(runningTask, task, 1, currentCallDest, value);
+    return Value::none();
 }
 
 Value VM::requestTaskJoin(ObjTask* task) {
@@ -364,6 +367,7 @@ Value VM::requestTaskJoin(ObjTask* task) {
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "join requires a script call site.");
     if (g_profile) profiler.taskJoin();
     suspendTaskForSwitch(runningTask, task, 2, currentCallDest, Value::none());
+    return Value::none();
 }
 
 Value VM::requestTaskIterator(ObjTask* task) {
@@ -376,6 +380,7 @@ Value VM::requestTaskIterator(ObjTask* task) {
     if (currentCallDest < 0) JC2_THROW(RuntimeError, "iteration requires a script call site.");
     if (g_profile) profiler.taskResume();
     suspendTaskForSwitch(runningTask, task, 3, currentCallDest, Value::none());
+    return Value::none();
 }
 
 void VM::wakeTaskWaiter(ObjTask* waiter, Value value, bool throwError) {

@@ -130,8 +130,7 @@ struct TaskState {
     bool hasPendingSend = false;
 };
 
-// 任务切换信号：native 任务方法在挂起当前任务后用它把控制权交还驱动器。
-struct TaskSwitchSignal {};
+// 任务切换通过 taskSwitchPending 标志返回控制权，不使用异常。
 
 struct TaskSliceOutcome {
     enum class Kind { Yielded, Done, Failed, Switched };
@@ -240,6 +239,8 @@ private:
     size_t compiledMark = 0;         // 上一次 execute 结束时已编译函数的数量，用于界定本次脚本的函数
     int taskRootDepth = 0;
     bool taskYielded = false;
+    bool taskSwitchPending = false;
+    ObjTask* pendingSwitchTask = nullptr;
     Value taskYieldValue = Value::none();
     bool cancelingTask = false;
     bool shuttingDown = false;   // ★ shutdown() 期间：chunk 常量也要作为 GC 根

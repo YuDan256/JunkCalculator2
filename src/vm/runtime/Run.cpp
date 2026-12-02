@@ -144,10 +144,9 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
     taskYieldValue = Value::none();
 
     try {
-        Value res;
-        try {
-            res = run(targetDepth);
-        } catch (const TaskSwitchSignal&) {
+        Value res = run(targetDepth);
+        if (taskSwitchPending) {
+            taskSwitchPending = false;
             auto* switchedState = static_cast<TaskState*>(mainTask->state);
             res = driveTaskFrom(mainTask, switchedState->waitTarget, false, Value::none(), true);
             if (!mainTaskState->done && !mainTaskState->failed && !mainTaskState->cancelled) {
@@ -479,6 +478,16 @@ Value VM::run(int targetFrameDepth) {
     while (true) {
         try {
             while (true) {
+                if (taskSwitchPending) {
+                    ObjTask* switchTask = pendingSwitchTask;
+                    pendingSwitchTask = nullptr;
+                    if (switchTask) {
+                        suspendTask(switchTask, Value::none(), -1);
+                        taskYielded = false;
+                        taskYieldValue = Value::none();
+                    }
+                    return Value::none();
+                }
                 if (pendingTaskError.active) {
                     PendingTaskError pending = pendingTaskError;
                     pendingTaskError = PendingTaskError{};
@@ -4999,8 +5008,6 @@ Value VM::run(int targetFrameDepth) {
                         JC2_THROW(RuntimeError, "Unimplemented opcode " + std::to_string(static_cast<int>(op)));
                 }
             }
-        } catch (const TaskSwitchSignal&) {
-            throw;
         } catch (const EngineInterruptError&) {
             throw;
         } catch (const SilentUnwind&) {

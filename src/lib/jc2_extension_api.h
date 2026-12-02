@@ -24,7 +24,7 @@ extern "C" {
  * 隔离 C++ 的 jc::Value, ObjNamespace, VM 等复杂对象
  * ========================================================================= */
 #define JC2_EXT_MAGIC 0x4A433245 // 'JC2E'
-#define JC2_EXT_VERSION 14
+#define JC2_EXT_VERSION 15
 
 /* Task state values returned by JC2_HostAPI::task_state. */
 typedef enum JC2_TaskState {
@@ -57,9 +57,9 @@ typedef enum JC2_SymbolicKind {
  * ========================================================================= */
 /* DLL 导出的原生函数签名 */
 typedef JC2_ValueHandle (*JC2_NativeFunc)(
-    JC2_VMContext ctx, 
-    int argc, 
-    JC2_ValueHandle* argv, 
+    JC2_VMContext ctx,
+    int argc,
+    JC2_ValueHandle* argv,
     void* user_data
 );
 
@@ -81,7 +81,7 @@ typedef struct JC2_HostAPI {
     JC2_ValueHandle (*make_float)(JC2_VMContext ctx, double d);
     JC2_ValueHandle (*make_string)(JC2_VMContext ctx, const char* str, size_t len);
     JC2_ValueHandle (*make_complex)(JC2_VMContext ctx, double real, double imag);
-    
+
     /* --- 类型检查 (Value Inspection) --- */
     bool (*is_none)(JC2_VMContext ctx, JC2_ValueHandle v);
     bool (*is_bool)(JC2_VMContext ctx, JC2_ValueHandle v);
@@ -91,7 +91,7 @@ typedef struct JC2_HostAPI {
     bool (*is_complex)(JC2_VMContext ctx, JC2_ValueHandle v);
     bool (*is_instance)(JC2_VMContext ctx, JC2_ValueHandle v);
     bool (*is_type)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 值提取 (Value Extraction) --- */
     bool (*as_bool)(JC2_VMContext ctx, JC2_ValueHandle v);
     int32_t (*as_int)(JC2_VMContext ctx, JC2_ValueHandle v);
@@ -100,19 +100,19 @@ typedef struct JC2_HostAPI {
     const char* (*as_string)(JC2_VMContext ctx, JC2_ValueHandle v, size_t* out_len);
     double (*complex_get_real)(JC2_VMContext ctx, JC2_ValueHandle v);
     double (*complex_get_imag)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 原生对象生命周期管理 (Native Object Management) --- */
     JC2_ValueHandle (*make_class)(JC2_VMContext ctx, const char* name);
     JC2_ValueHandle (*make_instance)(JC2_VMContext ctx, JC2_ValueHandle class_handle);
     void (*bind_method)(JC2_VMContext ctx, JC2_ValueHandle class_handle, const char* name, JC2_NativeFunc fn, int min_arity, int max_arity, const char** param_names, int param_count, const char* rest_name, const char** kwarg_names, int kwarg_count, const char* kwargs_name, int kwarg_default_count, void* user_data);
-    
+
     /* 将 DLL 内部 new 出来的指针绑定到实例，并注册析构回调 */
     void (*set_native_data)(JC2_VMContext ctx, JC2_ValueHandle instance, void* data, JC2_NativeDestructor dtor);
     /* 提取绑定的原生指针 */
     void* (*get_native_data)(JC2_VMContext ctx, JC2_ValueHandle instance);
-    
+
     /* --- 官方 Buffer 协议 (Buffer Protocol) --- */
-    
+
     /* --- 模块注册 (Module Registration) --- */
     void (*register_help)(JC2_VMContext ctx, const char* topic, const char* help_text);
     void (*register_function_help)(JC2_VMContext ctx, const char* name, const char* signature, const char* desc, const char* example);
@@ -121,11 +121,11 @@ typedef struct JC2_HostAPI {
     void (*register_float)(JC2_VMContext ctx, JC2_ModuleHandle mod, const char* name, double val);
     void (*register_string)(JC2_VMContext ctx, JC2_ModuleHandle mod, const char* name, const char* val);
     void (*register_value)(JC2_VMContext ctx, JC2_ModuleHandle mod, const char* name, JC2_ValueHandle val);
-    
+
     /* --- 异常处理 (Error Handling) --- */
     /* 触发 JC2 异常，此函数内部会执行 C++ throw，因此在 DLL 中调用后不应再执行后续逻辑 */
     void (*throw_error)(JC2_VMContext ctx, const char* msg);
-    
+
     /* --- 列表操作 (List Operations) --- */
     JC2_ValueHandle (*make_list)(JC2_VMContext ctx);
     void (*list_push)(JC2_VMContext ctx, JC2_ValueHandle list, JC2_ValueHandle val);
@@ -133,7 +133,7 @@ typedef struct JC2_HostAPI {
     JC2_ValueHandle (*list_get)(JC2_VMContext ctx, JC2_ValueHandle list, size_t index);
     void (*list_set)(JC2_VMContext ctx, JC2_ValueHandle list, size_t index, JC2_ValueHandle val);
     bool (*is_list)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 字典操作 (Dict Operations) --- */
     JC2_ValueHandle (*make_dict)(JC2_VMContext ctx);
     void (*dict_set)(JC2_VMContext ctx, JC2_ValueHandle dict, JC2_ValueHandle key, JC2_ValueHandle val);
@@ -142,13 +142,13 @@ typedef struct JC2_HostAPI {
     void (*dict_remove)(JC2_VMContext ctx, JC2_ValueHandle dict, JC2_ValueHandle key);
     size_t (*dict_size)(JC2_VMContext ctx, JC2_ValueHandle dict);
     bool (*is_dict)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 扩展操作 (Extended Operations) --- */
     JC2_ValueHandle (*dict_keys)(JC2_VMContext ctx, JC2_ValueHandle dict);
     JC2_ValueHandle (*get_global)(JC2_VMContext ctx, const char* name);
     JC2_ValueHandle (*to_string)(JC2_VMContext ctx, JC2_ValueHandle v);
     JC2_ValueHandle (*resolve_path)(JC2_VMContext ctx, const char* path);
-    
+
     /* --- 矩阵操作 (Matrix Operations) --- */
     JC2_ValueHandle (*make_real_matrix)(JC2_VMContext ctx, int rows, int cols);
     double (*real_matrix_get)(JC2_VMContext ctx, JC2_ValueHandle mat, int row, int col);
@@ -156,7 +156,7 @@ typedef struct JC2_HostAPI {
     int (*real_matrix_rows)(JC2_VMContext ctx, JC2_ValueHandle mat);
     int (*real_matrix_cols)(JC2_VMContext ctx, JC2_ValueHandle mat);
     bool (*is_real_matrix)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     JC2_ValueHandle (*make_complex_matrix)(JC2_VMContext ctx, int rows, int cols);
     double (*complex_matrix_get_real)(JC2_VMContext ctx, JC2_ValueHandle mat, int row, int col);
     double (*complex_matrix_get_imag)(JC2_VMContext ctx, JC2_ValueHandle mat, int row, int col);
@@ -164,7 +164,7 @@ typedef struct JC2_HostAPI {
     int (*complex_matrix_rows)(JC2_VMContext ctx, JC2_ValueHandle mat);
     int (*complex_matrix_cols)(JC2_VMContext ctx, JC2_ValueHandle mat);
     bool (*is_complex_matrix)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 集合操作 (Set Operations) --- */
     JC2_ValueHandle (*make_set)(JC2_VMContext ctx);
     void (*set_add)(JC2_VMContext ctx, JC2_ValueHandle set, JC2_ValueHandle val);
@@ -173,28 +173,28 @@ typedef struct JC2_HostAPI {
     size_t (*set_size)(JC2_VMContext ctx, JC2_ValueHandle set);
     JC2_ValueHandle (*set_elements)(JC2_VMContext ctx, JC2_ValueHandle set);
     bool (*is_set)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- 函数调用 (Function Calling) --- */
     JC2_ValueHandle (*call_function)(JC2_VMContext ctx, JC2_ValueHandle func, int argc, JC2_ValueHandle* argv);
     bool (*is_function)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- BigInt 操作 (BigInt Operations) --- */
     JC2_ValueHandle (*make_bigint)(JC2_VMContext ctx, const char* str);
     const char* (*bigint_to_string)(JC2_VMContext ctx, JC2_ValueHandle v, size_t* out_len);
     bool (*is_bigint)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- Fraction 操作 (Fraction Operations) --- */
     JC2_ValueHandle (*make_fraction)(JC2_VMContext ctx, JC2_ValueHandle num, JC2_ValueHandle den);
     JC2_ValueHandle (*fraction_get_num)(JC2_VMContext ctx, JC2_ValueHandle v);
     JC2_ValueHandle (*fraction_get_den)(JC2_VMContext ctx, JC2_ValueHandle v);
     bool (*is_fraction)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- Namespace 操作 (Namespace Operations) --- */
     JC2_ValueHandle (*make_namespace)(JC2_VMContext ctx, const char* name);
     void (*namespace_set)(JC2_VMContext ctx, JC2_ValueHandle ns, const char* key, JC2_ValueHandle val);
     JC2_ValueHandle (*namespace_get)(JC2_VMContext ctx, JC2_ValueHandle ns, const char* key);
     bool (*is_namespace)(JC2_VMContext ctx, JC2_ValueHandle v);
-    
+
     /* --- Slice 操作 (Slice Operations) --- */
     JC2_ValueHandle (*make_slice)(JC2_VMContext ctx, int start, int end, int step);
     int (*slice_get_start)(JC2_VMContext ctx, JC2_ValueHandle v);
@@ -208,14 +208,14 @@ typedef struct JC2_HostAPI {
     JC2_ValueHandle (*type_union)(JC2_VMContext ctx, JC2_ValueHandle t1, JC2_ValueHandle t2);
     JC2_ValueHandle (*type_intersect)(JC2_VMContext ctx, JC2_ValueHandle t1, JC2_ValueHandle t2);
     bool (*check_type)(JC2_VMContext ctx, JC2_ValueHandle v, JC2_ValueHandle type_obj);
-    
+
     /* --- 高级类与实例操作 (Advanced Class & Instance Operations) --- */
     void (*set_class_parent)(JC2_VMContext ctx, JC2_ValueHandle cls, JC2_ValueHandle parent);
     JC2_ValueHandle (*get_class)(JC2_VMContext ctx, JC2_ValueHandle inst);
     void (*set_class_allocator)(JC2_VMContext ctx, JC2_ValueHandle cls, JC2_NativeFunc fn, void* user_data);
     JC2_ValueHandle (*instance_get_field)(JC2_VMContext ctx, JC2_ValueHandle inst, const char* name);
     void (*instance_set_field)(JC2_VMContext ctx, JC2_ValueHandle inst, const char* name, JC2_ValueHandle val);
-    
+
     /* --- 对象冻结 (Object Freezing) --- */
     void (*freeze_object)(JC2_VMContext ctx, JC2_ValueHandle v);
 
@@ -284,6 +284,8 @@ typedef struct JC2_HostAPI {
     JC2_ValueHandle (*task_result)(JC2_VMContext ctx, JC2_ValueHandle v);
     /* 失败任务的错误；非任务或未失败时返回 none。 */
     JC2_ValueHandle (*task_error)(JC2_VMContext ctx, JC2_ValueHandle v);
+    /* 该值是否为“未传参数”的 uninit 哨兵。 */
+    bool (*is_uninit)(JC2_VMContext ctx, JC2_ValueHandle v);
 
 } JC2_HostAPI;
 
@@ -298,4 +300,3 @@ typedef int (*JC2_ExtensionInitFunc)(JC2_VMContext ctx, JC2_ModuleHandle mod, co
 #endif
 
 #endif /* JC2_EXTENSION_API_H */
-

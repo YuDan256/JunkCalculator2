@@ -33,7 +33,8 @@ static JC2_ValueHandle host_make_complex(JC2_VMContext, double r, double i) {
     return protect(Value(Complex(r, i)));
 }
 
-static bool host_is_none(JC2_VMContext, JC2_ValueHandle v) { Value val = from_handle(v); return val.isNone() || val.isUninit(); }
+static bool host_is_none(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isNone(); }
+static bool host_is_uninit(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isUninit(); }
 static bool host_is_bool(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isBool(); }
 static bool host_is_int(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isInt32(); }
 static bool host_is_float(JC2_VMContext, JC2_ValueHandle v) { return from_handle(v).isFloat(); }
@@ -1121,7 +1122,8 @@ static const JC2_HostAPI host_api = {
     host_task_state,
     host_task_label,
     host_task_result,
-    host_task_error
+    host_task_error,
+    host_is_uninit
 };
 
 const JC2_HostAPI* get_host_api() {

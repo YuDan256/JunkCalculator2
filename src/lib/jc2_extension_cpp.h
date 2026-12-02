@@ -42,6 +42,7 @@ public:
     static Value none() { return Value(); }
 
     bool is_none() const { return Env::api->is_none(Env::ctx, handle); }
+    bool is_uninit() const { return Env::api->is_uninit(Env::ctx, handle); }
     bool is_bool() const { return Env::api->is_bool(Env::ctx, handle); }
     bool is_int() const { return Env::api->is_int(Env::ctx, handle); }
     bool is_float() const { return Env::api->is_float(Env::ctx, handle); }
@@ -86,7 +87,7 @@ public:
     Value task_error() const { return Value(Env::api->task_error(Env::ctx, handle)); }
 
     Value get_type() const { return Value(Env::api->get_type(Env::ctx, handle)); }
-    
+
     std::string type_name() const {
         if (!is_type()) return "";
         size_t len = 0;
@@ -157,11 +158,11 @@ public:
     Type(JC2_ValueHandle h) : Value(h) {}
     // 通过内置类型的名称（如 "int", "string", "list"）直接获取全局类型对象
     Type(const std::string& builtin_name) : Value(Env::api->get_global(Env::ctx, builtin_name.c_str())) {}
-    
+
     Type operator|(const Type& other) const {
         return Type(Env::api->type_union(Env::ctx, get_handle(), other.get_handle()));
     }
-    
+
     Type operator&(const Type& other) const {
         return Type(Env::api->type_intersect(Env::ctx, get_handle(), other.get_handle()));
     }
@@ -203,15 +204,15 @@ class Instance : public Value {
 public:
     Instance(const Class& cls) : Value(Env::api->make_instance(Env::ctx, cls.get_handle())) {}
     Instance(JC2_ValueHandle h) : Value(h) {}
-    
+
     Class get_class() const {
         return Class(Env::api->get_class(Env::ctx, get_handle()));
     }
-    
+
     Value get(const std::string& name) const {
         return Value(Env::api->instance_get_field(Env::ctx, get_handle(), name.c_str()));
     }
-    
+
     void set(const std::string& name, const Value& val) {
         Env::api->instance_set_field(Env::ctx, get_handle(), name.c_str(), val.get_handle());
     }
@@ -221,19 +222,19 @@ class List : public Value {
 public:
     List() : Value(Env::api->make_list(Env::ctx)) {}
     List(JC2_ValueHandle h) : Value(h) {}
-    
+
     void push_back(const Value& val) {
         Env::api->list_push(Env::ctx, get_handle(), val.get_handle());
     }
-    
+
     size_t size() const {
         return Env::api->list_size(Env::ctx, get_handle());
     }
-    
+
     Value get(size_t index) const {
         return Value(Env::api->list_get(Env::ctx, get_handle(), index));
     }
-    
+
     void set(size_t index, const Value& val) {
         Env::api->list_set(Env::ctx, get_handle(), index, val.get_handle());
     }
@@ -243,27 +244,27 @@ class Dict : public Value {
 public:
     Dict() : Value(Env::api->make_dict(Env::ctx)) {}
     Dict(JC2_ValueHandle h) : Value(h) {}
-    
+
     void set(const Value& key, const Value& val) {
         Env::api->dict_set(Env::ctx, get_handle(), key.get_handle(), val.get_handle());
     }
-    
+
     Value get(const Value& key) const {
         return Value(Env::api->dict_get(Env::ctx, get_handle(), key.get_handle()));
     }
-    
+
     bool has(const Value& key) const {
         return Env::api->dict_has(Env::ctx, get_handle(), key.get_handle());
     }
-    
+
     void remove(const Value& key) {
         Env::api->dict_remove(Env::ctx, get_handle(), key.get_handle());
     }
-    
+
     size_t size() const {
         return Env::api->dict_size(Env::ctx, get_handle());
     }
-    
+
     List keys() const {
         return List(Env::api->dict_keys(Env::ctx, get_handle()));
     }
@@ -273,7 +274,7 @@ class Complex : public Value {
 public:
     Complex(double r, double i) : Value(Env::api->make_complex(Env::ctx, r, i)) {}
     Complex(JC2_ValueHandle h) : Value(h) {}
-    
+
     double real() const { return Env::api->complex_get_real(Env::ctx, get_handle()); }
     double imag() const { return Env::api->complex_get_imag(Env::ctx, get_handle()); }
 };
@@ -282,12 +283,12 @@ class Set : public Value {
 public:
     Set() : Value(Env::api->make_set(Env::ctx)) {}
     Set(JC2_ValueHandle h) : Value(h) {}
-    
+
     void add(const Value& val) { Env::api->set_add(Env::ctx, get_handle(), val.get_handle()); }
     void remove(const Value& val) { Env::api->set_remove(Env::ctx, get_handle(), val.get_handle()); }
     bool has(const Value& val) const { return Env::api->set_has(Env::ctx, get_handle(), val.get_handle()); }
     size_t size() const { return Env::api->set_size(Env::ctx, get_handle()); }
-    
+
     List elements() const {
         return List(Env::api->set_elements(Env::ctx, get_handle()));
     }
@@ -297,19 +298,19 @@ class RealMatrix : public Value {
 public:
     RealMatrix(int rows, int cols) : Value(Env::api->make_real_matrix(Env::ctx, rows, cols)) {}
     RealMatrix(JC2_ValueHandle h) : Value(h) {}
-    
+
     double get(int row, int col) const {
         return Env::api->real_matrix_get(Env::ctx, get_handle(), row, col);
     }
-    
+
     void set(int row, int col, double val) {
         Env::api->real_matrix_set(Env::ctx, get_handle(), row, col, val);
     }
-    
+
     int rows() const {
         return Env::api->real_matrix_rows(Env::ctx, get_handle());
     }
-    
+
     int cols() const {
         return Env::api->real_matrix_cols(Env::ctx, get_handle());
     }
@@ -319,7 +320,7 @@ class ComplexMatrix : public Value {
 public:
     ComplexMatrix(int rows, int cols) : Value(Env::api->make_complex_matrix(Env::ctx, rows, cols)) {}
     ComplexMatrix(JC2_ValueHandle h) : Value(h) {}
-    
+
     double get_real(int row, int col) const { return Env::api->complex_matrix_get_real(Env::ctx, get_handle(), row, col); }
     double get_imag(int row, int col) const { return Env::api->complex_matrix_get_imag(Env::ctx, get_handle(), row, col); }
     void set(int row, int col, double r, double i) { Env::api->complex_matrix_set(Env::ctx, get_handle(), row, col, r, i); }
@@ -340,7 +341,7 @@ public:
 class Function : public Value {
 public:
     Function(JC2_ValueHandle h) : Value(h) {}
-    
+
     Value call(const std::vector<Value>& args) const {
         std::vector<JC2_ValueHandle> handles(args.size());
         for (size_t i = 0; i < args.size(); ++i) {
@@ -354,7 +355,7 @@ class BigInt : public Value {
 public:
     BigInt(const std::string& str) : Value(Env::api->make_bigint(Env::ctx, str.c_str())) {}
     BigInt(JC2_ValueHandle h) : Value(h) {}
-    
+
     std::string to_string() const {
         size_t len = 0;
         const char* s = Env::api->bigint_to_string(Env::ctx, get_handle(), &len);
@@ -366,7 +367,7 @@ class Fraction : public Value {
 public:
     Fraction(const Value& num, const Value& den) : Value(Env::api->make_fraction(Env::ctx, num.get_handle(), den.get_handle())) {}
     Fraction(JC2_ValueHandle h) : Value(h) {}
-    
+
     Value num() const { return Value(Env::api->fraction_get_num(Env::ctx, get_handle())); }
     Value den() const { return Value(Env::api->fraction_get_den(Env::ctx, get_handle())); }
 };
@@ -375,11 +376,11 @@ class Namespace : public Value {
 public:
     Namespace(const std::string& name) : Value(Env::api->make_namespace(Env::ctx, name.c_str())) {}
     Namespace(JC2_ValueHandle h) : Value(h) {}
-    
+
     void set(const std::string& key, const Value& val) {
         Env::api->namespace_set(Env::ctx, get_handle(), key.c_str(), val.get_handle());
     }
-    
+
     Value get(const std::string& key) const {
         return Value(Env::api->namespace_get(Env::ctx, get_handle(), key.c_str()));
     }
@@ -391,7 +392,7 @@ public:
 
     Slice(int start, int end, int step) : Value(Env::api->make_slice(Env::ctx, start, end, step)) {}
     Slice(JC2_ValueHandle h) : Value(h) {}
-    
+
     int start() const { return Env::api->slice_get_start(Env::ctx, get_handle()); }
     int end() const { return Env::api->slice_get_end(Env::ctx, get_handle()); }
     int step() const { return Env::api->slice_get_step(Env::ctx, get_handle()); }
@@ -504,4 +505,3 @@ inline Value get_global(const std::string& name) {
 // User must implement: int jc2_init(jc2::Module& mod);
 
 #endif
-

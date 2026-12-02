@@ -67,7 +67,7 @@ static std::pair<jc::DType, bool> parseTensorOptions(int argc, JC2_ValueHandle* 
     bool req_grad = defaultRequiresGrad;
     for (size_t i = start; i < (size_t)argc; ++i) {
         jc2::Value arg(argv[i]);
-        if (arg.is_none()) continue;
+        if (arg.is_uninit() || arg.is_none()) continue;
         if (arg.is_string()) {
             dt = jc::stringToDType(arg.as_string());
         } else {
@@ -740,6 +740,7 @@ FUNC(tensor) {
     bool rg = false;
 
     jc2::Value shape_val = (argc >= 2) ? jc2::Value(argv[1]) : jc2::Value::none();
+    if (shape_val.is_uninit()) shape_val = jc2::Value::none();
 
 
     if (shape_val.is_list()) {
@@ -758,14 +759,14 @@ FUNC(tensor) {
 
     if (argc >= 3) {
         jc2::Value dt_val(argv[2]);
-        if (!dt_val.is_none()) {
+        if (!dt_val.is_none() && !dt_val.is_uninit()) {
             if (!dt_val.is_string()) jc2::throw_error(jc2::ErrorType::TypeError, "dtype must be a string.");
             dt = jc::stringToDType(dt_val.as_string());
         }
     }
     if (argc >= 4) {
         jc2::Value rg_val(argv[3]);
-        if (!rg_val.is_none()) {
+        if (!rg_val.is_none() && !rg_val.is_uninit()) {
             rg = rg_val.as_bool();
         }
     }

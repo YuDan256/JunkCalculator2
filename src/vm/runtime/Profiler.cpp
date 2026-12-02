@@ -19,7 +19,9 @@ void Profiler::beginRun() {
     instructionTotal_ = 0;
     taskCreated_ = taskDone_ = taskCancelled_ = taskFailed_ = 0;
     taskYields_ = taskResumes_ = taskJoins_ = taskSwitches_ = 0;
-    taskSnapshotMs_ = taskRestoreMs_ = 0.0;
+    taskSnapshotMs_ = taskRestoreMs_ = taskDriverMs_ = 0.0;
+    runLoopMs_ = 0.0;
+    GcHeap::get().resetGcTime();
 }
 
 void Profiler::addParseCompile(double ms) {
@@ -109,7 +111,9 @@ void Profiler::clear() {
     parseCompileMs_ = 0.0;
     taskCreated_ = taskDone_ = taskCancelled_ = taskFailed_ = 0;
     taskYields_ = taskResumes_ = taskJoins_ = taskSwitches_ = 0;
-    taskSnapshotMs_ = taskRestoreMs_ = 0.0;
+    taskSnapshotMs_ = taskRestoreMs_ = taskDriverMs_ = 0.0;
+    runLoopMs_ = 0.0;
+    GcHeap::get().resetGcTime();
     wallStarted_ = false;
 }
 
@@ -167,6 +171,9 @@ void Profiler::print() const {
         vmCodeMs += std::max(0.0, record.selfTimeMs);
     }
     double outsideMs = std::max(0.0, vmRunMs - vmCodeMs);
+    double taskSwitchMs = taskSnapshotMs_ + taskRestoreMs_;
+    double taskUnwindMs = std::max(0.0, runLoopMs_ - vmCodeMs - taskSwitchMs);
+    double otherMs = std::max(0.0, outsideMs - taskSwitchMs - taskDriverMs_ - taskUnwindMs);
     auto share = [](double part, double total) -> double {
         return total > 0.0 ? part * 100.0 / total : 0.0;
     };
@@ -191,9 +198,21 @@ void Profiler::print() const {
     metric("Outside VM code", outsideMs,
         outsideMs > vmRunMs * 0.5 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
         "VM run - VM code");
-    metric("Task switch", taskSnapshotMs_ + taskRestoreMs_,
-        taskSnapshotMs_ + taskRestoreMs_ > 1.0 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
-        "subset of outside");
+    metric("Task switch", taskSwitchMs,
+        taskSwitchMs > 1.0 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
+        "snapshot + restore");
+    metric("Task unwind", taskUnwindMs,
+        taskUnwindMs > vmRunMs * 0.2 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
+        "estimated signal unwind");
+    metric("Task driver", taskDriverMs_,
+        taskDriverMs_ > vmRunMs * 0.2 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
+        "outside task slices");
+    metric("GC total", GcHeap::get().gcTimeMs(),
+        GcHeap::get().gcTimeMs() > vmRunMs * 0.2 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
+        "may overlap VM code");
+    metric("Other VM overhead", otherMs,
+        otherMs > vmRunMs * 0.2 ? jc::Ansi::YELLOW : jc::Ansi::GRAY,
+        "residual outside");
 
     std::cout << "\n" << paint("Tasks", jc::Ansi::BRIGHT_CYAN) << "\n";
     std::cout << "  created " << paint(formatCount(taskCreated_), jc::Ansi::WHITE)
@@ -315,4 +334,3 @@ void VM::profileDroppedTaskFrames(TaskState* state) {
 }
 
 } // namespace jc
-

@@ -173,6 +173,32 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
 
     runningTask = task;
     state->running = true;
+    double runMs = 0.0;
+    struct SliceProfileGuard {
+        Profiler* profiler;
+        double* runMs;
+        ~SliceProfileGuard() {
+            if (!profiler) return;
+            profiler->addRunLoop(*runMs);
+        }
+    } sliceGuard{ g_profile ? &profiler : nullptr, &runMs };
+    auto timedRun = [&](int depth) -> Value {
+        auto runStart = std::chrono::steady_clock::now();
+        try {
+            Value result = run(depth);
+            if (g_profile) {
+                runMs += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - runStart).count();
+            }
+            return result;
+        } catch (...) {
+            if (g_profile) {
+                runMs += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - runStart).count();
+            }
+            throw;
+        }
+    };
     deferStack.assign(state->defers.begin(), state->defers.end());
     state->defers.clear();
     taskYielded = false;
@@ -192,7 +218,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
             int depth = pushInvocationFrame(inv);
             taskRootDepth = depth;
             state->hasPendingSend = false;
-            outcome = run(depth);
+            outcome = timedRun(depth);
         } else {
             restoreTaskFrames(task);
             if (state->waitKind != 0 && state->waitResultReady) {
@@ -228,7 +254,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
                     registers[f->registerBase + destOverride] = value;
                 }
             }
-            outcome = run(taskRootDepth);
+            outcome = timedRun(taskRootDepth);
         }
     } catch (const TaskSwitchSignal&) {
         switched = true;
@@ -367,8 +393,27 @@ Value VM::driveTask(ObjTask* entry, bool send, Value value, bool stopOnYield) {
 Value VM::driveTaskFrom(ObjTask* entry, ObjTask* start, bool send, Value value, bool stopOnYield) {
     ObjTask* current = start;
     bool first = true;
+    auto driverStart = std::chrono::steady_clock::now();
+    double sliceMs = 0.0;
+    struct DriverProfileGuard {
+        Profiler* profiler;
+        std::chrono::steady_clock::time_point start;
+        double* sliceMs;
+        ~DriverProfileGuard() {
+            if (!profiler) return;
+            double total = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            double outside = total - *sliceMs;
+            if (outside > 0.0) profiler->addTaskDriver(outside);
+        }
+    } driverGuard{ g_profile ? &profiler : nullptr, driverStart, &sliceMs };
     while (true) {
+        auto sliceStart = std::chrono::steady_clock::now();
         TaskSliceOutcome r = runTaskSlice(current, first && send, value, -1);
+        if (g_profile) {
+            sliceMs += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - sliceStart).count();
+        }
         first = false;
         value = Value::none();
         auto* st = static_cast<TaskState*>(current->state);

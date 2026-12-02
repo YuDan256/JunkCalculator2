@@ -3,6 +3,7 @@
 #define JC2_GCHEAP_H
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -97,22 +98,22 @@ namespace jc {
         void freeObj(Obj* obj) {
             if (isSweeping_) return; // GC 正在清理时，交由 GC 统一回收
             if (obj->isImmortal) return; // 永生代对象永不释放
-            
+
             // ★ 核心修复：只允许非容器且非驻留字符串的纯数据类型立即释放
             // 容器类型、UPVALUE、STRING 等可能被裸指针持有或参与循环引用，必须交由 GC 统一回收
-            bool isContainerOrString = obj->type == ObjType::LIST || obj->type == ObjType::DICT || 
-                                       obj->type == ObjType::SET || obj->type == ObjType::CLOSURE || 
-                                       obj->type == ObjType::CLASS || obj->type == ObjType::INSTANCE || 
-                                       obj->type == ObjType::SUPER_PROXY || obj->type == ObjType::NAMESPACE || 
+            bool isContainerOrString = obj->type == ObjType::LIST || obj->type == ObjType::DICT ||
+                                       obj->type == ObjType::SET || obj->type == ObjType::CLOSURE ||
+                                       obj->type == ObjType::CLASS || obj->type == ObjType::INSTANCE ||
+                                       obj->type == ObjType::SUPER_PROXY || obj->type == ObjType::NAMESPACE ||
                                        obj->type == ObjType::UPVALUE || obj->type == ObjType::STRING ||
                                        obj->type == ObjType::TYPE_DEF;
-            
+
             if (isContainerOrString) return;
 
             if (obj->prev) obj->prev->next = obj->next;
             else objects_ = obj->next;
             if (obj->next) obj->next->prev = obj->prev;
-            
+
             delete obj;
             if (allocsSinceGc_ > 0) allocsSinceGc_--;
         }
@@ -128,6 +129,8 @@ namespace jc {
             return count;
         }
         size_t threshold() const { return gcThreshold_; }
+        double gcTimeMs() const { return gcTimeMs_; }
+        void resetGcTime() { gcTimeMs_ = 0.0; }
         size_t allocsSinceGc() const { return allocsSinceGc_; }
 
         void pushTempRoot(Obj* obj) { tempObjRoots_.push_back(obj); }
@@ -148,13 +151,13 @@ namespace jc {
 
             while (curr != nullptr) {
                 Obj* next = curr->next;
-                bool isContainer = curr->type == ObjType::LIST || curr->type == ObjType::DICT || 
-                                   curr->type == ObjType::SET || curr->type == ObjType::CLOSURE || 
-                                   curr->type == ObjType::CLASS || curr->type == ObjType::INSTANCE || 
-                                   curr->type == ObjType::SUPER_PROXY || curr->type == ObjType::NAMESPACE || 
+                bool isContainer = curr->type == ObjType::LIST || curr->type == ObjType::DICT ||
+                                   curr->type == ObjType::SET || curr->type == ObjType::CLOSURE ||
+                                   curr->type == ObjType::CLASS || curr->type == ObjType::INSTANCE ||
+                                   curr->type == ObjType::SUPER_PROXY || curr->type == ObjType::NAMESPACE ||
                                    curr->type == ObjType::UPVALUE || curr->type == ObjType::TYPE_DEF ||
                                    curr->type == ObjType::TASK;
-                
+
                 // ★ 核心修复：对于非容器类型（如 BigInt, Matrix, Symbolic 等），它们绝不可能产生循环引用。
                 // 因此，只要 refCount > 0，就说明 C++ 栈上或某处有 Value 正在持有它，绝对不能回收！
                 // 这完美解决了 CAS 引擎中大量局部 Value 变量未被 GcValueGuard 保护导致的崩溃问题。
@@ -164,10 +167,10 @@ namespace jc {
                     if (curr->prev) curr->prev->next = curr->next;
                     else objects_ = curr->next;
                     if (curr->next) curr->next->prev = curr->prev;
-                    
+
                     curr->next = garbageList;
                     garbageList = curr;
-                    
+
                     freed++;
                 } else {
                     curr->isMarked = false;
@@ -181,9 +184,9 @@ namespace jc {
             // 优化：只对包含 Value 引用的复杂对象调用 clearTotal，跳过大量基础类型（如 String, Matrix）的虚函数开销
             curr = garbageList;
             while (curr != nullptr) {
-                if (curr->type == ObjType::LIST || curr->type == ObjType::DICT || 
-                    curr->type == ObjType::SET || curr->type == ObjType::CLOSURE || 
-                    curr->type == ObjType::INSTANCE || curr->type == ObjType::NAMESPACE || 
+                if (curr->type == ObjType::LIST || curr->type == ObjType::DICT ||
+                    curr->type == ObjType::SET || curr->type == ObjType::CLOSURE ||
+                    curr->type == ObjType::INSTANCE || curr->type == ObjType::NAMESPACE ||
                     curr->type == ObjType::UPVALUE || curr->type == ObjType::TYPE_DEF ||
                     curr->type == ObjType::CLASS ||
                     curr->type == ObjType::TASK) {
@@ -214,13 +217,13 @@ namespace jc {
         GcHeap() = default;
         ~GcHeap() {
             isSweeping_ = true; // 防止析构期间触发 freeObj 导致链表损坏
-            
+
             auto clearList = [](Obj* list) {
                 Obj* curr = list;
                 while (curr != nullptr) {
-                    if (curr->type == ObjType::LIST || curr->type == ObjType::DICT || 
-                        curr->type == ObjType::SET || curr->type == ObjType::CLOSURE || 
-                        curr->type == ObjType::INSTANCE || curr->type == ObjType::NAMESPACE || 
+                    if (curr->type == ObjType::LIST || curr->type == ObjType::DICT ||
+                        curr->type == ObjType::SET || curr->type == ObjType::CLOSURE ||
+                        curr->type == ObjType::INSTANCE || curr->type == ObjType::NAMESPACE ||
                         curr->type == ObjType::UPVALUE || curr->type == ObjType::TYPE_DEF ||
                         curr->type == ObjType::CLASS) {
                         curr->clearTotal();
@@ -228,7 +231,7 @@ namespace jc {
                     curr = curr->next;
                 }
             };
-            
+
             clearList(objects_);
             clearList(immortals_);
 
@@ -250,6 +253,7 @@ namespace jc {
         Obj* objects_ = nullptr;
         Obj* immortals_ = nullptr;
         size_t allocsSinceGc_ = 0;
+        double gcTimeMs_ = 0.0;
         size_t gcThreshold_ = 65536;
     };
 

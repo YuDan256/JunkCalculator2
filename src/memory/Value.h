@@ -3991,6 +3991,7 @@ inline void GcHeap::markValue(const Value& val) {
 
 inline int GcHeap::collectGarbage() {
     if (gc_locked_) return 0;
+    auto gcProfileStart = std::chrono::steady_clock::now();
     gc_locked_ = true;
 
     if (markCallback) markCallback();
@@ -4027,6 +4028,8 @@ inline int GcHeap::collectGarbage() {
     }
 
     gc_locked_ = false;
+    gcTimeMs_ += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - gcProfileStart).count();
     return freed;
 }
 

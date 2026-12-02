@@ -48,6 +48,8 @@ public:
     void taskJoin() { ++taskJoins_; }
     void taskSwitch() { ++taskSwitches_; }
     void addSnapshotTime(double ms) { taskSnapshotMs_ += ms; }
+    void addTaskDriver(double ms) { taskDriverMs_ += ms; }
+    void addRunLoop(double ms) { runLoopMs_ += ms; }
     void addRestoreTime(double ms) { taskRestoreMs_ += ms; }
 
     void print() const;
@@ -67,6 +69,8 @@ private:
     uint64_t taskJoins_ = 0;
     uint64_t taskSwitches_ = 0;
     double taskSnapshotMs_ = 0.0;
+    double taskDriverMs_ = 0.0;
+    double runLoopMs_ = 0.0;
     double taskRestoreMs_ = 0.0;
     std::chrono::time_point<std::chrono::steady_clock> wallStart_;
     bool wallStarted_ = false;

@@ -286,6 +286,12 @@ void VM::profileDroppedTaskFrames(TaskState* state) {
     }
 }
 
+void VM::profileBeginRun() {
+    if (!g_profile) return;
+    profileWallStart = std::chrono::steady_clock::now();
+    profileWallStarted = true;
+}
+
 void VM::profileFrameEnd(CallFrame* frame) {
     if (!g_profile) return;
     auto endTime = std::chrono::steady_clock::now();
@@ -308,8 +314,14 @@ void VM::profileFrameEnd(CallFrame* frame) {
 }
 
 void VM::printProfileInfo() {
-    if (!g_profile || profileData.empty()) return;
+    if (!g_profile || (profileData.empty() && !profileWallStarted)) return;
     std::cout << "\n" << jc::col(jc::Ansi::BRIGHT_CYAN) << "=== Profiler Results ===" << jc::col(jc::Ansi::RESET) << "\n";
+    if (profileWallStarted) {
+        double wallMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - profileWallStart).count();
+        std::cout << "Total wall time: " << std::fixed << std::setprecision(3)
+                  << (wallMs / 1000.0) << " s (" << wallMs << " ms)\n";
+    }
     std::cout << std::left << std::setw(30) << "Function"
               << std::right << std::setw(10) << "Calls"
               << std::setw(15) << "Insts"

@@ -1222,6 +1222,7 @@ int main(int argc, char* argv[]) {
     // 如果有 --eval 参数，则直接执行并退出
     if (!evalStr.empty()) {
         try {
+            if (g_profile) vm.profileBeginRun();
             jc::Value result = evalCode(evalStr, "<command-line>", false);
             if (!result.isNone()) {
                 std::cout << result << std::endl;
@@ -1240,6 +1241,7 @@ int main(int argc, char* argv[]) {
 
     // 有脚本路径则执行脚本并退出
     if (!scriptPath.empty()) {
+        if (g_profile) vm.profileBeginRun();
         runScript(scriptPath);
         if (g_profile) vm.printProfileInfo();
         vm.shutdown();
@@ -1679,6 +1681,7 @@ int main(int argc, char* argv[]) {
         }
 
         try {
+            if (g_profile) vm.profileBeginRun();
             jc::Value result = evalCode(input, "REPL", false);
             if (!result.isNone()) {
                 vm.setGlobal("ANS", result);

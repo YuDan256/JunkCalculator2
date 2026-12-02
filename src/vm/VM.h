@@ -358,6 +358,8 @@ private:
         uint64_t instructionCount = 0;
     };
     std::unordered_map<std::string, ProfileRecord> profileData;
+    std::chrono::time_point<std::chrono::steady_clock> profileWallStart;
+    bool profileWallStarted = false;
     void profileFrameStart(CallFrame* frame);
     void profileFrameEnd(CallFrame* frame);
     void profilePauseTaskFrames();
@@ -825,7 +827,8 @@ public:
     Value* getRegisters() { return registers; }
 
     void printProfileInfo();
-    void clearProfileData() { profileData.clear(); }
+    void profileBeginRun();
+    void clearProfileData() { profileData.clear(); profileWallStarted = false; }
 
     struct WatchPoint {
         int reg = -1;

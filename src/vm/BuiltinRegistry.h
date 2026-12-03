@@ -299,69 +299,6 @@ namespace helpers {
         return safeResolvePath(path);
     }
 
-    // ★ 边界：本辅助同步执行实例的 __iter__/__next__，无法挂起。
-    //   语言入口若接受任意可迭代值（如 toArray），必须走可恢复操作（见 VM::makeToArrayOperation）；
-    //   其余调用点的接收者都是原生 list/set/string/matrix，不会进入实例分支。
-    template<typename Func>
-    inline bool iterateIterable(const Value& iterable, Func callback) {
-        if (iterable.isInstance() && hasDunder(iterable, "__iter__")) {
-            auto inst = iterable.asInstance();
-            auto [hasIter, iterObj] = invokeDunder(inst, "__iter__");
-            if (hasIter) {
-                GcValueGuard guard(iterObj);
-                auto iterInst = iterObj.asInstance();
-                if (iterInst->c_nativeNext) {
-                    while (true) {
-                        Value nextVal = iterInst->c_nativeNext(iterInst);
-                        if (nextVal.isUninit()) break;
-                        if (!callback(nextVal)) break;
-                    }
-                } else {
-                    while (true) {
-                        // ★ `__next__` 抛 StopIteration = 迭代到头（§2.1.1 / documentation.json）。
-                        //   只裹这一次调用，回调（循环体）在 try 之外。
-                        bool exhausted = false;
-                        Value nextVal;
-                        try {
-                            auto [hasNext, got] = invokeDunder(iterInst, "__next__");
-                            if (!hasNext) break;
-                            nextVal = got;
-                        } catch (const ValueException& e) {
-                            if (!(e.val.isInstance() && err::StopIterationClass &&
-                                  e.val.asInstance()->classDef->conformsTo(err::StopIterationClass))) throw;
-                            exhausted = true;
-                        } catch (const Jc2Error& e) {
-                            if (!(err::StopIterationClass && e.errorClass == err::StopIterationClass)) throw;
-                            exhausted = true;
-                        }
-                        if (exhausted) break;
-                        if (!callback(nextVal)) break;
-                    }
-                }
-                return true;
-            }
-        }
-        // ★ 字符串：按 code point 迭代，元素是长度 1 的字符串。
-        //   与 for-in / spreadPositional / charAt 同一套语义（非 ASCII 用 utf8::substring 切）。
-        //   放在这里让所有依赖 iterateIterable 的内建（map/filter/reduce/any/all/countIf/
-        //   groupBy/indexOf/count/join…）一次性获得字符串支持。
-        if (iterable.isString()) {
-            ObjString* objStr = iterable.asObjString();
-            const std::string& str = objStr->str;
-            if (objStr->isAscii) {
-                for (char ch : str) {
-                    if (!callback(Value(std::string(1, ch)))) break;
-                }
-            } else {
-                size_t len = objStr->charLength;
-                for (size_t ci = 0; ci < len; ++ci) {
-                    if (!callback(Value(utf8::substring(str, ci, 1, false)))) break;
-                }
-            }
-            return true;
-        }
-        return false;
-    }
 
 // ═══════════════════════════════════════════
 // 值比较引擎 (Value Comparison)

@@ -296,15 +296,6 @@ void BuiltinRegistry::registerMatrixOps() {
         Value self = helpers::nativeSelfStack.back();
         Value s(0.0);
         GcValueGuard sGuard(s);
-        bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (first) { s = nextVal; first = false; }
-            else s = s + nextVal;
-            return true;
-        })) {
-            if (first) return Value::fromInt32(0);
-            return s;
-        }
         if (self.isObjType(ObjType::LIST)) {
             const auto& L = static_cast<ObjList*>(self.asObj())->vec;
             if (L.empty()) return Value::fromInt32(0);
@@ -338,15 +329,6 @@ void BuiltinRegistry::registerMatrixOps() {
         Value self = helpers::nativeSelfStack.back();
         Value p(1.0);
         GcValueGuard pGuard(p);
-        bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (first) { p = nextVal; first = false; }
-            else p = p * nextVal;
-            return true;
-        })) {
-            if (first) return Value(1.0);
-            return p;
-        }
         if (self.isObjType(ObjType::LIST)) {
             const auto& L = static_cast<ObjList*>(self.asObj())->vec;
             if (L.empty()) return Value(1.0);

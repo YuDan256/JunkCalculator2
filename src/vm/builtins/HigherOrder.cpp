@@ -63,12 +63,12 @@ void BuiltinRegistry::registerHigherOrder() {
     auto applyCore = [this](const Value& argList, const Value& f) -> Value {
         ObjList* unpackedList = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(unpackedList);
-        
+
         // ★ 与位置解包共用同一套展开协议（list/set/matrix/string + __unpack__），不再走 __iter__
         if (!helpers::spreadPositional(argList, unpackedList->vec)) {
             JC2_THROW(TypeError, "apply() expects a list, set, matrix, string, or an instance with __unpack__().");
         }
-        
+
         return safeCallValue(f, unpackedList->vec);
     };
 
@@ -96,11 +96,21 @@ void BuiltinRegistry::registerHigherOrder() {
 
         ObjList* result = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(result);
-        if (helpers::iterateIterable(iterable, [&](const Value& nextVal) {
-            jc::checkInterrupt();
-            result->vec.push_back(safeCallValue(f, { nextVal }));
-            return true;
-        })) {
+        if (iterable.isString()) {
+            ObjString* objStr = iterable.asObjString();
+            const std::string& str = objStr->str;
+            if (objStr->isAscii) {
+                for (char ch : str) {
+                    jc::checkInterrupt();
+                    result->vec.push_back(safeCallValue(f, { Value(std::string(1, ch)) }));
+                }
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) {
+                    jc::checkInterrupt();
+                    result->vec.push_back(safeCallValue(f, { Value(utf8::substring(str, i, 1, false)) }));
+                }
+            }
             return Value(result);
         }
 
@@ -179,7 +189,7 @@ void BuiltinRegistry::registerHigherOrder() {
 
         Value iterable = argList;
         // ★ 字符串：过滤结果仍是字符串（与 reverse 一致的字符串语义）。
-        //   必须放在通用迭代路径之前 —— 否则会被 iterateIterable 的 list 结果抢先。
+        //   必须放在通用迭代路径之前。
         if (iterable.isString()) {
             ObjString* objStr = iterable.asObjString();
             const std::string& str = objStr->str;
@@ -213,14 +223,6 @@ void BuiltinRegistry::registerHigherOrder() {
 
         ObjList* result = GcHeap::get().allocate<ObjList>();
         GcObjGuard guard(result);
-        if (helpers::iterateIterable(iterable, [&](const Value& nextVal) {
-            jc::checkInterrupt();
-            if (safeCallValue(f, { nextVal }).truthy()) result->vec.push_back(nextVal);
-            return true;
-        })) {
-            return Value(result);
-        }
-
         if (iterable.isObjType(ObjType::LIST)) {
             ObjList* listResult = GcHeap::get().allocate<ObjList>();
             GcObjGuard listGuard(listResult);
@@ -268,13 +270,21 @@ void BuiltinRegistry::registerHigherOrder() {
         bool first = true;
         if (!initVal.isNone()) { acc = initVal; first = false; }
         GcValueGuard guard(acc);
-        
-        if (helpers::iterateIterable(iterable, [&](const Value& nextVal) {
-            jc::checkInterrupt();
-            if (first) { acc = nextVal; first = false; }
-            else acc = safeCallValue(f, { acc, nextVal });
-            return true;
-        })) {
+
+        if (iterable.isString()) {
+            ObjString* objStr = iterable.asObjString();
+            const std::string& str = objStr->str;
+            auto step = [&](const Value& nextVal) {
+                jc::checkInterrupt();
+                if (first) { acc = nextVal; first = false; }
+                else acc = safeCallValue(f, { acc, nextVal });
+            };
+            if (objStr->isAscii) {
+                for (char ch : str) step(Value(std::string(1, ch)));
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) step(Value(utf8::substring(str, i, 1, false)));
+            }
             if (first) JC2_THROW(RuntimeError, "reduce() on empty.");
             return acc;
         }
@@ -308,9 +318,9 @@ void BuiltinRegistry::registerHigherOrder() {
             if (!initVal.isNone()) { listAcc = initVal; }
             else { if (l->vec.empty()) JC2_THROW(RuntimeError, "reduce() on empty."); listAcc = l->vec[0]; startIdx = 1; }
             GcValueGuard listGuard(listAcc);
-            for (size_t i = startIdx; i < l->vec.size(); ++i) { 
-                jc::checkInterrupt(); 
-                listAcc = safeCallValue(f, { listAcc, l->vec[i] }); 
+            for (size_t i = startIdx; i < l->vec.size(); ++i) {
+                jc::checkInterrupt();
+                listAcc = safeCallValue(f, { listAcc, l->vec[i] });
             }
             return listAcc;
         } else if (iterable.isObjType(ObjType::REAL_MATRIX) || iterable.isObjType(ObjType::COMPLEX_MATRIX)) {
@@ -324,9 +334,9 @@ void BuiltinRegistry::registerHigherOrder() {
             if (!initVal.isNone()) { matAcc = initVal; }
             else { if (flatVals.empty()) JC2_THROW(RuntimeError, "reduce() on empty."); matAcc = flatVals[0]; startIdx = 1; }
             GcValueGuard matGuard(matAcc);
-            for (size_t i = startIdx; i < flatVals.size(); ++i) { 
-                jc::checkInterrupt(); 
-                matAcc = safeCallValue(f, { matAcc, flatVals[i] }); 
+            for (size_t i = startIdx; i < flatVals.size(); ++i) {
+                jc::checkInterrupt();
+                matAcc = safeCallValue(f, { matAcc, flatVals[i] });
             }
             return matAcc;
         }
@@ -346,14 +356,20 @@ void BuiltinRegistry::registerHigherOrder() {
     auto iterateAndCheck = [this](const Value& argList, const Value& f, auto checkFn) -> Value {
         Value iterable = argList;
         bool found = false;
-        if (helpers::iterateIterable(iterable, [&](const Value& nextVal) {
-            jc::checkInterrupt();
-            if (checkFn(safeCallValue(f, { nextVal }).truthy())) {
-                found = true;
-                return false; // break
+        if (iterable.isString()) {
+            ObjString* objStr = iterable.asObjString();
+            const std::string& str = objStr->str;
+            auto check = [&](const Value& v) {
+                jc::checkInterrupt();
+                if (checkFn(safeCallValue(f, { v }).truthy())) { found = true; return false; }
+                return true;
+            };
+            if (objStr->isAscii) {
+                for (char ch : str) if (!check(Value(std::string(1, ch)))) break;
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) if (!check(Value(utf8::substring(str, i, 1, false)))) break;
             }
-            return true;
-        })) {
             return Value(found);
         }
         if (iterable.isObjType(ObjType::LIST)) {
@@ -414,11 +430,19 @@ void BuiltinRegistry::registerHigherOrder() {
     auto countIfCore = [](const Value& argList, const Value& f) -> Value {
         if (!callableAcceptsArgCount(f, 1)) JC2_THROW(RuntimeError, "countIf() requires a single-parameter function.");
         int c = 0;
-        if (helpers::iterateIterable(argList, [&](const Value& nextVal) {
-            jc::checkInterrupt();
-            if (safeCallValue(f, { nextVal }).truthy()) c++;
-            return true;
-        })) {
+        if (argList.isString()) {
+            ObjString* objStr = argList.asObjString();
+            const std::string& str = objStr->str;
+            auto check = [&](const Value& v) {
+                jc::checkInterrupt();
+                if (safeCallValue(f, { v }).truthy()) c++;
+            };
+            if (objStr->isAscii) {
+                for (char ch : str) check(Value(std::string(1, ch)));
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) check(Value(utf8::substring(str, i, 1, false)));
+            }
             return Value::fromInt32(c);
         }
         if (argList.isObjType(ObjType::LIST)) {
@@ -459,7 +483,14 @@ void BuiltinRegistry::registerHigherOrder() {
         if (arg.isString()) {
             ObjList* chars = GcHeap::get().allocate<ObjList>();
             GcObjGuard charsGuard(chars);
-            helpers::iterateIterable(arg, [&](const Value& ch) { chars->vec.push_back(ch); return true; });
+            ObjString* objStr = arg.asObjString();
+            const std::string& str = objStr->str;
+            if (objStr->isAscii) {
+                for (char ch : str) chars->vec.push_back(Value(std::string(1, ch)));
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) chars->vec.push_back(Value(utf8::substring(str, i, 1, false)));
+            }
             if (!cmp.isNone()) {
                 if (!callableAcceptsArgCount(cmp, 2)) JC2_THROW(RuntimeError, "sorted() comparator must be a 2-parameter function.");
                 std::stable_sort(chars->vec.begin(), chars->vec.end(), [&](const Value& a, const Value& b) {
@@ -487,11 +518,6 @@ void BuiltinRegistry::registerHigherOrder() {
             const auto& m = static_cast<ObjComplexMatrix*>(arg.asObj())->mat;
             for (int r = 0; r < m.getRows(); ++r)
                 for (int c = 0; c < m.getCols(); ++c) L->vec.push_back(Value(m(r, c)));
-        } else if (arg.isInstance() && helpers::hasDunder(arg, DUNDER_ITER)) {
-            helpers::iterateIterable(arg, [&](const Value& nextVal) {
-                L->vec.push_back(nextVal);
-                return true;
-            });
         } else {
             JC2_THROW(TypeError, "sorted() expects a list, string or matrix.");
         }
@@ -699,4 +725,3 @@ void BuiltinRegistry::registerHigherOrder() {
 // =================================================================
 
 }  // namespace jc
-

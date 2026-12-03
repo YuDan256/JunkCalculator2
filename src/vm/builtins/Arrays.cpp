@@ -380,18 +380,6 @@ void BuiltinRegistry::registerArrayFunctions() {
             }
             return Value::fromInt32(charPos);
         }
-        int idx = 0;
-        int foundIdx = -1;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (Value::equals(nextVal, args[0])) {
-                foundIdx = idx;
-                return false; // break
-            }
-            idx++;
-            return true;
-        })) {
-            return Value::fromInt32(foundIdx);
-        }
         if (self.isObjType(ObjType::LIST)) {
             auto l = static_cast<ObjList*>(self.asObj());
             for (size_t i = 0; i < l->vec.size(); ++i) {
@@ -418,13 +406,6 @@ void BuiltinRegistry::registerArrayFunctions() {
             }
             return Value::fromInt32(found);
         }
-        int c = 0;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (Value::equals(nextVal, args[0])) c++;
-            return true;
-        })) {
-            return Value::fromInt32(c);
-        }
         if (self.isObjType(ObjType::LIST)) {
             auto l = static_cast<ObjList*>(self.asObj());
             int countVal = 0;
@@ -442,13 +423,23 @@ void BuiltinRegistry::registerArrayFunctions() {
         Value self = helpers::nativeSelfStack.back();
         std::ostringstream oss;
         bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (!first) oss << delim;
-            if (nextVal.isString()) oss << nextVal.asString();
-            else oss << nextVal;
-            first = false;
-            return true;
-        })) {
+        if (self.isString()) {
+            ObjString* objStr = self.asObjString();
+            const std::string& str = objStr->str;
+            if (objStr->isAscii) {
+                for (char ch : str) {
+                    if (!first) oss << delim;
+                    oss << ch;
+                    first = false;
+                }
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) {
+                    if (!first) oss << delim;
+                    oss << utf8::substring(str, i, 1, false);
+                    first = false;
+                }
+            }
             return Value(oss.str());
         }
         if (self.isObjType(ObjType::SET)) {
@@ -714,19 +705,11 @@ void BuiltinRegistry::registerListConversion() {
 
     reg("toArray", { 1 }, [this](const std::vector<Value>& args) -> Value {
         Value arg = args[0];
-        // 字符串不走迭代路径：本函数做数值数组化，字符→数字没有既定语义。
-        // （iterateIterable 现在认识字符串，不显式挡住就会改成 asFloat 抛错，错误信息退化。）
         if (arg.isString()) JC2_THROW(TypeError, "expects a List or Iterable.");
-        std::vector<double> flat;
-        if (helpers::iterateIterable(arg, [&](const Value& nextVal) {
-            flat.push_back(nextVal.asFloat());
-            return true;
-        })) {
-            return Value(RealMatrix(1, static_cast<int>(flat.size()), flat));
-        }
         if (!arg.isObjType(ObjType::LIST)) JC2_THROW(TypeError, "expects a List or Iterable.");
         const auto& L = static_cast<ObjList*>(arg.asObj())->vec;
         std::vector<double> listFlat;
+        listFlat.reserve(L.size());
         for (const auto& v : L) listFlat.push_back(v.asFloat());
         return Value(RealMatrix(1, static_cast<int>(listFlat.size()), listFlat));
         }, {"v"});
@@ -856,17 +839,6 @@ void BuiltinRegistry::registerListConversion() {
         GcObjGuard guard(result);
 
         int idx = start;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            ObjList* pair = GcHeap::get().allocate<ObjList>();
-            pair->vec.push_back(Value::fromInt32(idx++));
-            pair->vec.push_back(nextVal);
-            pair->is_frozen = true;
-            result->vec.push_back(Value(pair));
-            return true;
-        })) {
-            return Value(result);
-        }
-
         if (self.isObjType(ObjType::SET)) {
             for (const auto& e : static_cast<ObjSet*>(self.asObj())->entries()) {
                 ObjList* pair = GcHeap::get().allocate<ObjList>();
@@ -949,10 +921,15 @@ void BuiltinRegistry::registerListConversion() {
             }
         };
 
-        if (helpers::iterateIterable(argList, [&](const Value& nextVal) {
-            processElement(nextVal);
-            return true;
-        })) {
+        if (argList.isString()) {
+            ObjString* objStr = argList.asObjString();
+            const std::string& str = objStr->str;
+            if (objStr->isAscii) {
+                for (char ch : str) processElement(Value(std::string(1, ch)));
+            } else {
+                size_t len = objStr->charLength;
+                for (size_t i = 0; i < len; ++i) processElement(Value(utf8::substring(str, i, 1, false)));
+            }
             return Value(result);
         }
 

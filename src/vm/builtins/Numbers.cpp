@@ -144,15 +144,6 @@ void BuiltinRegistry::registerStatistics() {
         Value self = helpers::nativeSelfStack.back();
         Value mx;
         GcValueGuard mxGuard(mx);
-        bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (first) { mx = nextVal; first = false; }
-            else if (VM::activeVM->compareValues(nextVal, mx) > 0) mx = nextVal;
-            return true;
-        })) {
-            if (first) JC2_THROW(MathError, "Cannot compute max of empty iterable.");
-            return mx;
-        }
         if (self.isObjType(ObjType::LIST)) {
             const auto& L = static_cast<ObjList*>(self.asObj())->vec;
             if (L.empty()) JC2_THROW(MathError, "Cannot compute max of empty list.");
@@ -189,15 +180,6 @@ void BuiltinRegistry::registerStatistics() {
         Value self = helpers::nativeSelfStack.back();
         Value mn;
         GcValueGuard mnGuard(mn);
-        bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (first) { mn = nextVal; first = false; }
-            else if (VM::activeVM->compareValues(nextVal, mn) < 0) mn = nextVal;
-            return true;
-        })) {
-            if (first) JC2_THROW(MathError, "Cannot compute min of empty iterable.");
-            return mn;
-        }
         if (self.isObjType(ObjType::LIST)) {
             const auto& L = static_cast<ObjList*>(self.asObj())->vec;
             if (L.empty()) JC2_THROW(MathError, "Cannot compute min of empty list.");
@@ -235,18 +217,6 @@ void BuiltinRegistry::registerStatistics() {
         Value mn, mx;
         GcValueGuard mnGuard(mn);
         GcValueGuard mxGuard(mx);
-        bool first = true;
-        if (helpers::iterateIterable(self, [&](const Value& nextVal) {
-            if (first) { mn = nextVal; mx = nextVal; first = false; }
-            else {
-                if (VM::activeVM->compareValues(nextVal, mx) > 0) mx = nextVal;
-                if (VM::activeVM->compareValues(nextVal, mn) < 0) mn = nextVal;
-            }
-            return true;
-        })) {
-            if (first) JC2_THROW(MathError, "Cannot compute span of empty iterable.");
-            return mx - mn;
-        }
         if (self.isObjType(ObjType::LIST)) {
             const auto& L = static_cast<ObjList*>(self.asObj())->vec;
             if (L.empty()) JC2_THROW(MathError, "Cannot compute span of empty list.");

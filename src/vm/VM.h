@@ -817,7 +817,6 @@ public:
     Value invoke(const Invocation& invocation);
     Value makeIteratorState(const Value& iterObj);
     Value taskIteratorInit(ObjTask* task);
-    Value taskIteratorNext(ObjTask* task);
 
     void triggerDebugger();
     CallFrame* currentDebuggerFrame = nullptr;

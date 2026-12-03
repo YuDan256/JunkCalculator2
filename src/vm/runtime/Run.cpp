@@ -5273,9 +5273,6 @@ Value VM::opIterInit(Value iterable, uint8_t destructFlag) {
 
 Value VM::opIterNext(Value stateVal) {
     auto state = static_cast<ObjList*>(stateVal.asObj());
-    if (!state->vec.empty() && state->vec[0].isTask()) {
-        return taskIteratorNext(static_cast<ObjTask*>(state->vec[0].asObj()));
-    }
     if (state->vec.size() >= 2 && state->vec[1].isInt32()) {
         Value iterTarget = state->vec[0];
         int i = state->vec[1].asInt32();

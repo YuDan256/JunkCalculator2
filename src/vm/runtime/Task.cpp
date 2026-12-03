@@ -568,17 +568,6 @@ Value VM::taskIteratorInit(ObjTask* task) {
     return Value(state);
 }
 
-Value VM::taskIteratorNext(ObjTask* task) {
-    auto* state = static_cast<TaskState*>(task->state);
-    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
-    if (state->failed) throw ValueException(state->error);
-    if (state->done || state->cancelled) return Value::uninit();
-    Value out = driveTask(task, false, Value::none(), true);
-    if (state->failed) throw ValueException(state->error);
-    if (state->done || state->cancelled) return Value::uninit();
-    return out;
-}
-
 Value VM::makeIteratorState(const Value& iterObj) {
     Value rooted = iterObj;
     GcValueGuard iterGuard(rooted);

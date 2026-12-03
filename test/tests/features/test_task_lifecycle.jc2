@@ -530,6 +530,11 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
 }
 
 // T24: task iteration through recoverable collectors
+class TaskSetKey {
+    init(v) = { self.v = v }
+    __hash__() = { yield "hash"; return self.v }
+    __eq__(o) = { yield "eq"; return isinstance(o, TaskSetKey) && self.v == o.v }
+}
 {
     producer() = { yield 1; yield 2; return 3 }
     listTask = spawn { producer() }
@@ -547,6 +552,31 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     cancelledTask = spawn { yield 1 }
     cancelledTask.cancel()
     assertEq(toList(cancelledTask), @[], "T24.collector_cancelled")
+
+    keysTask = spawn { yield TaskSetKey(1); yield TaskSetKey(2) }
+    collectorJob = spawn { return toSet(keysTask) }
+    while (collectorJob.isAlive()) { collectorJob.resume() }
+    assertEq(len(collectorJob.join()), 2, "T24.to_set_suspending_keys")
+}
+
+// T25: collector state-machine boundaries
+{
+    nestedSource = spawn { yield 1; yield 2 }
+    nestedCollector = spawn { return toList(nestedSource) }
+    assertEq(nestedCollector.join(), @[1, 2], "T25.collector_inside_task")
+
+    consumed = spawn { yield 1 }
+    assertEq(toList(consumed), @[1], "T25.first_collection")
+    assertEq(toList(consumed), @[], "T25.second_collection_empty")
+
+    emptyTask = spawn { return 7 }
+    assertEq(toList(emptyTask), @[], "T25.no_yield_discards_return")
+
+    noneTask = spawn { yield none }
+    assertEq(toList(noneTask), @[none], "T25.yield_none_is_value")
+
+    badArrayTask = spawn { yield "not-number" }
+    assertThrows(() => toArray(badArrayTask), "T25.to_array_non_numeric")
 }
 
 print("ALL TASK TESTS PASSED!")

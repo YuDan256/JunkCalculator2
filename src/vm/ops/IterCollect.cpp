@@ -74,7 +74,7 @@ struct VM::IterCollect {
     }
 
     Step resume(Value input) {
-        if (taskMode) {
+        if (taskMode && (stage == 0 || stage == 2)) {
             if (stage == 0) {
                 stage = 2;
                 return taskStep();

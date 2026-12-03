@@ -192,32 +192,6 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     state->running = true;
     taskSwitchPending = false;
     pendingSwitchTask = nullptr;
-    double runMs = 0.0;
-    struct SliceProfileGuard {
-        Profiler* profiler;
-        double* runMs;
-        ~SliceProfileGuard() {
-            if (!profiler) return;
-            profiler->addRunLoop(*runMs);
-        }
-    } sliceGuard{ g_profile ? &profiler : nullptr, &runMs };
-    auto timedRun = [&](int depth) -> Value {
-        auto runStart = std::chrono::steady_clock::now();
-        try {
-            Value result = run(depth);
-            if (g_profile) {
-                runMs += std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - runStart).count();
-            }
-            return result;
-        } catch (...) {
-            if (g_profile) {
-                runMs += std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - runStart).count();
-            }
-            throw;
-        }
-    };
     deferStack.assign(state->defers.begin(), state->defers.end());
     state->defers.clear();
     taskYielded = false;
@@ -237,7 +211,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
             int depth = pushInvocationFrame(inv);
             taskRootDepth = depth;
             state->hasPendingSend = false;
-            outcome = timedRun(depth);
+            outcome = run(depth);
         } else {
             restoreTaskFrames(task);
             if (state->waitKind != 0 && state->waitResultReady) {
@@ -273,7 +247,7 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
                     registers[f->registerBase + destOverride] = value;
                 }
             }
-            outcome = timedRun(taskRootDepth);
+            outcome = run(taskRootDepth);
         }
         if (taskSwitchPending) {
             taskSwitchPending = false;

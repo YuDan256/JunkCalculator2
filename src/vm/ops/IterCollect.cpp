@@ -10,6 +10,7 @@ struct VM::IterCollect {
     VM* vm = nullptr;
     Value target;
     bool toSet = false;
+    bool taskMode = false;
     int stage = 0;              // 0 初始 / 1 等 __iter__ / 2 等 __next__ / 3 插入集合
     bool awaiting = false;
     Value iter;
@@ -32,6 +33,12 @@ struct VM::IterCollect {
         s.kind = StepKind::Suspend;
         s.receiver = receiver;
         s.method = method;
+        return s;
+    }
+    Step taskStep() {
+        Step s;
+        s.kind = StepKind::TaskIterator;
+        s.task = static_cast<ObjTask*>(target.asObj());
         return s;
     }
     Step done(Value v) {
@@ -67,6 +74,15 @@ struct VM::IterCollect {
     }
 
     Step resume(Value input) {
+        if (taskMode) {
+            if (stage == 0) {
+                stage = 2;
+                return taskStep();
+            }
+            if (input.isUninit()) return finish();
+            collected.push_back(input);
+            return taskStep();
+        }
         if (stage == 0) {
             if (target.isObjType(ObjType::LIST) && toSet) {
                 collected = static_cast<ObjList*>(target.asObj())->vec;
@@ -110,7 +126,9 @@ struct VM::IterCollect {
 };
 
 std::shared_ptr<Continuation> VM::makeIterCollectOperation(const Value& target, bool toSet) {
-    if (target.isInstance()) {
+    if (target.isTask()) {
+        // Task 走 TaskIterator Step，不调用 dunder。
+    } else if (target.isInstance()) {
         auto [method, owner] = findDunder(target, "__iter__");
         (void)owner;
         if (!method) return nullptr;
@@ -127,6 +145,7 @@ std::shared_ptr<Continuation> VM::makeIterCollectOperation(const Value& target, 
     call->vm = this;
     call->target = target;
     call->toSet = toSet;
+    call->taskMode = target.isTask();
     auto op = std::make_shared<Continuation>();
     op->resume = [call](Value input) { return call->resume(std::move(input)); };
     op->mark = [call]() { call->mark(); };
@@ -164,10 +183,12 @@ struct VM::ToArrayOp {
 };
 
 std::shared_ptr<Continuation> VM::makeToArrayOperation(const Value& target) {
-    if (!target.isInstance()) return nullptr;
-    auto [method, owner] = findDunder(target, "__iter__");
-    (void)owner;
-    if (!method || !method->isBytecode()) return nullptr;
+    if (!target.isInstance() && !target.isTask()) return nullptr;
+    if (target.isInstance()) {
+        auto [method, owner] = findDunder(target, "__iter__");
+        (void)owner;
+        if (!method || !method->isBytecode()) return nullptr;
+    }
     auto call = std::make_shared<ToArrayOp>();
     call->vm = this;
     call->target = target;
@@ -179,4 +200,3 @@ std::shared_ptr<Continuation> VM::makeToArrayOperation(const Value& target) {
 
 
 }  // namespace jc
-

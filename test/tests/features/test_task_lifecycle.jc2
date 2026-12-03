@@ -529,4 +529,24 @@ assertEq(topRes, none, "T8.top_level_yield_resumed_with_none")
     assertThrows(() => boundary(), "T23.stack_ref_task_boundary")
 }
 
+// T24: task iteration through recoverable collectors
+{
+    producer() = { yield 1; yield 2; return 3 }
+    listTask = spawn { producer() }
+    assertEq(toList(listTask), @[1, 2], "T24.to_list_task")
+
+    setTask = spawn { producer() }
+    assertEq(len(toSet(setTask)), 2, "T24.to_set_task")
+
+    arrayTask = spawn { yield 1; yield 2 }
+    assertEq(toArray(arrayTask).getElement(0, 0), 1, "T24.to_array_task")
+
+    failedTask = spawn { yield 1; throw "collector_boom" }
+    assertThrows(() => toList(failedTask), "T24.collector_failure")
+
+    cancelledTask = spawn { yield 1 }
+    cancelledTask.cancel()
+    assertEq(toList(cancelledTask), @[], "T24.collector_cancelled")
+}
+
 print("ALL TASK TESTS PASSED!")

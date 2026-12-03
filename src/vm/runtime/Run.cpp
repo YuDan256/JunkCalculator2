@@ -516,6 +516,10 @@ Value VM::run(int targetFrameDepth) {
                         frame->ip = ip;
                         continue;
                     }
+                    if (step.kind == StepKind::TaskIterator) {
+                        requestTaskIteratorOperation(step.task);
+                        continue;
+                    }
                     if (step.callee) {
                         Invocation invocation;
                         invocation.fnIdx = step.callee->compiledFnIndex;

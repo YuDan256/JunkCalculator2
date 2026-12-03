@@ -216,10 +216,16 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
             restoreTaskFrames(task);
             if (state->waitKind != 0 && state->waitResultReady) {
                 if (!state->waitThrow) {
-                    int dest = state->waitDest >= 0 ? state->waitDest : destOverride;
-                    if (dest >= 0 && frameCount > 0) {
-                        CallFrame* f = &frames[frameCount - 1];
-                        registers[f->registerBase + dest] = state->waitResult;
+                    if (state->waitKind == 4) {
+                        if (frameCount > 0) {
+                            frames[frameCount - 1].operationResult = state->waitResult;
+                        }
+                    } else {
+                        int dest = state->waitDest >= 0 ? state->waitDest : destOverride;
+                        if (dest >= 0 && frameCount > 0) {
+                            CallFrame* f = &frames[frameCount - 1];
+                            registers[f->registerBase + dest] = state->waitResult;
+                        }
                     }
                 }
                 state->waitKind = 0;
@@ -379,6 +385,21 @@ Value VM::requestTaskIterator(ObjTask* task) {
     return Value::none();
 }
 
+void VM::requestTaskIteratorOperation(ObjTask* task) {
+    if (!task) JC2_THROW(RuntimeError, "Task iterator lost its target.");
+    auto* state = static_cast<TaskState*>(task->state);
+    if (!state) JC2_THROW(RuntimeError, "Invalid task state.");
+    if (task == runningTask) JC2_THROW(RuntimeError, "cannot iterate a running task from itself.");
+    if (state->failed) throw ValueException(state->error);
+    if (state->done || state->cancelled) {
+        if (frameCount > 0) frames[frameCount - 1].operationResult = Value::uninit();
+        return;
+    }
+    if (state->resumeWaiter) JC2_THROW(RuntimeError, "task is already being resumed.");
+    if (g_profile) profiler.taskResume();
+    suspendTaskForSwitch(runningTask, task, 4, -1, Value::none());
+}
+
 void VM::wakeTaskWaiter(ObjTask* waiter, Value value, bool throwError) {
     auto* ws = static_cast<TaskState*>(waiter->state);
     if (!ws) JC2_THROW(RuntimeError, "Invalid task state.");
@@ -462,7 +483,7 @@ Value VM::driveTaskFrom(ObjTask* entry, ObjTask* start, bool send, Value value, 
             pendingTaskError.value = st->error;
             wakeTaskWaiter(waiter, Value::none(), true);
         } else if (st && st->cancelled) {
-            if (ws && ws->waitKind == 3) {
+            if (ws && (ws->waitKind == 3 || ws->waitKind == 4)) {
                 wakeTaskWaiter(waiter, Value::uninit(), false);
             } else {
                 pendingTaskError.active = true;
@@ -473,7 +494,7 @@ Value VM::driveTaskFrom(ObjTask* entry, ObjTask* start, bool send, Value value, 
                 wakeTaskWaiter(waiter, Value::none(), true);
             }
         } else {
-            Value delivered = (ws && ws->waitKind == 3) ? Value::uninit() : (st ? st->result : Value::none());
+            Value delivered = (ws && (ws->waitKind == 3 || ws->waitKind == 4)) ? Value::uninit() : (st ? st->result : Value::none());
             wakeTaskWaiter(waiter, delivered, false);
         }
         current = waiter;

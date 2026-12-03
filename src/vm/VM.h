@@ -40,7 +40,7 @@ enum class ProtocolContinuation : uint8_t {
 
 // A resumable operation is one closure-driven state machine. VM calls
 // resume(none) for the first step and resume(result) after each dunder.
-enum class StepKind : uint8_t { Done, Suspend };
+enum class StepKind : uint8_t { Done, Suspend, TaskIterator };
 
 struct Step {
     StepKind kind = StepKind::Done;
@@ -51,6 +51,7 @@ struct Step {
     std::vector<Value> args;
     ObjClosure* callee = nullptr;   // 直接调用脚本闭包（回调）时使用
     Value callSelf = Value::none();
+    ObjTask* task = nullptr;        // TaskIterator：等待该 task 的下一次 yield
 };
 
 enum class OperationSink : uint8_t { Register, FrameReturn };
@@ -523,6 +524,7 @@ public:
     Value requestTaskResume(ObjTask* task, Value value);
     Value requestTaskJoin(ObjTask* task);
     Value requestTaskIterator(ObjTask* task);
+    void requestTaskIteratorOperation(ObjTask* task);
     void suspendTaskForSwitch(ObjTask* task, ObjTask* target, uint8_t kind, int dest, Value send);
     void wakeTaskWaiter(ObjTask* waiter, Value value, bool throwError);
     int currentCallDest = -1;

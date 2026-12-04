@@ -549,12 +549,14 @@ void BuiltinRegistry::registerControlFlow() {
     regModuleDefault(sys_ns, "exit", {"code"}, 1, [](const std::vector<Value>& args) -> Value {
         int code = 0;
         if (!args[0].isUninit()) {
-            if (!args[0].isNumber()) JC2_THROW(TypeError, "exit() expects an integer code.");
+            if (!args[0].isNumber()) {
+                JC2_THROW(TypeError, "exit() expects an integer code.");
+            }
             code = static_cast<int>(args[0].asFloat());
         }
         std::cout.flush();
         std::cerr.flush();
-        std::exit(code);
+        std::_Exit(code);
     });
     regModuleDefault(sys_ns, "getenv", {"name", "default"}, 1, [](const std::vector<Value>& args) -> Value {
         if (!args[0].isString()) JC2_THROW(TypeError, "getenv() expects a string name.");

@@ -105,9 +105,14 @@ struct TaskRefSnapshot {
     int relativeReg = -1;
 };
 
+struct TaskContext;
+
 struct TaskState {
     ObjClosure* closure = nullptr;
     std::string name;
+    // ★ 运行时执行状态（任务私有 arena/fiber/帧）由 TaskContext 持有。
+    //   当前迁移阶段先保留 frames/registerBlock 兼容旧路径。
+    TaskContext* context = nullptr;
     std::vector<TaskFrameSnapshot> frames;
     std::vector<Value> registerBlock;
     std::vector<TaskRefSnapshot> refBindings;
@@ -191,7 +196,45 @@ struct CallFrame {
     double profileAccumMs = 0.0;
 };
 
-// 待绑定的 ref 实参：argIndex → upvalue（含 const 标记，用于报错）
+// ★ 每任务执行上下文。迁移期间与 TaskState 的旧快照字段并存。
+struct FiberContext {
+    void* rsp = nullptr;
+    void* rbp = nullptr;
+    void* rbx = nullptr;
+    void* r12 = nullptr;
+    void* r13 = nullptr;
+    void* r14 = nullptr; // JIT frameRegs
+    void* r15 = nullptr;
+    void* rdi = nullptr;
+    void* rsi = nullptr;
+    uint32_t mxcsr = 0;
+    void* stackBase = nullptr;
+    void* stackLimit = nullptr;
+    size_t stackSize = 0;
+    uint64_t xmmPad = 0;
+    unsigned char xmm6_15[160] = {};
+    void (*entry)(void*) = nullptr;
+    void* arg = nullptr;
+};
+
+struct TaskContext {
+    // 稳定地址的 register arena 窗口；JIT r14 绑定该地址。
+    Value* arena = nullptr;
+    int arenaBase = 0;
+    int arenaCapacity = 0;
+    int arenaCommitted = 0;
+
+    CallFrame* frames = nullptr;
+    int frameCount = 0;
+    int frameCapacity = 0;
+    bool ownsFrames = false;
+
+    ObjUpVal* openUpvalues = nullptr;
+    std::vector<TaskExceptionHandler> exceptionHandlers;
+    std::vector<ObjClosure*> deferStack;
+
+    FiberContext fiber;
+};
 struct PendingRef {
     int argIndex = 0;
     ObjUpVal* upval = nullptr;
@@ -234,9 +277,38 @@ private:
     // 统一地址空间：100万个槽位，足以容纳极深的调用栈和海量的溢出槽
     static constexpr int MAX_REGISTERS = 1024 * 1024;
     static constexpr int MAX_FRAMES = 1024;
+    // 每任务 arena 初始提交容量（Value 数）；reserve 更大，按需 commit。
+    static constexpr int TASK_ARENA_CAPACITY = 8 * 1024;
+    static constexpr int TASK_ARENA_RESERVE = 1024 * 1024;
 
     Value* registers = nullptr;
+    Value* baseRegisters = nullptr;
     ObjTask* runningTask = nullptr;
+    TaskContext* activeTaskContext = nullptr;
+
+    struct FrameSwitchGuard {
+        VM* vm;
+        TaskContext* prev;
+        TaskContext* target;
+        CallFrame* prevFrames;
+        int prevCount;
+        FrameSwitchGuard(VM* v, TaskContext* p, TaskContext* t)
+            : vm(v), prev(p), target(t), prevFrames(v->frames), prevCount(v->frameCount) {
+            if (prev) {
+                prev->frames = vm->frames;
+                prev->frameCount = vm->frameCount;
+            }
+            vm->frames = target->frames;
+            vm->frameCount = target->frameCount;
+            vm->activeTaskContext = target;
+        }
+        ~FrameSwitchGuard() {
+            if (target) target->frameCount = vm->frameCount;
+            vm->frames = prevFrames;
+            vm->frameCount = prevCount;
+            vm->activeTaskContext = prev;
+        }
+    };
     ObjTask* mainTaskRef = nullptr;   // 主脚本任务：只有它的执行允许进入 JIT
     bool scriptCanSuspend = false;    // 本次脚本的调用树里出现 YIELD：整段脚本不进入 JIT
     size_t compiledMark = 0;         // 上一次 execute 结束时已编译函数的数量，用于界定本次脚本的函数
@@ -513,6 +585,11 @@ public:
     bool needsResumableLookup(const Value& container, const Value& key) const;
     Value resumeTask(ObjTask* task, bool send, Value value);
     Value joinTask(ObjTask* task);
+    bool allocateTaskArena(TaskContext* ctx, int capacity);
+    bool ensureTaskArena(TaskContext* ctx, int neededValues);
+    void releaseTaskArena(TaskContext* ctx);
+    bool allocateTaskFrames(TaskContext* ctx, int capacity);
+    void releaseTaskFrames(TaskContext* ctx);
     void cancelTask(ObjTask* task);
     void suspendTask(ObjTask* task, const Value& yielded, int yieldRegister);
     void restoreTaskFrames(ObjTask* task);
@@ -808,7 +885,7 @@ public:
 
     static inline VM* activeVM = nullptr;
     Value callVMFunction(int fnIdx, const std::vector<Value>& args, ObjClosure* closure = nullptr, Value explicitSelf = Value::none(), Value explicitClass = Value::none());
-    int pushInvocationFrame(const Invocation& invocation);
+    int pushInvocationFrame(const Invocation& invocation, int rootBase = -1);
     bool scheduleProtocolDunder(const Value& self, ObjClosure* method, ObjClass* owner,
                                 std::vector<Value> args, int dst,
                                 ProtocolContinuation continuation, int& outDepth,

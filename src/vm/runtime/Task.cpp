@@ -2,10 +2,94 @@
 #include "vm/internal/DunderNames.h"
 #include "vm/internal/VmInternal.h"
 #include "memory/GcHeap.h"
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
+#ifdef _WIN32
+// windows.h comes from VmInternal.h
+#else
+#include <sys/mman.h>
+#endif
 
 extern bool g_profile;
 
 namespace jc {
+
+bool VM::allocateTaskArena(TaskContext* ctx, int capacity) {
+    if (!ctx || capacity <= 0) return false;
+    if (ctx->arena) return true;
+    const size_t reserveBytes = static_cast<size_t>(TASK_ARENA_RESERVE) * sizeof(Value);
+#ifdef _WIN32
+    void* mem = VirtualAlloc(nullptr, reserveBytes, MEM_RESERVE, PAGE_READWRITE);
+    if (!mem) return false;
+#else
+    void* mem = mmap(nullptr, reserveBytes, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mem == MAP_FAILED) return false;
+#endif
+    ctx->arena = static_cast<Value*>(mem);
+    ctx->arenaBase = 0;
+    ctx->arenaCapacity = TASK_ARENA_RESERVE;
+    ctx->arenaCommitted = 0;
+    if (!ensureTaskArena(ctx, capacity)) {
+        releaseTaskArena(ctx);
+        return false;
+    }
+    return true;
+}
+
+bool VM::ensureTaskArena(TaskContext* ctx, int neededValues) {
+    if (!ctx || !ctx->arena) return false;
+    if (neededValues <= 0) return true;
+    if (neededValues > ctx->arenaCapacity) return false;
+    if (neededValues <= ctx->arenaCommitted) return true;
+    const int pageValues = 4096 / static_cast<int>(sizeof(Value));
+    int committed = ((neededValues + pageValues - 1) / pageValues) * pageValues;
+    if (committed > ctx->arenaCapacity) committed = ctx->arenaCapacity;
+#ifdef _WIN32
+    size_t bytes = static_cast<size_t>(committed - ctx->arenaCommitted) * sizeof(Value);
+    void* p = VirtualAlloc(ctx->arena + ctx->arenaCommitted, bytes, MEM_COMMIT, PAGE_READWRITE);
+    if (!p) return false;
+#endif
+    for (int i = ctx->arenaCommitted; i < committed; ++i) {
+        ctx->arena[i] = Value::none();
+    }
+    ctx->arenaCommitted = committed;
+    return true;
+}
+
+void VM::releaseTaskArena(TaskContext* ctx) {
+    if (!ctx || !ctx->arena) return;
+    if (ctx->arena == registers) registers = baseRegisters;
+#ifdef _WIN32
+    VirtualFree(ctx->arena, 0, MEM_RELEASE);
+#else
+    munmap(ctx->arena, static_cast<size_t>(ctx->arenaCapacity) * sizeof(Value));
+#endif
+    ctx->arena = nullptr;
+    ctx->arenaBase = 0;
+    ctx->arenaCapacity = 0;
+    ctx->arenaCommitted = 0;
+}
+
+bool VM::allocateTaskFrames(TaskContext* ctx, int capacity) {
+    if (!ctx || capacity <= 0) return false;
+    if (ctx->frames) return true;
+    ctx->frames = new CallFrame[capacity];
+    ctx->frameCount = 0;
+    ctx->frameCapacity = capacity;
+    ctx->ownsFrames = true;
+    return true;
+}
+
+void VM::releaseTaskFrames(TaskContext* ctx) {
+    if (!ctx || !ctx->frames) return;
+    if (ctx->ownsFrames) delete[] ctx->frames;
+    ctx->frames = nullptr;
+    ctx->frameCount = 0;
+    ctx->frameCapacity = 0;
+    ctx->ownsFrames = false;
+}
 
 void VM::suspendTask(ObjTask* task, const Value& yielded, int yieldRegister) {
     if (nonSuspendableDepth > 0) {
@@ -95,11 +179,9 @@ void VM::restoreTaskFrames(ObjTask* task) {
     auto* state = static_cast<TaskState*>(task->state);
     if (!state) return;
     auto profileStart = std::chrono::steady_clock::now();
-    int rootBase = 0;
-    if (frameCount > 0) {
-        CallFrame* current = &frames[frameCount - 1];
-        rootBase = current->registerBase + current->function->localCount + current->function->refCount;
-    }
+    // 任务 arena 是任务私有地址空间：恢复时从该 arena 的基址开始，
+    // 不能沿用调用者帧的 registerBase。
+    int rootBase = state->context ? state->context->arenaBase : 0;
     taskRootDepth = frameCount;
     for (auto& snap : state->frames) {
         if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
@@ -197,6 +279,25 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     taskYielded = false;
     taskYieldValue = Value::none();
 
+    if (!state->context) state->context = new TaskContext();
+    if (!state->context->arena &&
+        !allocateTaskArena(state->context, TASK_ARENA_CAPACITY)) {
+        JC2_THROW(RuntimeError, "Task arena allocation failed.");
+    }
+    if (!state->context->frames &&
+        !allocateTaskFrames(state->context, MAX_FRAMES)) {
+        JC2_THROW(RuntimeError, "Task frame allocation failed.");
+    }
+    TaskContext* previousContext = activeTaskContext;
+    Value* previousRegisters = registers;
+    registers = state->context->arena;
+    FrameSwitchGuard frameSwitchGuard(this, previousContext, state->context);
+    struct RegisterArenaGuard {
+        Value*& slot;
+        Value* previous;
+        ~RegisterArenaGuard() { slot = previous; }
+    } registerArenaGuard{registers, previousRegisters};
+
     bool switched = false;
     Value outcome = Value::none();
     try {
@@ -208,7 +309,8 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
             inv.closure = state->closure;
             inv.sink.kind = ReturnSink::Kind::Value;
             state->closure = nullptr;
-            int depth = pushInvocationFrame(inv);
+            int rootBase = state->context ? state->context->arenaBase : 0;
+            int depth = pushInvocationFrame(inv, rootBase);
             taskRootDepth = depth;
             state->hasPendingSend = false;
             outcome = run(depth);
@@ -303,6 +405,8 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
         return result;
     }
     if (state->failed) {
+        releaseTaskFrames(state->context);
+        releaseTaskArena(state->context);
         result.kind = TaskSliceOutcome::Kind::Failed;
         result.value = state->error;
         return result;
@@ -317,6 +421,8 @@ TaskSliceOutcome VM::runTaskSlice(ObjTask* task, bool send, Value value, int des
     state->done = true;
     if (g_profile && task != mainTaskRef) profiler.taskDone();
     state->result = outcome;
+    releaseTaskFrames(state->context);
+    releaseTaskArena(state->context);
     state->frames.clear();
         state->registerBlock.clear();
     state->refBindings.clear();
@@ -542,6 +648,8 @@ void VM::cancelTask(ObjTask* task) {
         }
         cs->cancelled = true;
         cs->done = true;
+        releaseTaskFrames(cs->context);
+        releaseTaskArena(cs->context);
         cs->closure = nullptr;
         if (g_profile) profiler.taskCancelled();
         profileDroppedTaskFrames(cs);

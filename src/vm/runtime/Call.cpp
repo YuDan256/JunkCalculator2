@@ -306,6 +306,12 @@ void VM::execCall(int calleeReg, int argc, int kwArgc, int dstReg, bool isTailCa
             int newBase = isTailCall ? currentFrame->registerBase
                                      : currentFrame->registerBase + callerWindow;
             int newTotalCount = fnDef->localCount + fnDef->refCount;
+            if (runningTask) {
+                auto* ts = static_cast<TaskState*>(runningTask->state);
+                if (ts && ts->context && !ensureTaskArena(ts->context, newBase + newTotalCount)) {
+                    JC2_THROW(RuntimeError, "Task arena exhausted.");
+                }
+            }
             PendingFrameGuard pfg(this, newBase, newTotalCount);
 
             int effectivePosArgc = posArgc;

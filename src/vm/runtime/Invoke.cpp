@@ -685,7 +685,7 @@ void VM::execSuperInvoke(int a, int b, int kwArgc, uint32_t nameIdx, bool isTail
     }
 }
 
-int VM::pushInvocationFrame(const Invocation& invocation) {
+int VM::pushInvocationFrame(const Invocation& invocation, int rootBase) {
     const int fnIdx = invocation.fnIdx;
     const std::vector<Value>& args = invocation.args;
     ObjClosure* closure = invocation.closure;
@@ -698,12 +698,20 @@ int VM::pushInvocationFrame(const Invocation& invocation) {
     newFrame.ip = 0;
 
     int newBase = 0;
-    if (frameCount > 0) {
+    if (rootBase >= 0) {
+        newBase = rootBase;
+    } else if (frameCount > 0) {
         CallFrame* currentFrame = &frames[frameCount - 1];
         newBase = currentFrame->registerBase + currentFrame->function->localCount + currentFrame->function->refCount;
     }
 
     int newTotalCount = fnDef->localCount + fnDef->refCount;
+    if (runningTask) {
+        auto* ts = static_cast<TaskState*>(runningTask->state);
+        if (ts && ts->context && !ensureTaskArena(ts->context, newBase + newTotalCount)) {
+            JC2_THROW(RuntimeError, "Task arena exhausted.");
+        }
+    }
     if (frameCount >= MAX_FRAMES) errCallFrameOverflow();
     PendingFrameGuard pfg(this, newBase, newTotalCount);
 

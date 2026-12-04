@@ -243,6 +243,7 @@ VM::VM() {
     activeVM = this;
     GcHeap::get().isInitializing = true;
     registers = new Value[MAX_REGISTERS];
+    baseRegisters = registers;
     frames = new CallFrame[MAX_FRAMES];
     globalsDataPtr = globals.data();
 
@@ -260,6 +261,19 @@ VM::VM() {
                 if (frame.operation && frame.operation->mark) frame.operation->mark();
             }
             for (auto& v : state->registerBlock) GcHeap::get().markValue(v);
+            if (state->context) {
+                for (int i = 0; state->context->arena && i < state->context->arenaCommitted; ++i) {
+                    GcHeap::get().markValue(state->context->arena[i]);
+                }
+                for (int i = 0; i < state->context->frameCount; ++i) {
+                    CallFrame& f = state->context->frames[i];
+                    if (f.closure) GcHeap::get().markObj(f.closure);
+                    GcHeap::get().markValue(f.selfContext);
+                    GcHeap::get().markValue(f.classContext);
+                    GcHeap::get().markValue(f.jitReturnSlot);
+                    if (f.operation && f.operation->mark) f.operation->mark();
+                }
+            }
             for (ObjClosure* closure : state->defers) GcHeap::get().markObj(closure);
             for (auto& ref : state->refBindings) {
                 if (ref.upval) GcHeap::get().markObj(ref.upval);

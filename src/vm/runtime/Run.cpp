@@ -133,6 +133,19 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
 
     auto* mainTask = GcHeap::get().allocate<ObjTask>();
     auto* mainTaskState = new TaskState();
+    mainTaskState->context = new TaskContext();
+    mainTaskState->context->frames = frames;
+    mainTaskState->context->frameCount = frameCount;
+    mainTaskState->context->frameCapacity = MAX_FRAMES;
+    mainTaskState->context->ownsFrames = false;
+    activeTaskContext = mainTaskState->context;
+    if (!allocateTaskArena(mainTaskState->context, TASK_ARENA_CAPACITY)) {
+        delete mainTaskState->context;
+        delete mainTaskState;
+        JC2_THROW(RuntimeError, "Task arena allocation failed.");
+    }
+    Value* previousRegisters = registers;
+    registers = mainTaskState->context->arena;
     mainTaskState->started = true;
     mainTaskState->name = "<script>";
     mainTask->state = mainTaskState;
@@ -162,6 +175,10 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             }
         }
         if (mainTaskState->done) res = mainTaskState->result;
+        registers = previousRegisters;
+        releaseTaskFrames(mainTaskState->context);
+        releaseTaskArena(mainTaskState->context);
+        activeTaskContext = nullptr;
         this->mainTaskRef = nullptr;
         runningTask = nullptr;
         frames[frameCount].selfContext = Value::none();
@@ -192,6 +209,10 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             frameCount--;
         }
         pendingCallRefs.clear();
+        registers = previousRegisters;
+        releaseTaskFrames(mainTaskState->context);
+        releaseTaskArena(mainTaskState->context);
+        activeTaskContext = nullptr;
         this->mainTaskRef = nullptr;
         throw ValueException(errVal);
     } catch (...) {
@@ -214,6 +235,10 @@ Value VM::execute(const Chunk& mainChunk, int localCount, const std::string& sou
             frameCount--;
         }
         pendingCallRefs.clear();
+        registers = previousRegisters;
+        releaseTaskFrames(mainTaskState->context);
+        releaseTaskArena(mainTaskState->context);
+        activeTaskContext = nullptr;
         this->mainTaskRef = nullptr;
         throw;
     }
@@ -4797,6 +4822,7 @@ Value VM::run(int targetFrameDepth) {
                     Value name = chunk->constants.data()[c];
                     if (name.isString()) state->name = name.asString();
                 }
+                state->context = new TaskContext();
                 task->state = state;
                 getReg(a) = Value(task);
                 break;

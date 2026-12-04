@@ -47,7 +47,15 @@
 namespace jc {
 
 void ObjTask::clear() {
-    delete static_cast<TaskState*>(state);
+    auto* st = static_cast<TaskState*>(state);
+    if (!st) return;
+    if (VM::activeVM) {
+        VM::activeVM->releaseTaskFrames(st->context);
+        VM::activeVM->releaseTaskArena(st->context);
+    }
+    delete st->context;
+    st->context = nullptr;
+    delete st;
     state = nullptr;
 }
 

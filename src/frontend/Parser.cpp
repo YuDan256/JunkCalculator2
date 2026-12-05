@@ -1694,7 +1694,7 @@ namespace jc {
             if (!check(TokenType::RBRACE) &&
                 !check(TokenType::SEMICOLON) &&
                 !check(TokenType::NEWLINE) &&
-                !check(TokenType::END_OF_FILE)) {
+                !isAtEnd()) {
                 value = assignment();
             }
             int endPos = value ? value->endPos

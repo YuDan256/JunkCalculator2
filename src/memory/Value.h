@@ -3066,6 +3066,14 @@ inline bool Value::truthy() const {
         JC2_THROW(TypeError, "Bitwise NOT '~' not supported for '" + typeName() + "'.");
     }
 
+    inline double negateDoubleBits(double v) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        bits ^= 0x8000000000000000ULL;
+        std::memcpy(&v, &bits, sizeof(bits));
+        return v;
+    }
+
     inline Value Value::operator-() const {
         if (isInt32()) {
             int32_t v = asInt32();
@@ -3073,13 +3081,16 @@ inline bool Value::truthy() const {
             return Value::fromInt32(-v);
         }
         if (isBool()) return Value::fromInt32(asBool() ? -1 : 0);
-        if (isFloat()) return Value(-asFloatRaw());
+        if (isFloat()) return Value(negateDoubleBits(asFloatRaw()));
         if (isObj()) {
             Obj* obj = asObj();
             switch (obj->type) {
                 case ObjType::BIGINT: return Value(-static_cast<ObjBigInt*>(obj)->num);
                 case ObjType::FRACTION: return Value(-static_cast<ObjFraction*>(obj)->frac);
-                case ObjType::COMPLEX: return Value(-static_cast<ObjComplex*>(obj)->comp);
+                case ObjType::COMPLEX: {
+                    const Complex& c = static_cast<ObjComplex*>(obj)->comp;
+                    return Value(Complex(negateDoubleBits(c.real), negateDoubleBits(c.imag)));
+                }
                 case ObjType::REAL_MATRIX: return Value(-static_cast<ObjRealMatrix*>(obj)->mat);
                 case ObjType::COMPLEX_MATRIX: return Value(-static_cast<ObjComplexMatrix*>(obj)->mat);
                 case ObjType::SYM_MATRIX: return Value(-static_cast<ObjSymMatrix*>(obj)->mat);

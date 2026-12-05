@@ -5,6 +5,7 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
+#include <cstring>
 
 namespace jc {
 
@@ -94,10 +95,27 @@ struct StrictValueEqual {
         if (lhs.isInt32() != rhs.isInt32()) return false;
         if (lhs.isBool() != rhs.isBool()) return false;
         if (lhs.isFloat() != rhs.isFloat()) return false;
+        if (lhs.isFloat()) {
+            uint64_t a = 0, b = 0;
+            double av = lhs.asFloatRaw(), bv = rhs.asFloatRaw();
+            std::memcpy(&a, &av, sizeof(a));
+            std::memcpy(&b, &bv, sizeof(b));
+            return a == b;
+        }
         if (lhs.isObj() != rhs.isObj()) return false;
         if (lhs.isObj()) {
             if (lhs.asObj()->type != rhs.asObj()->type) return false;
             if (lhs.isString()) return lhs.asString() == rhs.asString();
+            if (lhs.isObjType(ObjType::COMPLEX)) {
+                const auto& a = static_cast<ObjComplex*>(lhs.asObj())->comp;
+                const auto& b = static_cast<ObjComplex*>(rhs.asObj())->comp;
+                uint64_t ar = 0, ai = 0, br = 0, bi = 0;
+                std::memcpy(&ar, &a.real, sizeof(ar));
+                std::memcpy(&ai, &a.imag, sizeof(ai));
+                std::memcpy(&br, &b.real, sizeof(br));
+                std::memcpy(&bi, &b.imag, sizeof(bi));
+                return ar == br && ai == bi;
+            }
             return Value::equals(lhs, rhs);
         }
         return false;

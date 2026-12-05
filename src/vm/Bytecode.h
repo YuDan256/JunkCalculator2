@@ -426,6 +426,16 @@ static inline uint32_t constantTypeTag(const Value& v) {
     return 100u + static_cast<uint32_t>(v.asObj()->type);
 }
 
+static inline uint64_t doubleBits(double d) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &d, sizeof(bits));
+    return bits;
+}
+
+static inline bool sameDoubleBits(double a, double b) {
+    return doubleBits(a) == doubleBits(b);
+}
+
 struct ConstantPoolHash {
     size_t operator()(const Value& v) const {
         return ValueHasher{}(v) ^ (static_cast<size_t>(constantTypeTag(v)) * 0x9E3779B97F4A7C15ULL);
@@ -438,25 +448,43 @@ struct ConstantPoolEqual {
         if (a.isNone() || a.isUninit()) return true;
         if (a.isBool()) return a.asBool() == b.asBool();
         if (a.isInt32()) return a.asInt32() == b.asInt32();
-        if (a.isFloat()) return a.asFloatRaw() == b.asFloatRaw();
+        if (a.isFloat()) return sameDoubleBits(a.asFloatRaw(), b.asFloatRaw());
         Obj* ao = a.asObj();
         Obj* bo = b.asObj();
         switch (ao->type) {
             case ObjType::STRING: return static_cast<ObjString*>(ao)->str == static_cast<ObjString*>(bo)->str;
             case ObjType::BIGINT: return static_cast<ObjBigInt*>(ao)->num == static_cast<ObjBigInt*>(bo)->num;
             case ObjType::FRACTION: return static_cast<ObjFraction*>(ao)->frac == static_cast<ObjFraction*>(bo)->frac;
-            case ObjType::COMPLEX: return static_cast<ObjComplex*>(ao)->comp == static_cast<ObjComplex*>(bo)->comp;
+            case ObjType::COMPLEX: {
+                const auto& ac = static_cast<ObjComplex*>(ao)->comp;
+                const auto& bc = static_cast<ObjComplex*>(bo)->comp;
+                return sameDoubleBits(ac.real, bc.real) &&
+                       sameDoubleBits(ac.imag, bc.imag);
+            }
             case ObjType::REAL_MATRIX: {
                 const auto& am = static_cast<ObjRealMatrix*>(ao)->mat;
                 const auto& bm = static_cast<ObjRealMatrix*>(bo)->mat;
                 if (am.getRows() != bm.getRows() || am.getCols() != bm.getCols()) return false;
-                return am.rawData() == bm.rawData();
+                const auto& ar = am.rawData();
+                const auto& br = bm.rawData();
+                if (ar.size() != br.size()) return false;
+                for (size_t i = 0; i < ar.size(); ++i) {
+                    if (!sameDoubleBits(ar[i], br[i])) return false;
+                }
+                return true;
             }
             case ObjType::COMPLEX_MATRIX: {
                 const auto& am = static_cast<ObjComplexMatrix*>(ao)->mat;
                 const auto& bm = static_cast<ObjComplexMatrix*>(bo)->mat;
                 if (am.getRows() != bm.getRows() || am.getCols() != bm.getCols()) return false;
-                return am.rawData() == bm.rawData();
+                const auto& ar = am.rawData();
+                const auto& br = bm.rawData();
+                if (ar.size() != br.size()) return false;
+                for (size_t i = 0; i < ar.size(); ++i) {
+                    if (!sameDoubleBits(ar[i].real, br[i].real) ||
+                        !sameDoubleBits(ar[i].imag, br[i].imag)) return false;
+                }
+                return true;
             }
             case ObjType::SYM_MATRIX: {
                 const auto& am = static_cast<ObjSymMatrix*>(ao)->mat;

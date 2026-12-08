@@ -263,7 +263,7 @@ inline Value staticsOfValue(const Value& self, const char* what) {
     inline const char* DUNDER_CALL = "__call__";
     inline const char* DUNDER_GETITEM = "__getitem__";
 
-    // invokeDunder / invokeNativeDunder 的声明在 Value.h，定义在 builtins/Registry.cpp。
+    // 原生 dunder 的同步调用入口由 VM::callDunder 承担。
 
 
     // =================================================================

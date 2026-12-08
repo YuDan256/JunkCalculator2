@@ -578,5 +578,3 @@ class TaskSetKey {
     badArrayTask = spawn { yield "not-number" }
     assertThrows(() => toArray(badArrayTask), "T25.to_array_non_numeric")
 }
-
-print("ALL TASK TESTS PASSED!")

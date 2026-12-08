@@ -1068,6 +1068,59 @@ namespace jc {
         }
     }
 
+    void printSymMatrix(std::ostream& out, const SymMatrix& m, const PrintOptions& options,
+                        PrintBudget& budget) {
+        if (m.rows == 0 || m.cols == 0) {
+            out << "[]";
+            return;
+        }
+
+        const int maxRows = options.rows > 0 ? std::min(m.rows, options.rows) : m.rows;
+        const int maxCols = options.cols > 0 ? std::min(m.cols, options.cols) : m.cols;
+        const bool rowsTruncated = maxRows < m.rows;
+        const bool colsTruncated = maxCols < m.cols;
+
+        std::vector<std::vector<std::string>> strs(maxRows, std::vector<std::string>(maxCols));
+        std::vector<size_t> colWidths(maxCols, 0);
+        for (int i = 0; i < maxRows; ++i) {
+            for (int j = 0; j < maxCols; ++j) {
+                strs[i][j] = m(i, j).toString();
+                if (strs[i][j].length() > colWidths[j]) colWidths[j] = strs[i][j].length();
+            }
+        }
+
+        if (!options.twoDimensional) {
+            out << "[";
+            for (int i = 0; i < maxRows; ++i) {
+                if (i > 0) out << "; ";
+                for (int j = 0; j < maxCols; ++j) {
+                    if (j > 0) out << ", ";
+                    if (!budget.take()) { out << "..."; return; }
+                    out << strs[i][j];
+                }
+                if (colsTruncated) out << ", ...";
+            }
+            if (rowsTruncated) out << "; ...";
+            out << "]";
+            return;
+        }
+
+        for (int i = 0; i < maxRows; ++i) {
+            out << "[";
+            for (int j = 0; j < maxCols; ++j) {
+                if (j > 0) out << ", ";
+                if (!budget.take()) { out << "..."; return; }
+                size_t padding = colWidths[j] - strs[i][j].length();
+                for (size_t p = 0; p < padding; ++p) out << ' ';
+                out << strs[i][j];
+            }
+            if (colsTruncated) out << ", ...";
+            out << "]";
+            if (i < maxRows - 1) out << "\n";
+        }
+        if (rowsTruncated) out << "\n[...]";
+    }
+
     std::ostream& operator<<(std::ostream& out, const SymMatrix& m) {
         printSymMatrix(out, m, false);
         return out;

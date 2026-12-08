@@ -18,6 +18,7 @@
 #include <sstream>
 #include <iomanip>
 #include <bit>
+#include "PrintOptions.h"
 #include <numeric>
 #include <map>
 #include <unordered_map>
@@ -167,9 +168,7 @@ namespace jc {
 
     template<typename> struct always_false : std::false_type {};
 
-    std::pair<bool, Value> invokeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args = {});
     // 只调用“原生” dunder（不会让出）；脚本 dunder 必须走可挂起操作，禁止在 C++ 侧同步执行。
-    std::pair<bool, Value> invokeNativeDunder(ObjInstance* inst, const char* methodName, const std::vector<Value>& args = {});
 
     struct SliceInfo {
         int start;
@@ -2682,13 +2681,6 @@ inline bool Value::truthy() const {
             case ObjType::NAMESPACE: return true;
             case ObjType::SLICE: return true;
             case ObjType::INSTANCE: {
-                auto inst = static_cast<ObjInstance*>(obj);
-                auto [foundBool, boolRes] = invokeNativeDunder(inst, "__bool__");
-                if (foundBool) {
-                    if (boolRes.isBool()) return boolRes.asBool();
-                    if (boolRes.isNumber()) return boolRes.asFloat() != 0.0;
-                    return boolRes.truthy();
-                }
                 return true;
             }
             default: return true;
@@ -2864,9 +2856,6 @@ inline bool Value::truthy() const {
                 }
                 case ObjType::INSTANCE: {
                     auto inst1 = static_cast<ObjInstance*>(lobj);
-                    auto [foundEq, eqRes] = invokeNativeDunder(inst1, "__eq__", {rhs});
-                    if (foundEq) return eqRes.truthy();
-
                     auto inst2 = static_cast<ObjInstance*>(robj);
                     if (inst1->is_frozen && inst2->is_frozen && inst1->classDef == inst2->classDef) {
                         if (inst1->ownSize() != inst2->ownSize()) return false;
@@ -2950,15 +2939,6 @@ inline bool Value::truthy() const {
 
 
 
-
-        if (lhs.isInstance()) {
-            auto [foundEq, eqRes] = invokeNativeDunder(lhs.asInstance(), "__eq__", {rhs});
-            if (foundEq) return eqRes.truthy();
-        }
-        if (rhs.isInstance()) {
-            auto [foundEq, eqRes] = invokeNativeDunder(rhs.asInstance(), "__eq__", {lhs});
-            if (foundEq) return eqRes.truthy();
-        }
 
         auto getNumeric = [](const Value& v) -> std::optional<Complex> {
             try {
@@ -3344,13 +3324,31 @@ inline ObjClosure* Value::asFunction() const {
 // 打印保护：顶层容器最多展示的元素数量，超出截断为 "..."（防刷屏）
 inline constexpr size_t kMaxPrintElements = 50;
 
-// 核心打印：full=false 可读（截断、矩阵 2D、字符串裸、instance __str__），full=true 精确（完整、矩阵 1D、字符串带引号、instance __repr__）
-inline void printValue(std::ostream& os, const Value& val, bool full, std::vector<const void*>& visited,
-                       bool nested = false) {
-    auto printNested = [&os, &visited, full](const Value& v) {
-        if (v.isNone()) os << "none";
-        else if (v.isUninit()) os << "<uninit>";
-        else printValue(os, v, full, visited, true);  // ★ 共享 visited，容器内元素沿用当前 full；nested 保留引号/循环检测
+inline void printQuotedString(std::ostream& os, const std::string& text) {    os << '"';
+    for (unsigned char c : text) {
+        switch (c) {
+            case '"': os << "\\\""; break;
+            case '\\': os << "\\\\"; break;
+            case '\n': os << "\\n"; break;
+            case '\r': os << "\\r"; break;
+            case '\t': os << "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    static const char* hex = "0123456789abcdef";
+                    os << "\\x" << hex[c >> 4] << hex[c & 0xF];
+                } else {
+                    os << static_cast<char>(c);
+                }
+        }
+    }
+    os << '"';
+}
+
+inline void printValue(std::ostream& os, const Value& val, const PrintOptions& options,
+                       PrintBudget& budget, std::vector<const void*>& visited, bool nested = false) {
+    if (!budget.take()) { os << "..."; return; }
+    auto printNested = [&os, &options, &budget, &visited](const Value& v) {
+        printValue(os, v, options, budget, visited, true);
     };
 
     if (val.isNone()) { os << "none"; return; }
@@ -3358,21 +3356,14 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
     if (val.isBool()) { os << (val.asBool() ? "true" : "false"); return; }
     if (val.isInt32()) { os << val.asInt32(); return; }
     if (val.isFloat()) {
-        double v = val.asFloatRaw();
-        std::ostringstream temp;
-        temp << v;
-        std::string s = temp.str();
-        if (std::isfinite(v) && s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos) {
-            s += ".0";
-        }
-        os << s;
+        os << formatDoubleShortest(val.asFloatRaw());
         return;
     }
 
     Obj* obj = val.asObj();
     switch (obj->type) {
         case ObjType::STRING:
-            if (full || nested) os << "\"" << static_cast<ObjString*>(obj)->str << "\"";
+            if (options.quoteStrings || nested) printQuotedString(os, static_cast<ObjString*>(obj)->str);
             else os << static_cast<ObjString*>(obj)->str;
             break;
         case ObjType::BIGINT: os << static_cast<ObjBigInt*>(obj)->num; break;
@@ -3381,19 +3372,19 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
         case ObjType::REAL_MATRIX: {
             const auto& m = static_cast<ObjRealMatrix*>(obj)->mat;
             if (m.getRows() * m.getCols() == 0) os << "[]";
-            else printMatrix(os, m, full);
+            else printMatrix(os, m, options, budget);
             break;
         }
         case ObjType::COMPLEX_MATRIX: {
             const auto& m = static_cast<ObjComplexMatrix*>(obj)->mat;
             if (m.getRows() * m.getCols() == 0) os << "[]";
-            else printMatrix(os, m, full);
+            else printMatrix(os, m, options, budget);
             break;
         }
         case ObjType::SYM_MATRIX: {
             const auto& m = static_cast<ObjSymMatrix*>(obj)->mat;
             if (m.getRows() * m.getCols() == 0) os << "[]";
-            else printSymMatrix(os, m, full);
+            else printSymMatrix(os, m, options, budget);
             break;
         }
         case ObjType::SYMBOLIC: os << static_cast<ObjSym*>(obj)->sym.toString(); break;
@@ -3429,7 +3420,7 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             os << "@[";
             size_t shown = 0;
             for (size_t i = 0; i < list->vec.size(); ++i) {
-                if (!full && shown == kMaxPrintElements) { os << ", ..."; break; }
+                if (options.elems > 0 && shown == static_cast<size_t>(options.elems)) { os << ", ..."; break; }
                 if (shown > 0) os << ", ";
                 try { printNested(list->vec[i]); } catch (...) { os << "?"; }
                 ++shown;
@@ -3445,7 +3436,7 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             size_t shown = 0;
             for (size_t i = 0; i < dict->storageSize(); ++i) {
                 if (!dict->isAlive(i)) continue;
-                if (!full && shown == kMaxPrintElements) { os << ", ..."; break; }
+                if (options.elems > 0 && shown == static_cast<size_t>(options.elems)) { os << ", ..."; break; }
                 if (shown > 0) os << ", ";
                 try { printNested(dict->keyAt(i)); } catch (...) { os << "?"; }
                 os << ": ";
@@ -3463,7 +3454,7 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             size_t shown = 0;
             for (size_t i = 0; i < set->storageSize(); ++i) {
                 if (!set->isAlive(i)) continue;
-                if (!full && shown == kMaxPrintElements) { os << ", ..."; break; }
+                if (options.elems > 0 && shown == static_cast<size_t>(options.elems)) { os << ", ..."; break; }
                 if (shown > 0) os << ", ";
                 try { printNested(set->keyAt(i)); } catch (...) { os << "?"; }
                 ++shown;
@@ -3477,37 +3468,6 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
             std::string cname = inst->classDef ? inst->classDef->name : "unknown";
             std::string prefix = cname.empty() ? "anonymous class" : cname;
             if (guard.isCycle) { os << "<" << prefix << " {...}>"; break; }
-
-            try {
-                if (full || nested) {
-                    auto [foundRepl, replRes] = invokeNativeDunder(inst, "__repr__");
-                    if (foundRepl) {
-                        if (replRes.isString()) os << replRes.asString();
-                        else printValue(os, replRes, full, visited, true);
-                        break;
-                    }
-                    auto [foundStr, strRes] = invokeNativeDunder(inst, "__str__");
-                    if (foundStr) {
-                        if (strRes.isString()) os << strRes.asString();
-                        else printValue(os, strRes, full, visited, true);
-                        break;
-                    }
-                } else {
-                    auto [foundStr, strRes] = invokeNativeDunder(inst, "__str__");
-                    if (foundStr) {
-                        if (strRes.isString()) os << strRes.asString();
-                        else printValue(os, strRes, full, visited, true);
-                        break;
-                    }
-                    auto [foundRepl, replRes] = invokeNativeDunder(inst, "__repr__");
-                    if (foundRepl) {
-                        if (replRes.isString()) os << replRes.asString();
-                        else printValue(os, replRes, full, visited, true);
-                        break;
-                    }
-                }
-            } catch (...) {}
-
 
             os << "<" << prefix << " {";
                 bool first = true;
@@ -3537,14 +3497,20 @@ inline void printValue(std::ostream& os, const Value& val, bool full, std::vecto
 inline std::string Value::toString() const {
     std::ostringstream oss;
     std::vector<const void*> visited;
-    printValue(oss, *this, false, visited);
+    PrintOptions options;
+    PrintBudget budget(options);
+    printValue(oss, *this, options, budget, visited);
     return oss.str();
 }
 
 inline std::string Value::toRepr() const {
     std::ostringstream oss;
     std::vector<const void*> visited;
-    printValue(oss, *this, true, visited);
+    PrintOptions options;
+    options.quoteStrings = true;
+    options.useRepr = true;
+    PrintBudget budget(options);
+    printValue(oss, *this, options, budget, visited);
     return oss.str();
 }
 
@@ -3861,12 +3827,6 @@ inline size_t ValueHasher::operator()(const Value& v) const {
         }
         case ObjType::INSTANCE: {
             auto inst = static_cast<ObjInstance*>(obj);
-
-            auto [foundHash, hashRes] = invokeNativeDunder(inst, "__hash__");
-            if (foundHash) {
-                size_t h = 0;
-                if (hashFromDunderResult(hashRes, h)) return h;
-            }
             if (inst->is_frozen) return frozenInstanceHash(inst);
             errUnhashable();
         }

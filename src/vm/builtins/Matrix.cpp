@@ -396,6 +396,36 @@ void BuiltinRegistry::registerMatrixOps() {
     regMethod(VM::activeVM->matrixProto, "col", {}, colFn);
     regMethod(VM::activeVM->matrixProto, "cols", {}, colFn);
 
+    auto prettyFn = [](const std::vector<Value>& args) -> Value {
+        Value self = helpers::nativeSelfStack.back();
+        auto readLimit = [](const Value& v, int fallback) -> int {
+            if (v.isUninit()) return fallback;
+            if (!v.isInt32() && !v.isFloat()) {
+                JC2_THROW(TypeError, "pretty() limits must be integers.");
+            }
+            int n = static_cast<int>(v.asFloat());
+            if (n < 0) JC2_THROW(ValueError, "pretty() limits must be >= 0.");
+            return n;
+        };
+        PrintOptions options;
+        options.twoDimensional = true;
+        options.rows = readLimit(args[0], options.rows);
+        options.cols = readLimit(args[1], options.cols);
+        PrintBudget budget(options);
+        std::ostringstream oss;
+        if (self.isObjType(ObjType::REAL_MATRIX)) {
+            printMatrix(oss, static_cast<ObjRealMatrix*>(self.asObj())->mat, options, budget);
+        } else if (self.isObjType(ObjType::COMPLEX_MATRIX)) {
+            printMatrix(oss, static_cast<ObjComplexMatrix*>(self.asObj())->mat, options, budget);
+        } else if (self.isObjType(ObjType::SYM_MATRIX)) {
+            printSymMatrix(oss, static_cast<ObjSymMatrix*>(self.asObj())->mat, options, budget);
+        } else {
+            JC2_THROW(TypeError, "pretty() requires a matrix.");
+        }
+        return Value(oss.str());
+    };
+    regMethod(VM::activeVM->matrixProto, "pretty", {"rows", "cols"}, prettyFn, 2);
+
     // --- 元素/行列访问 ---
     auto getElementFn = [](const std::vector<Value>& args) -> Value {
         Value self = helpers::nativeSelfStack.back();

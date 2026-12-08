@@ -195,7 +195,7 @@ namespace helpers {
         return false;
     }
 
-    // ★ 展开成位置参数（list/set/matrix/string + 带 __unpack__ 的实例）
+    // ★ 展开成位置参数（list/set/matrix/string）
     //   返回 false 表示不是可展开类型（由调用方报错）
     inline bool spreadPositional(const Value& iterable, std::vector<Value>& out) {
         if (iterable.isObjType(ObjType::LIST)) {
@@ -227,15 +227,6 @@ namespace helpers {
             }
             return true;
         }
-        if (iterable.isInstance() && hasDunder(iterable, "__unpack__")) {
-            auto [found, unpacked] = invokeDunder(iterable.asInstance(), "__unpack__");
-            if (found) {
-                GcValueGuard guard(unpacked);
-                if (!unpacked.isObjType(ObjType::LIST)) JC2_THROW(TypeError, "__unpack__() must return a list.");
-                for (auto& e : static_cast<ObjList*>(unpacked.asObj())->vec) out.push_back(e);
-                return true;
-            }
-        }
         return false;
     }
     // ==============================================================
@@ -243,35 +234,6 @@ namespace helpers {
     // ==============================================================
     inline std::vector<Value> nativeSelfStack;
     inline std::vector<Value> nativeClassStack;
-
-    inline std::pair<bool, Value> tryCallDunder(
-        ObjInstance* inst,
-        const char* methodName,
-        const std::vector<Value>& args = {})
-    {
-        auto c = inst->classDef;
-        std::string sname(methodName);
-        while (c) {
-            auto it = c->properties.find(sname);
-            if (it != c->properties.end() && it->second.val.isFunctionClosure()) {
-                // ★ 启用原生无污染栈压入环境 (避开污染 globals! )
-                nativeSelfStack.push_back(Value(inst));
-                nativeClassStack.push_back(Value(c));
-                Value result;
-                try {
-                    result = safeCallFunction(it->second.val.asFunction(), args);
-                }
-                catch (...) {
-                    nativeSelfStack.pop_back(); nativeClassStack.pop_back();
-                    throw;
-                }
-                nativeSelfStack.pop_back(); nativeClassStack.pop_back();
-                return { true, result };
-            }
-            c = c->parent;
-        }
-        return { false, Value::none() };
-    }
 
     inline std::function<Value(const std::string&)> evalCallback = nullptr;
     // ★ 可注入的 runFile 回调（导入脚本使用）

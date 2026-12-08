@@ -2,6 +2,7 @@
 #define JC2_SYMMATRIX_H
 
 #include "Symbolic.h"
+#include "../memory/PrintOptions.h"
 #include <vector>
 #include <stdexcept>
 #include <iostream>
@@ -122,6 +123,8 @@ namespace jc {
         // --- 格式化输出 ---
         friend std::ostream& operator<<(std::ostream& out, const SymMatrix& m);
         friend void printSymMatrix(std::ostream& out, const SymMatrix& m, bool full);
+        friend void printSymMatrix(std::ostream& out, const SymMatrix& m, const PrintOptions& options,
+                                   PrintBudget& budget);
     };
 
 } // namespace jc

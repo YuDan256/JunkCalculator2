@@ -543,41 +543,19 @@ inline constexpr int kMaxPrintMatrixDim = 10;
             strs.assign(displayRows, std::vector<std::string>(displayCols));
             colWidths.assign(displayCols, 0);
 
-            // ★ 修复：按行独立提取参考容差 (Row-based scaling) 解决显示遮蔽
-            std::vector<double> rowScale(displayRows, 0.0);
-            for (int i = 0; i < displayRows; ++i) {
-                for (int j = 0; j < displayCols; ++j) {
-                    rowScale[i] = std::max(rowScale[i], magnitudeOf((*this)(i, j)));
-                }
-                rowScale[i] = std::max(rowScale[i], 1e-30); // 兜底
-            }
-
             for (int i = 0; i < displayRows; ++i) {
                 for (int j = 0; j < displayCols; ++j) {
                     std::ostringstream oss;
                     T val = (*this)(i, j);
 
                     if constexpr (std::is_same_v<T, double>) {
-                        val = Tol::clean(val, rowScale[i]);
-
-                        std::ostringstream temp;
-                        temp << val;
-                        std::string s = temp.str();
-                        if (std::isfinite(val) && s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos) {
-                            s += ".0";
-                        }
-                        oss << s;
+                        oss << formatDoubleShortest(val);
                     }
                     else if constexpr (std::is_same_v<T, Complex>) {
-                        Complex cv = Complex::cleaned(val);
-                        cv.real = Tol::clean(cv.real, rowScale[i]);
-                        cv.imag = Tol::clean(cv.imag, rowScale[i]);
-
-                        oss << cv;
+                        oss << val;
                     }
                     else {
-                        if (isEssentiallyZero(val)) oss << 0;
-                        else oss << val;
+                        oss << val;
                     }
 
                     strs[i][j] = oss.str();
@@ -586,6 +564,51 @@ inline constexpr int kMaxPrintMatrixDim = 10;
                     }
                 }
             }
+        }
+
+        friend void printMatrix(std::ostream& out, const Matrix& m, const PrintOptions& options,
+                                PrintBudget& budget) {
+            if (m.rows == 0 || m.cols == 0) { out << "[]"; return; }
+
+            const int maxRows = options.rows > 0 ? std::min(m.rows, options.rows) : m.rows;
+            const int maxCols = options.cols > 0 ? std::min(m.cols, options.cols) : m.cols;
+            const bool rowsTruncated = maxRows < m.rows;
+            const bool colsTruncated = maxCols < m.cols;
+
+            std::vector<std::vector<std::string>> strs;
+            std::vector<size_t> colWidths;
+            m.buildDisplayStrings(strs, colWidths, maxRows, maxCols);
+
+            if (!options.twoDimensional) {
+                out << "[";
+                for (int i = 0; i < maxRows; ++i) {
+                    if (i > 0) out << "; ";
+                    for (int j = 0; j < maxCols; ++j) {
+                        if (j > 0) out << ", ";
+                        if (!budget.take()) { out << "..."; return; }
+                        out << strs[i][j];
+                    }
+                    if (colsTruncated) out << ", ...";
+                }
+                if (rowsTruncated) out << "; ...";
+                out << "]";
+                return;
+            }
+
+            for (int i = 0; i < maxRows; ++i) {
+                out << "[";
+                for (int j = 0; j < maxCols; ++j) {
+                    if (j > 0) out << ", ";
+                    if (!budget.take()) { out << "..."; return; }
+                    size_t padding = colWidths[j] - strs[i][j].length();
+                    for (size_t p = 0; p < padding; ++p) out << ' ';
+                    out << strs[i][j];
+                }
+                if (colsTruncated) out << ", ...";
+                out << "]";
+                if (i < maxRows - 1) out << "\n";
+            }
+            if (rowsTruncated) out << "\n[...]";
         }
 
         // 打印核心：full=true 为 1D 紧凑（完整可往返），false 为 2D 排版（截断可读）

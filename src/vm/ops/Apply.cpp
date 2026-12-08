@@ -12,6 +12,7 @@ struct VM::ApplyOp {
     Value f;
     std::vector<Value> unpacked;
     bool awaiting = false;
+    bool awaitingUnpack = false;
 
     void mark() {
         GcHeap& heap = GcHeap::get();
@@ -25,6 +26,13 @@ struct VM::ApplyOp {
         s.kind = StepKind::Done;
         s.value = std::move(v);
         return s;
+    }
+
+    void appendUnpacked(const Value& value) {
+        if (!value.isObjType(ObjType::LIST)) {
+            JC2_THROW(TypeError, "__unpack__() must return a list.");
+        }
+        for (auto& e : static_cast<ObjList*>(value.asObj())->vec) unpacked.push_back(e);
     }
 
     bool spread() {
@@ -46,27 +54,62 @@ struct VM::ApplyOp {
             for (int c = 0; c < m.getCols(); ++c) unpacked.push_back(Value(m.getCol(c)));
             return true;
         }
+        if (self.isString()) {
+            ObjString* s = self.asObjString();
+            if (s->isAscii) {
+                for (char ch : s->str) unpacked.push_back(Value(std::string(1, ch)));
+            } else {
+                for (size_t i = 0; i < s->charLength; ++i) {
+                    unpacked.push_back(Value(utf8::substring(s->str, i, 1, false)));
+                }
+            }
+            return true;
+        }
         return false;
     }
 
     Step resume(Value input) {
-        if (awaiting) return done(std::move(input));
-        if (!spread()) JC2_THROW(TypeError, "apply() expects a list, set, or matrix.");
-        Step s;
-        s.kind = StepKind::Suspend;
-        s.callee = f.asFunction();
-        s.args = unpacked;
-        awaiting = true;
-        return s;
+        if (awaitingUnpack) {
+            appendUnpacked(input);
+            awaitingUnpack = false;
+        } else if (awaiting) {
+            return done(std::move(input));
+        }
+        bool didSpread = spread();
+        if (!didSpread) {
+            if (!self.isInstance()) {
+                JC2_THROW(TypeError, "apply() expects a list, set, matrix, string, or an instance with __unpack__().");
+            }
+            bool found = false;
+            Step step = vm->dispatchDunder(self, "__unpack__", {}, found);
+            if (!found) JC2_THROW(TypeError, "apply() expects a list, set, matrix, string, or an instance with __unpack__().");
+            if (step.kind == StepKind::Suspend) {
+                awaitingUnpack = true;
+                return step;
+            }
+            appendUnpacked(step.value);
+        }
+
+        if (f.asFunction()->isBytecode()) {
+            Step s;
+            s.kind = StepKind::Suspend;
+            s.callee = f.asFunction();
+            s.args = unpacked;
+            awaiting = true;
+            return s;
+        }
+        return done(helpers::safeCallValue(f, unpacked));
     }
 };
 
 std::shared_ptr<Continuation> VM::makeApplyOperation(const Value& self, const std::vector<Value>& args) {
     if (args.size() != 1 || !args[0].isFunctionClosure()) return nullptr;
     auto fn = args[0].asFunction();
-    if (!fn->isBytecode()) return nullptr;
+    bool selfHasUnpack = self.isInstance() && findDunder(self, "__unpack__").first;
+    if (!fn->isBytecode() && !selfHasUnpack) return nullptr;
     if (!self.isObjType(ObjType::LIST) && !self.isObjType(ObjType::SET)
-        && !self.isObjType(ObjType::REAL_MATRIX) && !self.isObjType(ObjType::COMPLEX_MATRIX)) {
+        && !self.isObjType(ObjType::REAL_MATRIX) && !self.isObjType(ObjType::COMPLEX_MATRIX)
+        && !self.isString() && !selfHasUnpack) {
         return nullptr;
     }
     auto call = std::make_shared<ApplyOp>();

@@ -4458,7 +4458,7 @@
     },
     "str": {
       "signature": "str(x)",
-      "desc": "Converts any value to a string representation. Calls __str__ on instances if available.",
+      "desc": "Converts any value to a display string using the default print budget. Strings are returned without quotes; instances use __str__ when available.",
       "aliases": [
         "string"
       ],
@@ -5182,10 +5182,11 @@
       ]
     },
     "repr": {
-      "signature": "repr(x)",
-      "desc": "Returns the string representation of x, the same text as str(x).",
+      "signature": "repr(x, [elems], [rows], [cols], [nodes])",
+      "desc": "Returns an exact string representation. elems limits list/dict/set elements, rows and cols limit matrix dimensions, and nodes limits the whole value tree. 0 disables a limit; negative values raise ValueError.",
       "examples": [
-        "repr(frac(1, 2))"
+        "repr(frac(1, 2))",
+        "repr([1, 2, 3], elems=2)"
       ]
     },
     "ln": {
@@ -6096,6 +6097,13 @@
       ],
       "examples": [
         "[1, 2; 3, 4].col()"
+      ]
+    },
+    "pretty": {
+      "signature": "A.pretty([rows], [cols])",
+      "desc": "Returns the matrix as a two-dimensional string. rows and cols limit the displayed dimensions; 0 disables a limit.",
+      "examples": [
+        "[1, 2; 3, 4].pretty()"
       ]
     },
     "reshape": {

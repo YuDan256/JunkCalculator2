@@ -38,11 +38,32 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::vector
     builtinParamTypes[name] = std::move(paramTypes);
     builtinReturnType[name] = std::move(returnType);
     builtinDefaultCount[name] = defaultCount;
-    if (name == "len" || name == "str" || name == "print") {
-        ProtocolKind kind = name == "len" ? ProtocolKind::Len
-                          : (name == "str" ? ProtocolKind::Str : ProtocolKind::Print);
-        nameOperationFactories[name] = [this, kind](const std::vector<Value>& args) {
-            return makeProtocolOperation(kind, args, " ", "\n");
+    if (name == "len") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) {
+            return makeProtocolOperation(ProtocolKind::Len, args, " ", "\n");
+        };
+    }
+    if (name == "str") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            if (args.size() != 1) return nullptr;
+            PrintOptions options;
+            return makeRenderOperation({args[0]}, options, false, " ", "\n");
+        };
+    }
+    if (name == "print") {
+        nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
+            std::vector<Value> items;
+            std::string sep = " ";
+            std::string end = "\n";
+            if (!args.empty() && args[0].isObjType(ObjType::LIST)) {
+                items = static_cast<ObjList*>(args[0].asObj())->vec;
+            } else {
+                items = args;
+            }
+            if (args.size() > 1 && !args[1].isUninit()) sep = args[1].asString();
+            if (args.size() > 2 && !args[2].isUninit()) end = args[2].asString();
+            PrintOptions options;
+            return makeRenderOperation(std::move(items), options, true, sep, end);
         };
     }
     if (name == "abs") {
@@ -84,10 +105,24 @@ void VM::registerBuiltin(const std::string& name, NativeCallable fn, std::vector
     }
     if (name == "repr") {
         nameOperationFactories[name] = [this](const std::vector<Value>& args) -> std::shared_ptr<Continuation> {
-            if (args.size() != 1 || !args[0].isInstance()) return nullptr;
-            if (findDunder(args[0], "__repr__").first) return makeDunderOperation(args[0], "__repr__", {}, 2);
-            if (findDunder(args[0], "__str__").first) return makeDunderOperation(args[0], "__str__", {}, 2);
-            return nullptr;
+            if (args.empty()) return nullptr;
+            auto readLimit = [](const Value& v, int fallback, const char* name) -> int {
+                if (v.isUninit()) return fallback;
+                if (!v.isInt32() && !v.isFloat()) {
+                    JC2_THROW(TypeError, std::string("repr() ") + name + " must be an integer.");
+                }
+                int n = static_cast<int>(v.asFloat());
+                if (n < 0) JC2_THROW(ValueError, std::string("repr() ") + name + " must be >= 0.");
+                return n;
+            };
+            PrintOptions options;
+            options.quoteStrings = true;
+            options.useRepr = true;
+            if (args.size() > 1) options.elems = readLimit(args[1], options.elems, "elems");
+            if (args.size() > 2) options.rows = readLimit(args[2], options.rows, "rows");
+            if (args.size() > 3) options.cols = readLimit(args[3], options.cols, "cols");
+            if (args.size() > 4) options.nodes = readLimit(args[4], options.nodes, "nodes");
+            return makeRenderOperation({args[0]}, options, false, " ", "\n");
         };
     }
     if (name == "assert") {

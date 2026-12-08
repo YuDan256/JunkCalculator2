@@ -62,11 +62,32 @@ void BuiltinRegistry::registerStringFunctions() {
     reg("str", { 1 }, [](const std::vector<Value>& args) -> Value {
 
         if (args[0].isString()) return args[0];
-        std::ostringstream oss; oss << args[0]; return Value(oss.str());
+        return Value(args[0].toString());
         }, {"x"}, "", {}, "", 0, {}, {}, TypeSig::bt(BuiltinType::STRING));
-    reg("repr", { 1 }, [](const std::vector<Value>& args) -> Value {
-        return Value(args[0].toRepr());
-        }, {"x"}, "", {}, "", 0, {}, {}, TypeSig::bt(BuiltinType::STRING));
+    regDefault("repr", {"x", "elems", "rows", "cols", "nodes"}, 4,
+        [](const std::vector<Value>& args) -> Value {
+            auto readLimit = [](const Value& v, int fallback, const char* name) -> int {
+                if (v.isUninit()) return fallback;
+                if (!v.isInt32() && !v.isFloat()) {
+                    JC2_THROW(TypeError, std::string("repr() ") + name + " must be an integer.");
+                }
+                int n = static_cast<int>(v.asFloat());
+                if (n < 0) JC2_THROW(ValueError, std::string("repr() ") + name + " must be >= 0.");
+                return n;
+            };
+            PrintOptions options;
+            options.quoteStrings = true;
+            options.useRepr = true;
+            options.elems = readLimit(args[1], options.elems, "elems");
+            options.rows = readLimit(args[2], options.rows, "rows");
+            options.cols = readLimit(args[3], options.cols, "cols");
+            options.nodes = readLimit(args[4], options.nodes, "nodes");
+            std::ostringstream oss;
+            std::vector<const void*> visited;
+            PrintBudget budget(options);
+            printValue(oss, args[0], options, budget, visited);
+            return Value(oss.str());
+        }, "", {}, "", 0, {}, {}, TypeSig::bt(BuiltinType::STRING));
     // ★ len 的实现抽成一份：全局 len(x) 与原型方法 .len() 共用，保证两者行为逐字一致。
     auto lenImpl = [](const Value& v) -> Value {
         if (v.isInstance()) {

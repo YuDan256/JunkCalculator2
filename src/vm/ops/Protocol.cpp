@@ -87,6 +87,259 @@ struct VM::ProtocolCall {
     }
 };
 
+Step VM::dispatchDunder(const Value& receiver, const std::string& method,
+                        const std::vector<Value>& args, bool& found) {
+    found = false;
+    auto [fn, owner] = findDunder(receiver, method);
+    if (!fn) return {StepKind::Done, Value::none()};
+    found = true;
+    if (fn->isBytecode()) {
+        Step s;
+        s.kind = StepKind::Suspend;
+        s.receiver = receiver;
+        s.method = method;
+        s.args = args;
+        return s;
+    }
+    return {StepKind::Done, callDunder(receiver, fn, owner, args)};
+}
+
+std::shared_ptr<Continuation> VM::makeRenderOperation(std::vector<Value> items, PrintOptions options,
+                                                       bool printMode, std::string sep, std::string end) {
+    struct Action {
+        enum class Kind { Value, Text } kind = Kind::Text;
+        Value value;
+        std::string text;
+        const void* cleanup = nullptr;
+        bool nested = false;
+    };
+
+    struct RenderCall {
+        VM* vm = nullptr;
+        PrintOptions options;
+        PrintBudget budget{options};
+        bool printMode = false;
+        std::string sep;
+        std::string end;
+        std::string output;
+        std::vector<Action> pending;
+        std::vector<const void*> active;
+        Value awaitedTarget;
+        std::string awaitedMethod;
+        bool awaiting = false;
+
+        explicit RenderCall(const PrintOptions& opts) : options(opts), budget(opts) {}
+
+        void mark() {
+            GcHeap& heap = GcHeap::get();
+            heap.markValue(awaitedTarget);
+            for (auto& a : pending) {
+                if (a.kind == Action::Kind::Value) heap.markValue(a.value);
+            }
+            for (const void* p : active) {
+                heap.markObj(const_cast<Obj*>(static_cast<const Obj*>(p)));
+            }
+        }
+
+        void pushText(std::string text, const void* cleanup = nullptr) {
+            Action a;
+            a.kind = Action::Kind::Text;
+            a.text = std::move(text);
+            a.cleanup = cleanup;
+            pending.push_back(std::move(a));
+        }
+
+        void pushValue(const Value& v, bool nested = false) {
+            Action a;
+            a.kind = Action::Kind::Value;
+            a.value = v;
+            a.nested = nested;
+            pending.push_back(std::move(a));
+        }
+
+        Step suspend(const Value& target, const char* method) {
+            awaiting = true;
+            awaitedTarget = target;
+            awaitedMethod = method;
+            Step s;
+            s.kind = StepKind::Suspend;
+            s.receiver = target;
+            s.method = method;
+            return s;
+        }
+
+        Step done() {
+            if (printMode) {
+                std::cout << output << end << std::flush;
+                return {StepKind::Done, Value::none()};
+            }
+            return {StepKind::Done, Value(output)};
+        }
+
+        void renderLeaf(const Value& v, bool nested = false) {
+            std::ostringstream oss;
+            std::vector<const void*> visited;
+            PrintOptions leafOptions = options;
+            leafOptions.quoteStrings = leafOptions.quoteStrings || nested;
+            printValue(oss, v, leafOptions, budget, visited);
+            output += oss.str();
+        }
+
+        void expandList(ObjList* list) {
+            if (std::find(active.begin(), active.end(), list) != active.end()) {
+                output += "@[...]";
+                return;
+            }
+            active.push_back(list);
+            output += "@[";
+            pushText("]", list);
+            size_t limit = options.elems > 0
+                ? std::min(list->vec.size(), static_cast<size_t>(options.elems))
+                : list->vec.size();
+            bool truncated = limit < list->vec.size();
+            if (limit == 0 && truncated) {
+                output += "...";
+                return;
+            }
+            if (truncated) pushText(", ...");
+            for (size_t i = limit; i-- > 0;) {
+                pushValue(list->vec[i], true);
+                if (i > 0) pushText(", ");
+            }
+        }
+
+        void expandDict(ObjDict* dict) {
+            if (std::find(active.begin(), active.end(), dict) != active.end()) {
+                output += "%{...}";
+                return;
+            }
+            active.push_back(dict);
+            output += "%{";
+            pushText("}", dict);
+            size_t limit = options.elems > 0 ? static_cast<size_t>(options.elems) : SIZE_MAX;
+            std::vector<std::pair<Value, Value>> entries;
+            for (size_t i = 0; i < dict->storageSize() && entries.size() < limit; ++i) {
+                if (dict->isAlive(i)) entries.emplace_back(dict->keyAt(i), dict->values[i]);
+            }
+            bool truncated = entries.size() < dict->liveSize();
+            if (truncated) pushText(", ...");
+            for (size_t i = entries.size(); i-- > 0;) {
+                pushValue(entries[i].second, true);
+                pushText(": ");
+                pushValue(entries[i].first, true);
+                if (i > 0) pushText(", ");
+            }
+        }
+
+        void expandSet(ObjSet* set) {
+            if (std::find(active.begin(), active.end(), set) != active.end()) {
+                output += "@{...}";
+                return;
+            }
+            active.push_back(set);
+            output += "@{";
+            pushText("}", set);
+            size_t limit = options.elems > 0 ? static_cast<size_t>(options.elems) : SIZE_MAX;
+            std::vector<Value> entries;
+            for (size_t i = 0; i < set->storageSize() && entries.size() < limit; ++i) {
+                if (set->isAlive(i)) entries.push_back(set->keyAt(i));
+            }
+            bool truncated = entries.size() < set->liveSize();
+            if (truncated) pushText(", ...");
+            for (size_t i = entries.size(); i-- > 0;) {
+                pushValue(entries[i], true);
+                if (i > 0) pushText(", ");
+            }
+        }
+
+        Step process(Value v, bool nested) {
+            if (v.isObjType(ObjType::LIST)) {
+                if (!budget.take()) { output += "..."; return {StepKind::Done, Value(output)}; }
+                expandList(static_cast<ObjList*>(v.asObj()));
+                return {StepKind::Suspend};
+            }
+            if (v.isObjType(ObjType::DICT)) {
+                if (!budget.take()) { output += "..."; return {StepKind::Done, Value(output)}; }
+                expandDict(static_cast<ObjDict*>(v.asObj()));
+                return {StepKind::Suspend};
+            }
+            if (v.isObjType(ObjType::SET)) {
+                if (!budget.take()) { output += "..."; return {StepKind::Done, Value(output)}; }
+                expandSet(static_cast<ObjSet*>(v.asObj()));
+                return {StepKind::Suspend};
+            }
+            if (v.isInstance()) {
+                const char* methodName = options.useRepr ? "__repr__" : "__str__";
+                bool found = false;
+                Step step = vm->dispatchDunder(v, methodName, {}, found);
+                if (!found && options.useRepr) {
+                    methodName = "__str__";
+                    step = vm->dispatchDunder(v, methodName, {}, found);
+                }
+                if (found) {
+                    if (step.kind == StepKind::Suspend) {
+                        if (!budget.take()) { output += "..."; return {StepKind::Done, Value(output)}; }
+                        awaiting = true;
+                        awaitedTarget = v;
+                        awaitedMethod = methodName;
+                        return step;
+                    }
+                    if (step.value.isString()) output += step.value.asString();
+                    else renderLeaf(step.value, nested);
+                    return {StepKind::Suspend};
+                }
+            }
+            renderLeaf(v, nested);
+            return {StepKind::Suspend};
+        }
+
+        Step run(Value input) {
+            if (awaiting) {
+                if (!input.isNone() && !input.isString()) renderLeaf(input);
+                else if (input.isString()) output += input.asString();
+                awaiting = false;
+            }
+            while (!pending.empty()) {
+                Action a = std::move(pending.back());
+                pending.pop_back();
+                if (a.kind == Action::Kind::Text) {
+                    output += a.text;
+                    if (a.cleanup) {
+                        auto it = std::find(active.begin(), active.end(), a.cleanup);
+                        if (it != active.end()) active.erase(it);
+                    }
+                    continue;
+                }
+                // Sentinel Suspend returned by process means "continue with stack";
+                // actual suspension is signalled by awaiting.
+                process(a.value, a.nested);
+                if (awaiting) {
+                    Step s;
+                    s.kind = StepKind::Suspend;
+                    s.receiver = awaitedTarget;
+                    s.method = awaitedMethod;
+                    return s;
+                }
+            }
+            return done();
+        }
+    };
+
+    auto call = std::make_shared<RenderCall>(options);
+    call->vm = this;
+    call->printMode = printMode;
+    call->sep = std::move(sep);
+    call->end = std::move(end);
+    for (size_t i = items.size(); i-- > 0;) {
+        call->pushValue(items[i]);
+        if (printMode && i > 0) call->pushText(call->sep);
+    }
+    auto op = std::make_shared<Continuation>();
+    op->resume = [call](Value input) { return call->run(std::move(input)); };
+    op->mark = [call]() { call->mark(); };
+    return op;
+}
+
 std::shared_ptr<Continuation> VM::makeProtocolOperation(ProtocolKind kind, std::vector<Value> items,
                                                          std::string sep, std::string end) {
     bool needed = false;

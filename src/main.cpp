@@ -439,6 +439,16 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
     }
 }
 
+// Display paths (eval result and interactive REPL) must use the language str
+// operation so native and script dunders share the RenderOperation state machine.
+std::string renderForDisplay(const jc::Value& result) {
+    if (result.isNone()) return "";
+    vm.setGlobal("ANS", result);
+    jc::Value rendered = evalCode("str(ANS)", "<display>", false);
+    if (rendered.isString()) return rendered.asString();
+    return rendered.toString();
+}
+
 void runScript(const std::string& filepath, bool isImport = false) {
     std::string resolvedPath = jc::helpers::safeResolvePath(filepath);
     if (!std::filesystem::exists(jc::to_path(resolvedPath))) {
@@ -1231,7 +1241,7 @@ int main(int argc, char* argv[]) {
             if (g_profile) vm.profileBeginRun();
             jc::Value result = evalCode(evalStr, "<command-line>", false);
             if (!result.isNone()) {
-                std::cout << result << std::endl;
+                std::cout << renderForDisplay(result) << std::endl;
             }
         }
         catch (const std::exception& e) {
@@ -1719,7 +1729,7 @@ int main(int argc, char* argv[]) {
                     typeColor = jc::col(jc::Ansi::WHITE); // SymExpr 等
                 }
 
-                std::cout << typeColor << result << jc::col(jc::Ansi::RESET) << std::endl;
+                std::cout << typeColor << renderForDisplay(result) << jc::col(jc::Ansi::RESET) << std::endl;
             }
             if (g_profile) {
                 vm.printProfileInfo();

@@ -943,28 +943,30 @@ test_protocol_len_tail_resumes() = {
 }
 test_protocol_len_tail_resumes()
 
-test_protocol_print_positional_resumes() = {
-    job = spawn { print(YieldingProtocolProbe(), YieldingProtocolProbe()) }
+test_protocol_str_positional_resumes() = {
+    job = spawn { return str(YieldingProtocolProbe()) + str(YieldingProtocolProbe()) }
     a = job.resume()
     sys.gc()
-    job.join()
+    v = job.join()
+    assert(v == "XX", "repeated str resumes both __str__ calls")
 }
-test_protocol_print_positional_resumes()
+test_protocol_str_positional_resumes()
 
-test_protocol_print_keyword_resumes() = {
-    job = spawn { print(YieldingProtocolProbe(), YieldingProtocolProbe(), sep=",", end="!") }
+test_protocol_str_nested_resumes() = {
+    job = spawn { return str(@[YieldingProtocolProbe(), YieldingProtocolProbe()]) }
     a = job.resume()
     sys.gc()
-    job.join()
+    v = job.join()
+    assert(v == "@[X, X]", "nested str resumes both __str__ calls")
 }
-test_protocol_print_keyword_resumes()
+test_protocol_str_nested_resumes()
 
 class ThrowingProtocolProbe {
     __str__() = { undefined_helper_call(); return "X" }
 }
 
 test_protocol_dunder_failure_cleans_up() = {
-    job = spawn { print(ThrowingProtocolProbe(), sep=",", end="!") }
+    job = spawn { return str(ThrowingProtocolProbe()) }
     caught = false
     try { job.join() } catch (e) { caught = true }
     assert(caught, "a failing __str__ surfaces to the caller")
@@ -1663,3 +1665,16 @@ test_assert_uses_async_bool() = {
     assert(job2.join() == "Assertion Failed: zero is false", "assert fails after a suspending __bool__")
 }
 test_assert_uses_async_bool()
+
+// Print formatting: shortest floats, matrix compact/pretty, explicit budgets.
+assert(str(1.0) == "1.0", "float keeps .0")
+assert(str(1.23456789) == "1.23456789", "float is shortest round-trip")
+assert(str(0.1 + 0.2) == "0.30000000000000004", "float does not hide the binary tail")
+assert(str(-0.0) == "-0.0", "signed zero is preserved")
+
+assert(str(matrix(2, 2, 1, 2, 3, 4)) == "[1.0, 2.0; 3.0, 4.0]", "matrix default is one line")
+assert(str(matrix(1, 2, 1.0, 1e-20)) == "[1.0, 1e-20]", "matrix cells are exact")
+assert(matrix(2, 2, 1, 2, 3, 4).pretty() == "[1.0, 2.0]\n[3.0, 4.0]", "pretty is two-dimensional")
+
+assert(repr(@[1, 2, 3], elems=2) == "@[1, 2, ...]", "repr container budget")
+assert(repr(@[1, 2, 3], elems=0, nodes=0) == "@[1, 2, 3]", "zero budgets mean complete")

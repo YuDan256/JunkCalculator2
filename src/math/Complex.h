@@ -3,6 +3,7 @@
 
 #include "Tolerance.h"
 #include "../memory/Exceptions.h"
+#include "../memory/PrintOptions.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -188,27 +189,23 @@ namespace jc {
         }
 
         friend std::ostream& operator<<(std::ostream& os, const Complex& c) {
-            Complex v = cleaned(c);
-            bool reZero = (std::abs(v.real) == 0.0);
-            bool imZero = (std::abs(v.imag) == 0.0);
+            bool reZero = (c.real == 0.0);
+            bool imZero = (c.imag == 0.0);
 
-            auto formatDouble = [](double d) {
-                std::ostringstream temp;
-                temp << d;
-                std::string s = temp.str();
-                if (std::isfinite(d) && s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos) {
-                    s += ".0";
-                }
-                return s;
-            };
+            if (reZero && imZero) {
+                if (std::signbit(c.imag)) os << "-0.0i";
+                else os << formatDoubleShortest(c.real);
+                return os;
+            }
 
-            if (reZero && imZero) return os << "0.0";
-            if (!reZero) os << formatDouble(v.real);
+            if (!reZero) os << formatDoubleShortest(c.real);
+            else if (std::signbit(c.real)) os << "-0.0";
+
             if (!imZero) {
-                if (v.imag > 0 && !reZero) os << "+";
-                if (v.imag == 1.0) os << "i";
-                else if (v.imag == -1.0) os << "-i";
-                else os << formatDouble(v.imag) << "i";
+                if ((!reZero || std::signbit(c.real)) && !std::signbit(c.imag)) os << "+";
+                if (c.imag == 1.0) os << "i";
+                else if (c.imag == -1.0) os << "-i";
+                else os << formatDoubleShortest(c.imag) << "i";
             }
             return os;
         }

@@ -21,32 +21,32 @@ midiOutClose = winmm.bind("midiOutClose", "u32", "u64")
 h_buf = bytes.alloc(8)           // zeroed; readU64 is safe on x64 and x86
 init_rc = midiOutOpen(h_buf, 0xFFFFFFFF, 0, 0, 0)
 hMidi = h_buf.readU64()
-midi_ok_box = @[init_rc == 0]
-midi_error = @[init_rc == 0 ? "" : "visual only: open failed " + str(init_rc)]
+midi_ok = init_rc == 0
+midi_error = init_rc == 0 ? "" : "visual only: open failed " + str(init_rc)
 
-send_midi = (msg) => {
-    if (!midi_ok_box[0]) return
+send_midi(ref ok, ref err, msg) = {
+    if (!ok) return
     local rc = midiOutShortMsg(hMidi, msg)
     if (rc != 0) {
-        midi_ok_box[0] = false
-        midi_error[0] = "send failed: " + str(rc)
+        ok = false
+        err = "send failed: " + str(rc)
     }
 }
 
-if (midi_ok_box[0]) {
+if (midi_ok) {
     // Acoustic Grand Piano: program change on channel 0.
-    send_midi(0xC0)
+    send_midi(midi_ok, midi_error, 0xC0)
 }
 
-note_on = (midi) => {
-    send_midi(0x90 | (midi << 8) | (110 << 16))
+note_on(ref ok, ref err, midi) = {
+    send_midi(ok, err, 0x90 | (midi << 8) | (110 << 16))
 }
 
-note_off = (midi) => {
-    send_midi(0x80 | (midi << 8))
+note_off(ref ok, ref err, midi) = {
+    send_midi(ok, err, 0x80 | (midi << 8))
 }
 
-close_midi = () => {
+close_midi() = {
     // close iff open succeeded, regardless of later send failures
     if (init_rc == 0) midiOutClose(hMidi)
 }
@@ -58,8 +58,8 @@ SIN_LUT = @[sin(2 * math.PI * i / 256) for (local i in range(256))]
 note_names = @["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 black_pc = @[false, true, false, true, false, false, true, false, true, false, true, false]
 
-is_black = (midi) => black_pc[midi % 12]
-note_name = (midi) => note_names[midi % 12] + str(int(midi / 12) - 1)
+is_black(midi) = black_pc[midi % 12]
+note_name(midi) = note_names[midi % 12] + str(int(midi / 12) - 1)
 
 // A0 (MIDI 21) through C8 (MIDI 108): 52 white + 36 black keys.
 white_midis = @[]
@@ -121,12 +121,12 @@ key_map = @[
     %{k: "0", off: 26}
 ]
 
-base_box = @[60]                 // C4
+base = 60                       // C4
 down_state = @[false for (local i in range(key_map.len()))]
 blocked_state = @[false for (local i in range(key_map.len()))]
-mouse_note = @[0]                // 0 = none
-mouse_down = @[false]
-sustain_box = @[false]
+mouse_note = 0                   // 0 = none
+mouse_down = false
+sustain = false
 sustained = %{}                  // MIDI notes held only by the pedal
 prev_left = false
 prev_right = false
@@ -141,56 +141,57 @@ win = window.Window("JC2 88-Key MIDI Piano (US Keyboard)", WIDTH, HEIGHT)
 win.setImeEnabled(false)
 im = image.Image(WIDTH, HEIGHT, "#11111B")
 
-is_note_held = (midi) => {
+is_note_held(base, mouse_note, midi) = {
     for (local i = 0; i < key_map.len(); i += 1) {
-        if (down_state[i] && base_box[0] + key_map[i].off == midi) return true
+        if (down_state[i] && base + key_map[i].off == midi) return true
     }
-    return mouse_note[0] == midi
+    return mouse_note == midi
 }
 
-play_note = (midi) => {
+play_note(ref ok, ref err, sustain, midi) = {
     if (sustained.has(midi)) sustained.remove(midi)
-    note_on(midi)
+    note_on(ok, err, midi)
 }
 
-release_note = (midi) => {
-    if (sustain_box[0]) {
+release_note(ref ok, ref err, ref sustain, midi) = {
+    if (sustain) {
         sustained[midi] = true
     } else {
         if (sustained.has(midi)) sustained.remove(midi)
-        note_off(midi)
+        note_off(ok, err, midi)
     }
 }
 
-release_sustained = () => {
+release_sustained(ref ok, ref err, base, mouse_note) = {
     for (local midi in sustained.keys()) {
-        if (!is_note_held(midi)) note_off(midi)
+        if (!is_note_held(base, mouse_note, midi)) note_off(ok, err, midi)
         sustained.remove(midi)
     }
 }
 
-release_all = () => {
+release_all(ref ok, ref err, ref base, ref sustain, ref mouse_note, ref mouse_down) = {
     for (local i = 0; i < key_map.len(); i += 1) {
         if (down_state[i]) {
-            if (!blocked_state[i]) release_note(base_box[0] + key_map[i].off)
+            if (!blocked_state[i]) release_note(ok, err, sustain, base + key_map[i].off)
             down_state[i] = false
             blocked_state[i] = false
         }
     }
-    if (mouse_note[0] != 0) {
-        release_note(mouse_note[0])
-        mouse_note[0] = 0
+    if (mouse_note != 0) {
+        release_note(ok, err, sustain, mouse_note)
+        mouse_note = 0
     }
-    mouse_down[0] = false
+    mouse_down = false
 }
 
-shift_octave = (delta) => {
-    local next_base = base_box[0] + delta
+shift_octave(ref ok, ref err, ref base, ref sustain,
+             ref mouse_note, ref mouse_down, delta) = {
+    local next_base = base + delta
     if (next_base < 24) next_base = 24   // C1
     if (next_base > 84) next_base = 84   // C6
-    if (next_base == base_box[0]) return
-    release_all()
-    base_box[0] = next_base
+    if (next_base == base) return
+    release_all(ok, err, base, sustain, mouse_note, mouse_down)
+    base = next_base
     // A key held across a shift must not retrigger the new mapping.
     for (local i = 0; i < key_map.len(); i += 1) {
         if (win.isKeyDown(key_map[i].k)) {
@@ -200,7 +201,7 @@ shift_octave = (delta) => {
     }
 }
 
-find_key_at = (mx, my) => {
+find_key_at(mx, my) = {
     if (my < TOP || my > TOP + WHITE_H) return 0
 
     // Black keys are on top of white keys.
@@ -221,30 +222,30 @@ find_key_at = (mx, my) => {
 while (win.isOpen()) {
     while (local ev = win.pollEvent()) {
         if (ev.type == "close" || (ev.type == "keydown" && ev.key == "ESC")) {
-            release_all()
+            release_all(midi_ok, midi_error, base, sustain, mouse_note, mouse_down)
             close_midi()
             sys.exit(0)
         }
 
         if (ev.type == "mousedown" && ev.button == 0) {
-            mouse_down[0] = true
+            mouse_down = true
             local midi = find_key_at(ev.x, ev.y)
             if (midi != 0) {
-                if (mouse_note[0] != 0) release_note(mouse_note[0])
-                mouse_note[0] = midi
-                play_note(midi)
+                if (mouse_note != 0) release_note(midi_ok, midi_error, sustain, mouse_note)
+                mouse_note = midi
+                play_note(midi_ok, midi_error, sustain, midi)
                 cur_note = note_name(midi)
                 cur_col = "#89DCEB"
                 amp = 80.0
             }
         }
-        if (ev.type == "mousemove" && mouse_down[0]) {
+        if (ev.type == "mousemove" && mouse_down) {
             local midi = find_key_at(ev.x, ev.y)
-            if (midi != mouse_note[0]) {
-                if (mouse_note[0] != 0) release_note(mouse_note[0])
-                mouse_note[0] = midi
+            if (midi != mouse_note) {
+                if (mouse_note != 0) release_note(midi_ok, midi_error, sustain, mouse_note)
+                mouse_note = midi
                 if (midi != 0) {
-                    play_note(midi)
+                    play_note(midi_ok, midi_error, sustain, midi)
                     cur_note = note_name(midi)
                     cur_col = "#89DCEB"
                     amp = 80.0
@@ -252,37 +253,37 @@ while (win.isOpen()) {
             }
         }
         if (ev.type == "mouseup" && ev.button == 0) {
-            if (mouse_note[0] != 0) {
-                release_note(mouse_note[0])
-                mouse_note[0] = 0
+            if (mouse_note != 0) {
+                release_note(midi_ok, midi_error, sustain, mouse_note)
+                mouse_note = 0
             }
-            mouse_down[0] = false
+            mouse_down = false
         }
     }
 
     // Octave shift is edge-triggered: Windows repeats keydown while a key is
     // held, which previously moved the mapping many octaves in one press.
     local left_now = win.isKeyDown("LEFT")
-    if (left_now && !prev_left) shift_octave(-12)
+    if (left_now && !prev_left) shift_octave(midi_ok, midi_error, base, sustain, mouse_note, mouse_down, -12)
     prev_left = left_now
 
     local right_now = win.isKeyDown("RIGHT")
-    if (right_now && !prev_right) shift_octave(12)
+    if (right_now && !prev_right) shift_octave(midi_ok, midi_error, base, sustain, mouse_note, mouse_down, 12)
     prev_right = right_now
 
     // Space is the sustain pedal: note-offs are deferred until release.
     local space_now = win.isKeyDown("SPACE")
-    if (space_now && !prev_space) sustain_box[0] = true
+    if (space_now && !prev_space) sustain = true
     if (!space_now && prev_space) {
-        sustain_box[0] = false
-        release_sustained()
+        sustain = false
+        release_sustained(midi_ok, midi_error, base, mouse_note)
     }
     prev_space = space_now
 
     // Keyboard state (polling avoids key-repeat delays).
     for (local i = 0; i < key_map.len(); i += 1) {
         local item = key_map[i]
-        local midi = base_box[0] + item.off
+        local midi = base + item.off
         if (midi < 21 || midi > 108) {
             down_state[i] = false
             blocked_state[i] = false
@@ -293,13 +294,13 @@ while (win.isOpen()) {
             down_state[i] = is_down
             if (is_down) {
                 if (!blocked_state[i]) {
-                    play_note(midi)
+                    play_note(midi_ok, midi_error, sustain, midi)
                     cur_note = note_name(midi)
                     cur_col = "#89DCEB"
                     amp = 80.0
                 }
             } else {
-                if (!blocked_state[i]) release_note(midi)
+                if (!blocked_state[i]) release_note(midi_ok, midi_error, sustain, midi)
                 blocked_state[i] = false
             }
         }
@@ -314,7 +315,7 @@ while (win.isOpen()) {
     if (!any_key_down) {
         for (local i = 0; i < key_map.len(); i += 1) {
             if (down_state[i]) {
-                if (!blocked_state[i]) release_note(base_box[0] + key_map[i].off)
+                if (!blocked_state[i]) release_note(midi_ok, midi_error, sustain, base + key_map[i].off)
                 down_state[i] = false
                 blocked_state[i] = false
             }
@@ -338,15 +339,15 @@ while (win.isOpen()) {
     // White-key highlights must be painted before black keys, otherwise the
     // white fill covers the black keys that sit on top of them.
     for (local i = 0; i < key_map.len(); i += 1) {
-        local midi = base_box[0] + key_map[i].off
+        local midi = base + key_map[i].off
         if (midi < 21 || midi > 108) continue
         local p = key_pos[midi]
         if (!p.black && down_state[i]) {
             im.fillRect(p.x + 2, TOP + 2, WHITE_W - 5, WHITE_H - 8, "#89B4FA")
         }
     }
-    if (mouse_note[0] != 0 && !key_pos[mouse_note[0]].black) {
-        local p = key_pos[mouse_note[0]]
+    if (mouse_note != 0 && !key_pos[mouse_note].black) {
+        local p = key_pos[mouse_note]
         im.fillRect(p.x + 2, TOP + 2, WHITE_W - 5, WHITE_H - 8, "#F9E2AF")
     }
 
@@ -363,22 +364,22 @@ while (win.isOpen()) {
 
     // Black-key highlights (only black area, so white keys are untouched).
     for (local i = 0; i < key_map.len(); i += 1) {
-        local midi = base_box[0] + key_map[i].off
+        local midi = base + key_map[i].off
         if (midi < 21 || midi > 108) continue
         local p = key_pos[midi]
         if (p.black && down_state[i]) {
             im.fillRect(p.x, TOP, BLACK_W, BLACK_H, "#89B4FA")
         }
     }
-    if (mouse_note[0] != 0 && key_pos[mouse_note[0]].black) {
-        local p = key_pos[mouse_note[0]]
+    if (mouse_note != 0 && key_pos[mouse_note].black) {
+        local p = key_pos[mouse_note]
         im.fillRect(p.x, TOP, BLACK_W, BLACK_H, "#F9E2AF")
     }
 
     // Key caps last, so highlights do not hide the keyboard letters.
     for (local i = 0; i < key_map.len(); i += 1) {
         local item = key_map[i]
-        local midi = base_box[0] + item.off
+        local midi = base + item.off
         if (midi < 21 || midi > 108) continue
         local p = key_pos[midi]
         if (p.black) {
@@ -404,10 +405,10 @@ while (win.isOpen()) {
 
     im.text("JC2 88-Key Piano - MIDI + LUT", 20, 16, "#CDD6F4", 2)
     im.text("Note: " + cur_note, 20, 44, cur_col, 1)
-    im.text("Octave base: " + note_name(base_box[0]) + "  [LEFT/RIGHT shifts octave]", 20, 66, "#6C7086", 1)
-    local midi_status = midi_ok_box[0] ? "connected" : midi_error[0]
+    im.text("Octave base: " + note_name(base) + "  [LEFT/RIGHT shifts octave]", 20, 66, "#6C7086", 1)
+    local midi_status = midi_ok ? "connected" : midi_error
     im.text("MIDI: " + midi_status, 20, 86, "#6C7086", 1)
-    if (sustain_box[0]) {
+    if (sustain) {
         im.text("SUSTAIN", WIDTH - 100, 86, "#F9E2AF", 1)
     }
 
@@ -423,6 +424,6 @@ while (win.isOpen()) {
     sys.sleep(0.005)
 }
 
-release_all()
+release_all(midi_ok, midi_error, base, sustain, mouse_note, mouse_down)
 close_midi()
 

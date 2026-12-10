@@ -16,9 +16,26 @@ struct ValueException : public std::exception {
     mutable std::string whatBuffer;
     explicit ValueException(Value v) : val(std::move(v)) {}
     const char* what() const noexcept override {
-        if (whatBuffer.empty()) {
-            whatBuffer = val.isString() ? val.asString() : val.toString();
+        if (!whatBuffer.empty()) return whatBuffer.c_str();
+        if (val.isInstance()) {
+            ObjInstance* inst = val.asInstance();
+            auto itMsg = inst->properties.find("message");
+            auto itType = inst->properties.find("type");
+            if (itMsg != inst->properties.end() && itType != inst->properties.end()) {
+                const Value& tv = itType->second.val;
+                const Value& mv = itMsg->second.val;
+                std::string typeStr = tv.isString() ? tv.asString() : tv.toRepr();
+                std::string msg = mv.isString() ? mv.asString() : mv.toRepr();
+                whatBuffer = typeStr + ": " + msg;
+                auto itTb = inst->properties.find("traceback");
+                if (itTb != inst->properties.end()) {
+                    const Value& tb = itTb->second.val;
+                    if (tb.isString()) whatBuffer += tb.asString();
+                }
+                return whatBuffer.c_str();
+            }
         }
+        whatBuffer = val.isString() ? val.asString() : val.toString();
         return whatBuffer.c_str();
     }
 };

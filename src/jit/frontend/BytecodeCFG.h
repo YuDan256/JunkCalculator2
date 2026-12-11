@@ -44,7 +44,7 @@ public:
             int ip = startIp;
             Instruction inst = code[ip++];
             OpCode op = GET_OPCODE(inst);
-            
+
             int a = GET_A(inst);
             int b = GET_B(inst);
             int c = GET_C(inst);
@@ -105,7 +105,7 @@ public:
                 case OpCode::LOADK: case OpCode::GET_GLOBAL: case OpCode::SET_GLOBAL:
                 case OpCode::SET_GLOBAL_REF: case OpCode::DEFINE_CONST_GLOBAL: case OpCode::CLASS: case OpCode::TRAIT:
                 case OpCode::CLOSURE: case OpCode::GET_REF_PARAM: case OpCode::SET_REF_PARAM:
-                case OpCode::THROW_TYPED:
+                case OpCode::THROW_MATCH:
                     if (a == ESCAPE_NORMAL_8) fetchExtra();
                     if (bx == ESCAPE_NORMAL_16) fetchExtra();
                     break;
@@ -141,8 +141,8 @@ public:
                     break;
             }
 
-            if (op == OpCode::RETURN || op == OpCode::THROW || op == OpCode::THROW_TYPED || op == OpCode::TAIL_CALL || 
-                op == OpCode::TAIL_INVOKE || op == OpCode::TAIL_INVOKE_PRIVATE || 
+            if (op == OpCode::RETURN || op == OpCode::THROW || op == OpCode::THROW_MATCH || op == OpCode::TAIL_CALL ||
+                op == OpCode::TAIL_INVOKE || op == OpCode::TAIL_INVOKE_PRIVATE ||
                 op == OpCode::TAIL_INVOKE_FALLBACK || op == OpCode::TAIL_SUPER_INVOKE) {
                 isTerminal = true;
             }
@@ -155,7 +155,7 @@ public:
             int nextIp = ip;
             std::vector<int> targets;
             bool isTerminal = false;
-            
+
             analyzeInstruction(ip, nextIp, targets, isTerminal);
 
             // 跳转目标是 Leader
@@ -227,7 +227,7 @@ public:
 
         // 4. 识别循环头和回边 (DFS)
         std::vector<int> state(blocks.size(), 0); // 0: 未访问, 1: 正在访问(在DFS栈中), 2: 已访问
-        
+
         auto dfs = [&](auto& self, int u) -> void {
             state[u] = 1;
             for (int v : blocks[u].successors) {
@@ -241,7 +241,7 @@ public:
             }
             state[u] = 2;
         };
-        
+
         if (!blocks.empty()) {
             dfs(dfs, 0);
         }

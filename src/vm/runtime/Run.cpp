@@ -3221,15 +3221,12 @@ Value VM::run(int targetFrameDepth) {
                 errVal = wrapException(nullptr, "Exception", errVal);
                 throw ValueException(errVal);
             }
-            case OpCode::THROW_TYPED: {
+            case OpCode::THROW_MATCH: {
                 if (a == ESCAPE_NORMAL_8) a = FETCH_EXTRA();
-                if (bx == ESCAPE_NORMAL_16) bx = FETCH_EXTRA();
                 if (silentUnwindActive()) throw SilentUnwind{};
                 Value errVal = getReg(a);
-                Value clsVal = chunk->constants.data()[bx];
-                ObjClass* errCls = clsVal.isClass() ? static_cast<ObjClass*>(clsVal.asObj()) : nullptr;
                 frame->ip = ip;
-                errVal = wrapException(errCls, nullptr, errVal);
+                errVal = wrapException(jc::err::MatchErrorClass, nullptr, errVal);
                 throw ValueException(errVal);
             }
             case OpCode::CLASS: case OpCode::TRAIT: {

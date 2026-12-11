@@ -13,7 +13,7 @@ static bool isControlSpine(IROp op) {
     switch (op) {
         case IROp::Start: case IROp::Return: case IROp::If: case IROp::IfTrue: case IROp::IfFalse:
         case IROp::Merge: case IROp::Loop: case IROp::TryBegin: case IROp::Catch: case IROp::TryEnd:
-        case IROp::Throw: case IROp::ThrowTyped:
+        case IROp::Throw: case IROp::ThrowMatch:
             return true;
         default:
             return false;
@@ -122,7 +122,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
             phis.push_back(nodePtr.get());
         }
     }
-    
+
     for (IRNode* phi : phis) {
         IRNode* merge = phi->controlInput;
         if (!merge || (merge->op != IROp::Merge && merge->op != IROp::Loop)) continue;
@@ -148,7 +148,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
             moveNode->virtualReg = phi->virtualReg;
             moveNode->addData(src);
             moveNode->setControl(predC);
-            
+
             predBB->instructions.push_back(moveNode);
         }
         phi->op = IROp::Nop; // 销毁 Phi 节点
@@ -291,7 +291,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
         changed = false;
         for (int i = static_cast<int>(blocks.size()) - 1; i >= 0; --i) {
             auto& bb = blocks[i];
-            
+
             for (BasicBlock* succ : bb->succs) {
                 int sIdx = succ->id;
                 for (int v = 0; v < numVRegs; ++v) {
@@ -343,7 +343,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
         std::vector<bool> live = liveOut[i];
         for (auto it = bb->instructions.rbegin(); it != bb->instructions.rend(); ++it) {
             IRNode* inst = *it;
-            
+
             if (inst->op == IROp::Move && inst->dataInputs.size() == 1 && inst->dataInputs[0]) {
                 int srcReg = inst->dataInputs[0]->virtualReg;
                 int dstReg = inst->virtualReg;
@@ -357,7 +357,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
                 live[inst->virtualReg] = false;
                 for (int l = 0; l < numVRegs; ++l) {
                     if (live[l]) {
-                        if (inst->op == IROp::Move && inst->dataInputs.size() == 1 && 
+                        if (inst->op == IROp::Move && inst->dataInputs.size() == 1 &&
                             inst->dataInputs[0] && inst->dataInputs[0]->virtualReg == l) {
                             continue;
                         }
@@ -417,9 +417,9 @@ void RegisterAllocator::allocate(IRGraph* graph) {
                         int cU = color[rootU];
                         int cV = color[rootV];
                         if (cU != -1 && cV != -1 && cU != cV) continue; // 预着色冲突，不能合并
-                        
+
                         if (cV != -1 && cU == -1) std::swap(rootU, rootV);
-                        
+
                         alias[rootV] = rootU;
                         for (int neighbor : adjList[rootV]) {
                             int rootN = getAlias(getAlias, neighbor);
@@ -520,7 +520,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
         }
 
         int c = -1;
-        
+
         // ★ 优先尝试使用 Move Hint 偏好的颜色 (寄存器合并)
         for (int hintReg : moveHints[v]) {
             int hintColor = color[hintReg];
@@ -566,11 +566,11 @@ void RegisterAllocator::allocate(IRGraph* graph) {
     // 9. 插入 FreeReg 指令以帮助 GC 及时回收死对象
     for (size_t i = 0; i < blocks.size(); ++i) {
         auto& bb = blocks[i];
-        
+
         bool hasTerminal = false;
         for (IRNode* inst : bb->instructions) {
-            if (inst->op == IROp::Return || inst->op == IROp::Throw || inst->op == IROp::ThrowTyped || 
-                inst->op == IROp::TailCall || inst->op == IROp::TailInvoke || 
+            if (inst->op == IROp::Return || inst->op == IROp::Throw || inst->op == IROp::ThrowMatch ||
+                inst->op == IROp::TailCall || inst->op == IROp::TailInvoke ||
                 inst->op == IROp::TailInvokeFallback || inst->op == IROp::TailSuperInvoke) {
                 hasTerminal = true;
                 break;
@@ -585,24 +585,24 @@ void RegisterAllocator::allocate(IRGraph* graph) {
             bb->succs[0]->controlNode->op == IROp::Return) {
             continue;
         }
-        
+
         std::unordered_set<int> physLiveOut;
         std::unordered_set<int> physUsed;
-        
+
         for (int v = 0; v < numVRegs; ++v) {
             if (color[v] != -1) {
                 if (liveOut[i][v]) physLiveOut.insert(color[v]);
                 if (liveIn[i][v] || def[i][v]) physUsed.insert(color[v]);
             }
         }
-        
+
         std::vector<int> deadRegs;
         for (int p : physUsed) {
             if (physLiveOut.find(p) == physLiveOut.end()) {
                 deadRegs.push_back(p);
             }
         }
-        
+
         IRNode* cNode = bb->controlNode;
         if (cNode) {
             if (cNode->op == IROp::If && cNode->dataInputs.size() > 0 && cNode->dataInputs[0]) {
@@ -628,7 +628,7 @@ void RegisterAllocator::allocate(IRGraph* graph) {
                 }
             }
         }
-        
+
         for (int p : deadRegs) {
             IRNode* freeNode = graph->createNode(IROp::FreeReg);
             freeNode->physicalReg = p;

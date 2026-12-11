@@ -913,10 +913,9 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                         inst.words.insert(inst.words.end(), thr.begin(), thr.end());
                         break;
                     }
-                    case IROp::ThrowTyped: {
+                    case IROp::ThrowMatch: {
                         int a = ensureReg(node->dataInputs[0], inst, chunk, 124);
-                        int typeIdx = chunk.addConstant(node->dataInputs[1]->constVal);
-                        auto thr = buildInstABx(OpCode::THROW_TYPED, a, typeIdx);
+                        auto thr = buildInstA(OpCode::THROW_MATCH, a);
                         inst.words.insert(inst.words.end(), thr.begin(), thr.end());
                         break;
                     }
@@ -1019,7 +1018,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     insts.push_back(jmpInst);
                 }
             }
-            else if (cNode->op != IROp::Return && cNode->op != IROp::Throw && cNode->op != IROp::ThrowTyped) {
+            else if (cNode->op != IROp::Return && cNode->op != IROp::Throw && cNode->op != IROp::ThrowMatch) {
                 if (!bb->succs.empty() && bb->succs[0] != nextBb) {
                     EncodedInst jmpInst;
                     jmpInst.isJump = true;
@@ -1094,7 +1093,7 @@ int Emitter::emit(IRGraph* graph, Chunk& chunk) {
                     noFallThrough = true;
                 } else if (pi.node) {
                     switch (pi.node->op) {
-                        case IROp::Return: case IROp::Throw: case IROp::ThrowTyped:
+                        case IROp::Return: case IROp::Throw: case IROp::ThrowMatch:
                         case IROp::TailCall: case IROp::TailInvoke: case IROp::TailInvokePrivate:
                         case IROp::TailInvokeFallback: case IROp::TailSuperInvoke:
                             noFallThrough = true;

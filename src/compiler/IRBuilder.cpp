@@ -28,6 +28,41 @@ static void collectPatternVars(Pattern* pat, std::vector<std::tuple<std::string,
     }
 }
 
+static std::string describePatternForError(Pattern* pat) {
+    if (auto* vp = dynamic_cast<VariablePattern*>(pat)) return vp->name.lexeme;
+    if (auto* rp = dynamic_cast<RestPattern*>(pat)) return "..." + rp->name.lexeme;
+    if (auto* dp = dynamic_cast<DefaultPattern*>(pat)) return describePatternForError(dp->inner.get()) + " = ...";
+    if (auto* lp = dynamic_cast<ListPattern*>(pat)) {
+        std::string s = "@[";
+        for (size_t i = 0; i < lp->elements.size(); ++i) {
+            if (i) s += ", ";
+            s += describePatternForError(lp->elements[i].get());
+        }
+        if (lp->rest) { if (!lp->elements.empty()) s += ", "; s += describePatternForError(lp->rest.get()); }
+        return s + "]";
+    }
+    if (auto* mp = dynamic_cast<MatrixPattern*>(pat)) {
+        std::string s = "[";
+        for (size_t r = 0; r < mp->rows.size(); ++r) {
+            if (r) s += "; ";
+            for (size_t c = 0; c < mp->rows[r].size(); ++c) {
+                if (c) s += ", ";
+                s += describePatternForError(mp->rows[r][c].get());
+            }
+        }
+        if (mp->restRow) { if (!mp->rows.empty()) s += "; "; s += describePatternForError(mp->restRow.get()); }
+        return s + "]";
+    }
+    if (auto* dp = dynamic_cast<DictPattern*>(pat)) return "{...}";
+    return "<pattern>";
+}
+
+static std::string patternKindForError(Pattern* pat) {
+    if (dynamic_cast<MatrixPattern*>(pat)) return "matrix";
+    if (dynamic_cast<ListPattern*>(pat)) return "list";
+    if (dynamic_cast<DictPattern*>(pat)) return "dict";
+    return "destructuring";
+}
 IRNode* IRBuilder::emitUninitCheck(IRNode* value, const std::string& name) {
     IRNode* checked = graph->createValueNode(IROp::CheckInit);
     link(checked);
@@ -1493,7 +1528,7 @@ void IRBuilder::build(Expr* ast) {
         currentSeq = assertNode;
     }
 
-    if (currentSeq->op != IROp::Return && currentSeq->op != IROp::Throw && currentSeq->op != IROp::ThrowTyped) {
+    if (currentSeq->op != IROp::Return && currentSeq->op != IROp::Throw && currentSeq->op != IROp::ThrowMatch) {
         IRNode* retNode = createCFGNode(IROp::Return);
         link(retNode);
         retNode->addData(retVal);
@@ -5256,14 +5291,13 @@ void IRBuilder::visitDestructAssign(DestructAssign* expr) {
         stagingBindingValues_ = savedStagingValues;
 
         if (!failMerge->dataInputs.empty()) {
-            IRNode* throwNode = createCFGNode(IROp::ThrowTyped);
+            IRNode* throwNode = createCFGNode(IROp::ThrowMatch);
             throwNode->setControl(failMerge);
-            IRNode* errStr = graph->createConstant(Value("Destructuring pattern match failed."));
+            std::string msg = "Destructuring " + patternKindForError(expr->pattern.get()) +
+                " pattern " + describePatternForError(expr->pattern.get()) + " did not match.";
+            IRNode* errStr = graph->createConstant(Value(msg));
             errStr->setControl(failMerge);
             throwNode->addData(errStr);
-            IRNode* typeStr = graph->createConstant(Value(jc::err::MatchErrorClass));
-            typeStr->setControl(failMerge);
-            throwNode->addData(typeStr);
             recordExitNode(throwNode);
         }
 
@@ -6061,12 +6095,9 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
     concatNode->payload1 = 2;
     currentSeq = concatNode;
 
-    IRNode* throwNode = createCFGNode(IROp::ThrowTyped);
+    IRNode* throwNode = createCFGNode(IROp::ThrowMatch);
     link(throwNode);
     throwNode->addData(concatNode);
-    IRNode* typeStr = graph->createConstant(Value(jc::err::MatchErrorClass));
-    link(typeStr);
-    throwNode->addData(typeStr);
     recordExitNode(throwNode);
     popScope();
     branchEnvs.push_back(envStack); // Fallback branch environment

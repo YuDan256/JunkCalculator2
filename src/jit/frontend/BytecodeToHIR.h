@@ -354,7 +354,7 @@ public:
                     case OpCode::LOADK: case OpCode::GET_GLOBAL: case OpCode::SET_GLOBAL:
                     case OpCode::SET_GLOBAL_REF: case OpCode::DEFINE_CONST_GLOBAL: case OpCode::CLASS: case OpCode::TRAIT:
                     case OpCode::CLOSURE: case OpCode::GET_REF_PARAM: case OpCode::SET_REF_PARAM:
-                    case OpCode::THROW_TYPED:
+                    case OpCode::THROW_MATCH:
                         if (a == ESCAPE_NORMAL_8) a = fetchExtra();
                         if (bx == ESCAPE_NORMAL_16) bx = fetchExtra();
                         break;
@@ -1627,7 +1627,7 @@ public:
                         break;
                     }
                     case OpCode::THROW:
-                    case OpCode::THROW_TYPED: {
+                    case OpCode::THROW_MATCH: {
                         auto fs = captureFrameState(currentIp);
                         builder_.createDeoptimize(fs);
                         break;

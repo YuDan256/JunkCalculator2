@@ -516,3 +516,25 @@ test_tuple_assignment_fast_path() = {
 }
 test_tuple_assignment_fast_path()
 }
+
+// for-in and comprehension patterns act as filters: a failed pattern skips the
+// element, and a failed element must not commit any loop-variable binding.
+{
+test_iteration_pattern_filter() = {
+    local seen = @[]
+    for (@[k, (k)] in @[@[1, 2], @[1, 1], @[2, 2]]) seen.push(k)
+    assert(seen == @[1, 2], "for-in skips unmatched elements")
+    assert(k == 2, "for-in keeps the last successful binding")
+
+    local projected = @[k for (@[k, (k)] in @[@[1, 2], @[1, 1], @[2, 2]])]
+    assert(projected == @[1, 2], "comprehension skips unmatched elements")
+
+    k = 99
+    for (@[k, (k)] in @[@[1, 2]]) { }
+    assert(k == 99, "unmatched element must not write the loop variable")
+
+    dist(%{x, y}) = x + y
+    assert(dist(%{x: 2, y: 5}) == 7, "destructured parameter uses the same staging")
+}
+test_iteration_pattern_filter()
+}

@@ -1404,7 +1404,9 @@ list 在进入 for-in 时建立浅快照；循环体内对原 list 的 push/remo
 未实现 \jc{__iter__} 的实例按 public 字段迭代，键为字段名。
 循环变量默认提升到函数或 namespace 作用域；\jc{local} 修饰保持块级。
 for-in 按迭代协议求值：取得迭代器，重复调用 \jc{__next__} 并把结果与模式匹配；
-\jc{StopIteration} 结束循环，模式匹配失败产生 \jc{MatchError}。
+\jc{StopIteration} 结束循环，模式匹配失败时跳过当前元素。
+模式匹配在 staging 中完成；只有整个模式成功后，才把绑定提交到循环变量。
+失败的当前元素不产生任何目标写入，循环变量保持上一次成功匹配的值。
 每轮迭代体退出时执行该轮 defer。迭代器由 list、dict、set、string、matrix
 或实现 \jc{__iter__}/\jc{__next__} 的实例提供。
 for-in 模式支持默认值、rest、const 与逐目标修饰符：
@@ -2385,6 +2387,7 @@ dict key 与 set 元素必须可哈希。可哈希值集合与相等规则由第
 嵌套的 \jc{[[1,2],[3,4]]} 按水平拼接产生一行矩阵。
 矩阵推导式 \jc{[expr for ...]} 对标量产生一行矩阵；元素为矩阵时按行方向拼接分块矩阵。
 list 推导式 \jc{@[expr for ...]} 始终产生 list。
+推导式子句的模式匹配失败时跳过当前元素，且不提交该元素的绑定，与 for-in 一致。
 
 \jc{A[i]} 返回第 i 列；\jc{A[i,j]} 返回元素。
 \jc{A[r,:]}、\jc{A[:,c]}、\jc{A[r0:r1,c0:c1]} 返回行、列或子矩阵。

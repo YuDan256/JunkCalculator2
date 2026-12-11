@@ -439,6 +439,169 @@ int IRBuilder::resolveUpvalue(const std::string& name, bool isCapturedState) {
     return -1;
 }
 
+IRBuilder::StagedPattern IRBuilder::stagePattern(Pattern* pat, IRNode* value, IRNode* failMerge,
+    ScopeModifier patternMod, bool patternConst, bool isAssignment, bool skipUninitGuard) {
+    StagedPattern result;
+    std::vector<std::tuple<std::string, ScopeModifier, bool, Pattern*>> boundVars;
+    collectPatternVars(pat, boundVars);
+
+    auto savedLocalVars = currentLocalVars;
+    auto savedConstVars = currentConstVars;
+    bool savedStaging = stagingPatternBindings_;
+    auto savedStagingValues = stagingBindingValues_;
+
+    pushScope();
+    stagingPatternBindings_ = true;
+    stagingBindingValues_.clear();
+    buildPatternMatch(pat, value, failMerge, patternMod, patternConst, isAssignment, skipUninitGuard);
+
+    popScope();
+    result.success = currentSeq;
+    currentLocalVars = savedLocalVars;
+    currentConstVars = savedConstVars;
+    stagingPatternBindings_ = savedStaging;
+    auto stagedValues = stagingBindingValues_;
+    stagingBindingValues_ = savedStagingValues;
+
+    for (const auto& varTuple : boundVars) {
+        const std::string& name = std::get<0>(varTuple);
+        if (name == "_") continue;
+        auto it = stagedValues.find(name);
+        if (it == stagedValues.end()) continue;
+        ScopeModifier targetMod = std::get<1>(varTuple);
+        bool targetConst = std::get<2>(varTuple);
+        Pattern* p = std::get<3>(varTuple);
+        auto sit = patternSymbols->find(p);
+        ResolvedSym sym = sit != patternSymbols->end() ? sit->second : ResolvedSym{};
+        ScopeModifier effective = targetMod != ScopeModifier::None ? targetMod : patternMod;
+        result.bindings.push_back({name, it->second, sym, effective, targetConst || patternConst});
+    }
+    return result;
+}
+
+void IRBuilder::commitPattern(const StagedPattern& staged) {
+    for (const auto& b : staged.bindings) {
+        if (b.mod == ScopeModifier::Ref && b.sym.isConst) {
+            error("Runtime Error: Cannot modify const variable '" + b.name + "'.");
+        }
+        if (b.mod != ScopeModifier::Ref && b.mod != ScopeModifier::State &&
+            currentConstVars.count(b.name)) {
+            error("Runtime Error: Cannot redefine const variable '" + b.name + "'.");
+        }
+    }
+    for (const auto& b : staged.bindings) {
+        if (b.mod == ScopeModifier::Ref) {
+            readVariable(b.name, b.sym);
+        }
+    }
+    for (const auto& b : staged.bindings) {
+        if (b.mod == ScopeModifier::State) {
+            IRNode* getVal = readVariable(b.name, b.sym);
+            IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
+            isUninit->addData(getVal);
+            link(isUninit);
+
+            IRNode* ifNode = createCFGNode(IROp::If);
+            ifNode->addData(isUninit);
+            link(ifNode);
+
+            IRNode* ifTrue = createCFGNode(IROp::IfTrue);
+            ifTrue->setControl(ifNode);
+            IRNode* ifFalse = createCFGNode(IROp::IfFalse);
+            ifFalse->setControl(ifNode);
+
+            auto baseEnv = envStack;
+            currentSeq = ifTrue;
+            writeVariable(b.name, b.value, b.sym, false, b.isConst);
+            IRNode* trueCtrl = currentSeq;
+            auto trueEnv = envStack;
+            currentSeq = ifFalse;
+            auto falseEnv = baseEnv;
+
+            IRNode* merge = createCFGNode(IROp::Merge);
+            merge->addData(trueCtrl);
+            merge->addData(ifFalse);
+
+            envStack = baseEnv;
+            for (size_t i = 0; i < baseEnv.size(); ++i) {
+                std::unordered_set<std::string> modifiedVars;
+                for (const auto& pair : trueEnv[i]) {
+                    if (baseEnv[i].count(pair.first) && baseEnv[i].at(pair.first) != pair.second) {
+                        modifiedVars.insert(pair.first);
+                    }
+                }
+                for (const auto& nameVar : modifiedVars) {
+                    IRNode* tNode = trueEnv[i].count(nameVar) ? trueEnv[i].at(nameVar) : baseEnv[i].at(nameVar);
+                    IRNode* fNode = falseEnv[i].count(nameVar) ? falseEnv[i].at(nameVar) : baseEnv[i].at(nameVar);
+                    if (tNode != fNode) {
+                        IRNode* phi = graph->createValueNode(IROp::Phi);
+                        phi->setControl(merge);
+                        phi->addData(tNode);
+                        phi->addData(fNode);
+                        phi->name = nameVar;
+                        envStack[i][nameVar] = phi;
+                    }
+                }
+            }
+            currentSeq = merge;
+        } else {
+            bool isLocal = b.mod == ScopeModifier::Local;
+            writeVariable(b.name, b.value, b.sym, isLocal, b.isConst);
+            if (b.mod == ScopeModifier::Ref &&
+                b.sym.scope == VarScope::Global &&
+                currentSeq->op == IROp::SetGlobal) {
+                currentSeq->op = IROp::SetGlobalRef;
+            }
+        }
+    }
+    for (const auto& b : staged.bindings) {
+        if (b.isConst) currentConstVars.insert(b.name);
+    }
+}
+
+IRBuilder::StagedPattern IRBuilder::mergeAlternatives(
+    const std::vector<StagedPattern>& alternatives, IRNode* control) {
+    StagedPattern result;
+    result.success = control;
+    std::vector<std::string> names;
+    std::unordered_set<std::string> seen;
+    for (const auto& alt : alternatives) {
+        for (const auto& b : alt.bindings) {
+            if (seen.insert(b.name).second) names.push_back(b.name);
+        }
+    }
+    for (const auto& name : names) {
+        IRNode* phi = graph->createValueNode(IROp::Phi);
+        phi->setControl(control);
+        phi->name = name;
+        StagedBinding meta;
+        bool haveMeta = false;
+        for (const auto& alt : alternatives) {
+            IRNode* value = nullptr;
+            for (const auto& b : alt.bindings) {
+                if (b.name == name) {
+                    value = b.value;
+                    if (!haveMeta) { meta = b; haveMeta = true; }
+                    break;
+                }
+            }
+            phi->addData(value ? value : graph->createConstant(Value::none()));
+        }
+        if (haveMeta) result.bindings.push_back({name, phi, meta.sym, meta.mod, meta.isConst});
+    }
+    return result;
+}
+IRNode* IRBuilder::emitMatchError(Pattern* pat, IRNode* control) {
+    IRNode* throwNode = createCFGNode(IROp::ThrowMatch);
+    throwNode->setControl(control);
+    std::string msg = "Destructuring " + patternKindForError(pat) +
+        " pattern " + describePatternForError(pat) + " did not match.";
+    IRNode* errStr = graph->createConstant(Value(msg));
+    errStr->setControl(control);
+    throwNode->addData(errStr);
+    recordExitNode(throwNode);
+    return throwNode;
+}
 void IRBuilder::buildPatternMatch(Pattern* pat, IRNode* valNode, IRNode* failMerge, ScopeModifier globalMod, bool globalConst, bool isAssignment, bool skipUninitGuard) {
     auto assignVar = [&](const std::string& name, IRNode* vNode, ResolvedSym sym, ScopeModifier mod, bool isConst) {
         if (!allowInternalNames && isReservedInternalName(name)) error("Compile Error: Illegal use of reserved internal name '" + name + "'.");
@@ -1443,7 +1606,10 @@ void IRBuilder::buildCompClause(CompExprBase* expr, size_t clauseIdx, IRNode* ac
 
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
-    buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
+    StagedPattern staged = stagePattern(clause.pattern.get(), nextNode, failMerge,
+                                        ScopeModifier::Local, false, true, true);
+    currentSeq = staged.success;
+    commitPattern(staged);
 
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
@@ -4038,7 +4204,16 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
     auto envBeforeBody = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
     ScopeModifier mod = expr->isLocal ? ScopeModifier::Local : ScopeModifier::None;
-    buildPatternMatch(expr->pattern.get(), nextNode, failMerge, mod, expr->isConst, true, true);
+    StagedPattern staged = stagePattern(expr->pattern.get(), nextNode, failMerge,
+                                        mod, expr->isConst, true, true);
+
+    if (!failMerge->dataInputs.empty()) {
+        continueMerge->addData(failMerge);
+        loopStack.back().continueEnvs.push_back(envBeforeBody);
+    }
+
+    currentSeq = staged.success;
+    commitPattern(staged);
 
     bool prevDiscardBlockValue = discardBlockValue;
     discardBlockValue = dynamic_cast<Block*>(expr->body.get()) != nullptr;
@@ -4072,10 +4247,6 @@ void IRBuilder::visitForInExpr(ForInExpr* expr) {
         }
     }
 
-    if (!failMerge->dataInputs.empty()) {
-        breakMerge->addData(failMerge);
-        loopStack.back().breakEnvs.push_back(envBeforeBody);
-    }
 
     currentSeq = breakMerge;
 
@@ -4184,38 +4355,22 @@ void IRBuilder::visitTryCatchExpr(TryCatchExpr* expr) {
         IRNode* branchSuccessMerge = createCFGNode(IROp::Merge);
         IRNode* nextBranchMerge = createCFGNode(IROp::Merge);
 
-        std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> patEnvs;
+        std::vector<StagedPattern> alternatives;
         for (auto& pat : branch.patterns) {
             IRNode* patFailMerge = createCFGNode(IROp::Merge);
-            auto envBefore = envStack;
-            buildPatternMatch(pat.get(), subjectNode, patFailMerge, ScopeModifier::Local, false, false); // ★ 软匹配
-            patEnvs.push_back(envStack);
-            branchSuccessMerge->addData(currentSeq);
+            StagedPattern staged = stagePattern(pat.get(), subjectNode, patFailMerge,
+                                                ScopeModifier::Local, false, false, false);
+            alternatives.push_back(staged);
+            branchSuccessMerge->addData(staged.success);
             currentSeq = patFailMerge;
-            envStack = envBefore;
         }
         nextBranchMerge->addData(currentSeq);
 
-        if (branch.patterns.size() > 1) {
-            size_t branchScope = envStack.size() - 1;
-            std::unordered_set<std::string> patVars;
-            for (auto& pEnv : patEnvs) {
-                for (auto& pair : pEnv[branchScope]) patVars.insert(pair.first);
-            }
-            for (auto& name : patVars) {
-                IRNode* phi = graph->createValueNode(IROp::Phi);
-                phi->setControl(branchSuccessMerge);
-                for (auto& pEnv : patEnvs) {
-                    phi->addData(pEnv[branchScope].count(name) ? pEnv[branchScope].at(name) : graph->createConstant(Value::none()));
-                }
-                phi->name = name;
-                envStack[branchScope][name] = phi;
-            }
-        } else if (!patEnvs.empty()) {
-            envStack = patEnvs[0];
-        }
-
         currentSeq = branchSuccessMerge;
+        if (!alternatives.empty()) {
+            StagedPattern merged = mergeAlternatives(alternatives, branchSuccessMerge);
+            commitPattern(merged);
+        }
         if (branch.guard) {
             branch.guard->accept(*this);
             IRNode* ifNode = createCFGNode(IROp::If);
@@ -5238,17 +5393,7 @@ void IRBuilder::visitDestructAssign(DestructAssign* expr) {
     }
 
     // Two-phase destructuring: match into a staging scope, then commit only
-    // after the whole pattern succeeded.
     auto runStagedPattern = [&]() -> IRNode* {
-        auto savedLocalVars = currentLocalVars;
-        auto savedConstVars = currentConstVars;
-        bool savedStaging = stagingPatternBindings_;
-        auto savedStagingValues = stagingBindingValues_;
-
-        pushScope();
-        stagingPatternBindings_ = true;
-        stagingBindingValues_.clear();
-
         expr->value->accept(*this);
         IRNode* valNode = lastValue;
         IRNode* failMerge = createCFGNode(IROp::Merge);
@@ -5258,132 +5403,15 @@ void IRBuilder::visitDestructAssign(DestructAssign* expr) {
         else if (expr->isRef) patternMod = ScopeModifier::Ref;
         else if (expr->isState) patternMod = ScopeModifier::State;
 
-        buildPatternMatch(expr->pattern.get(), valNode, failMerge,
-            patternMod, expr->isConst, true);
-
-        struct StagedBinding {
-            std::string name;
-            IRNode* node;
-            ResolvedSym sym;
-            ScopeModifier mod;
-            bool isConst;
-        };
-        std::vector<StagedBinding> staged;
-        for (const auto& varTuple : boundVars) {
-            const std::string& name = std::get<0>(varTuple);
-            if (name == "_") continue;
-            ScopeModifier targetMod = std::get<1>(varTuple);
-            bool targetConst = std::get<2>(varTuple);
-            Pattern* pat = std::get<3>(varTuple);
-            auto it = envStack.back().find(name);
-            if (it == envStack.back().end()) continue;
-            auto sit = patternSymbols->find(pat);
-            ResolvedSym sym = sit != patternSymbols->end() ? sit->second : ResolvedSym{};
-            staged.push_back({name, it->second, sym,
-                targetMod != ScopeModifier::None ? targetMod : patternMod,
-                targetConst || expr->isConst});
-        }
-
-        popScope();
-        currentLocalVars = savedLocalVars;
-        currentConstVars = savedConstVars;
-        stagingPatternBindings_ = savedStaging;
-        stagingBindingValues_ = savedStagingValues;
+        StagedPattern staged = stagePattern(expr->pattern.get(), valNode, failMerge,
+            patternMod, expr->isConst, true, false);
 
         if (!failMerge->dataInputs.empty()) {
-            IRNode* throwNode = createCFGNode(IROp::ThrowMatch);
-            throwNode->setControl(failMerge);
-            std::string msg = "Destructuring " + patternKindForError(expr->pattern.get()) +
-                " pattern " + describePatternForError(expr->pattern.get()) + " did not match.";
-            IRNode* errStr = graph->createConstant(Value(msg));
-            errStr->setControl(failMerge);
-            throwNode->addData(errStr);
-            recordExitNode(throwNode);
+            emitMatchError(expr->pattern.get(), failMerge);
         }
 
-        // Commit preflight: reject const rebinding before any write, and force
-        // every ref target to be read once so a missing alias fails before the
-        // first real write.
-        for (const auto& b : staged) {
-            if (b.mod == ScopeModifier::Ref && b.sym.isConst) {
-                error("Runtime Error: Cannot modify const variable '" + b.name + "'.");
-            }
-            if (b.mod != ScopeModifier::Ref && b.mod != ScopeModifier::State &&
-                currentConstVars.count(b.name)) {
-                error("Runtime Error: Cannot redefine const variable '" + b.name + "'.");
-            }
-        }
-        for (const auto& b : staged) {
-            if (b.mod == ScopeModifier::Ref) {
-                readVariable(b.name, b.sym);
-            }
-        }
-
-        for (const auto& b : staged) {
-            if (b.mod == ScopeModifier::State) {
-                // Commit a target-level state with lazy initialization.
-                IRNode* getVal = readVariable(b.name, b.sym);
-                IRNode* isUninit = graph->createValueNode(IROp::IsUninit);
-                isUninit->addData(getVal);
-                link(isUninit);
-
-                IRNode* ifNode = createCFGNode(IROp::If);
-                ifNode->addData(isUninit);
-                link(ifNode);
-
-                IRNode* ifTrue = createCFGNode(IROp::IfTrue);
-                ifTrue->setControl(ifNode);
-                IRNode* ifFalse = createCFGNode(IROp::IfFalse);
-                ifFalse->setControl(ifNode);
-
-                auto baseEnv = envStack;
-                currentSeq = ifTrue;
-                writeVariable(b.name, b.node, b.sym, false, b.isConst);
-                IRNode* trueCtrl = currentSeq;
-                auto trueEnv = envStack;
-                currentSeq = ifFalse;
-                auto falseEnv = baseEnv;
-
-                IRNode* merge = createCFGNode(IROp::Merge);
-                merge->addData(trueCtrl);
-                merge->addData(ifFalse);
-
-                envStack = baseEnv;
-                for (size_t i = 0; i < baseEnv.size(); ++i) {
-                    std::unordered_set<std::string> modifiedVars;
-                    for (const auto& pair : trueEnv[i]) {
-                        if (baseEnv[i].count(pair.first) && baseEnv[i].at(pair.first) != pair.second) {
-                            modifiedVars.insert(pair.first);
-                        }
-                    }
-                    for (const auto& nameVar : modifiedVars) {
-                        IRNode* tNode = trueEnv[i].count(nameVar) ? trueEnv[i].at(nameVar) : baseEnv[i].at(nameVar);
-                        IRNode* fNode = falseEnv[i].count(nameVar) ? falseEnv[i].at(nameVar) : baseEnv[i].at(nameVar);
-                        if (tNode != fNode) {
-                            IRNode* phi = graph->createValueNode(IROp::Phi);
-                            phi->setControl(merge);
-                            phi->addData(tNode);
-                            phi->addData(fNode);
-                            phi->name = nameVar;
-                            envStack[i][nameVar] = phi;
-                        }
-                    }
-                }
-                currentSeq = merge;
-            } else {
-                bool isLocal = b.mod == ScopeModifier::Local;
-                writeVariable(b.name, b.node, b.sym, isLocal, b.isConst);
-                if (b.mod == ScopeModifier::Ref &&
-                    b.sym.scope == VarScope::Global &&
-                    currentSeq->op == IROp::SetGlobal) {
-                    currentSeq->op = IROp::SetGlobalRef;
-                }
-            }
-        }
-
-        for (const auto& b : staged) {
-            if (b.isConst) currentConstVars.insert(b.name);
-        }
+        currentSeq = staged.success;
+        commitPattern(staged);
 
         lastValue = valNode;
         return valNode;
@@ -5617,7 +5645,10 @@ void IRBuilder::buildSetCompClause(SetCompExpr* expr, size_t clauseIdx, IRNode* 
 
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
-    buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
+    StagedPattern staged = stagePattern(clause.pattern.get(), nextNode, failMerge,
+                                        ScopeModifier::Local, false, true, true);
+    currentSeq = staged.success;
+    commitPattern(staged);
 
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
@@ -5755,7 +5786,10 @@ void IRBuilder::buildDictCompClause(DictCompExpr* expr, size_t clauseIdx, IRNode
 
     auto envBeforePattern = envStack;
     IRNode* failMerge = createCFGNode(IROp::Merge);
-    buildPatternMatch(clause.pattern.get(), nextNode, failMerge, ScopeModifier::Local, false, true, true);
+    StagedPattern staged = stagePattern(clause.pattern.get(), nextNode, failMerge,
+                                        ScopeModifier::Local, false, true, true);
+    currentSeq = staged.success;
+    commitPattern(staged);
 
     auto envBeforeCond = envStack;
     IRNode* condFailMerge = createCFGNode(IROp::Merge);
@@ -6016,41 +6050,22 @@ void IRBuilder::visitMatchExpr(MatchExpr* expr) {
         IRNode* branchSuccessMerge = createCFGNode(IROp::Merge);
         IRNode* nextBranchMerge = createCFGNode(IROp::Merge);
 
-        std::vector<std::vector<std::unordered_map<std::string, IRNode*>>> patEnvs;
+        std::vector<StagedPattern> alternatives;
         for (auto& pat : branch.patterns) {
             IRNode* patFailMerge = createCFGNode(IROp::Merge);
-
-            auto envBefore = envStack;
-            buildPatternMatch(pat.get(), subjectNode, patFailMerge, ScopeModifier::Local, false, false);
-
-            patEnvs.push_back(envStack);
-            branchSuccessMerge->addData(currentSeq);
+            StagedPattern staged = stagePattern(pat.get(), subjectNode, patFailMerge,
+                                                ScopeModifier::Local, false, false, false);
+            alternatives.push_back(staged);
+            branchSuccessMerge->addData(staged.success);
             currentSeq = patFailMerge;
-            envStack = envBefore;
         }
         nextBranchMerge->addData(currentSeq);
 
-        if (branch.patterns.size() > 1) {
-            // 多 pattern（or-pattern）：同名变量的绑定可能来自不同 IR 节点，需 phi 合并
-            size_t branchScope = envStack.size() - 1;
-            std::unordered_set<std::string> patVars;
-            for (auto& pEnv : patEnvs) {
-                for (auto& pair : pEnv[branchScope]) patVars.insert(pair.first);
-            }
-            for (auto& name : patVars) {
-                IRNode* phi = graph->createValueNode(IROp::Phi);
-                phi->setControl(branchSuccessMerge);
-                for (auto& pEnv : patEnvs) {
-                    phi->addData(pEnv[branchScope].count(name) ? pEnv[branchScope].at(name) : graph->createConstant(Value::none()));
-                }
-                phi->name = name;
-                envStack[branchScope][name] = phi;
-            }
-        } else if (!patEnvs.empty()) {
-            envStack = patEnvs[0];
-        }
-
         currentSeq = branchSuccessMerge;
+        if (!alternatives.empty()) {
+            StagedPattern merged = mergeAlternatives(alternatives, branchSuccessMerge);
+            commitPattern(merged);
+        }
         if (branch.guard) {
             branch.guard->accept(*this);
             IRNode* ifNode = createCFGNode(IROp::If);

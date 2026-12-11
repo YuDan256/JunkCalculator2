@@ -883,6 +883,14 @@ inline constexpr int kMaxPrintMatrixDim = 10;
             return I;
         }
 
+        // [矩形单位矩阵] Rectangular identity: ones on the main diagonal.
+        static Matrix<T> identity(int rows, int cols) {
+            Matrix<T> I(rows, cols);
+            int d = rows < cols ? rows : cols;
+            for (int i = 0; i < d; ++i) I(i, i) = T(1);
+            return I;
+        }
+
         // [Frobenius 范数] Norm
         double norm() const {
             double result = 0;

@@ -750,7 +750,12 @@ void BuiltinRegistry::registerMatrixOps() {
     regMethod(VM::activeVM->matrixProto, "blkdiag", {"B"}, integDFn);
 
     // --- 生成器 ---
-    reg("id", { 1 }, [](const std::vector<Value>& args) -> Value { int n = static_cast<int>(std::round(args[0].asFloat())); if (n < 1) JC2_THROW(RuntimeError, "Size must be positive."); return Value(RealMatrix::identity(n)); }, {"n"});
+    regDefault("eye", {"r", "c"}, 1, [](const std::vector<Value>& args) -> Value {
+        int r = static_cast<int>(std::round(args[0].asFloat()));
+        int c = args[1].isUninit() ? r : static_cast<int>(std::round(args[1].asFloat()));
+        if (r < 1 || c < 1) JC2_THROW(RuntimeError, "Size must be positive.");
+        return Value(RealMatrix::identity(r, c));
+    });
     regDefault("ones", {"r", "c"}, 1, [](const std::vector<Value>& args) -> Value { if (args[1].isUninit()) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::ones(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::ones(r, c)); });
     regDefault("zeros", {"r", "c"}, 1, [](const std::vector<Value>& args) -> Value { if (args[1].isUninit()) { int n = static_cast<int>(std::round(args[0].asFloat())); return Value(RealMatrix::zeros(n, n)); } int r = static_cast<int>(std::round(args[0].asFloat())), c = static_cast<int>(std::round(args[1].asFloat())); return Value(RealMatrix::zeros(r, c)); });
 }

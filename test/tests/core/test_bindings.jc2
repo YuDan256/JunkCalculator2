@@ -190,6 +190,13 @@ test_multi_arity_globals_keep_args_size_dispatch() = {
     assert(ones(2).rows() == 2 && ones(2).cols() == 2, "ones(n) is n by n")
     assert(ones(1, 3).rows() == 1 && ones(1, 3).cols() == 3, "ones(r, c)")
     assert(zeros(2).rows() == 2, "zeros(n)")
+    assert(eye(2).rows() == 2 && eye(2).cols() == 2 && eye(2)[0, 0] == 1 &&
+           eye(2)[0, 1] == 0 && eye(2)[1, 1] == 1, "eye(n) is square identity")
+    assert(eye(2, 4).rows() == 2 && eye(2, 4).cols() == 4 &&
+           eye(2, 4)[0, 0] == 1 && eye(2, 4)[1, 1] == 1 &&
+           eye(2, 4)[1, 2] == 0, "eye(r, c) is rectangular identity")
+    assert(eye(4, 2)[1, 1] == 1 && eye(4, 2)[2, 0] == 0 &&
+           eye(4, 2)[3, 1] == 0, "rectangular identity stops at the shorter side")
     assert(round(1.2345, 2) == 1.23, "round(x, digits)")
 }
 test_multi_arity_globals_keep_args_size_dispatch()

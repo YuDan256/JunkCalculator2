@@ -801,7 +801,7 @@
       "    A.gauss()           Reduced row echelon form (RREF)",
       "    A.reshape(r, c)     Reshape  (element count must match)",
       "   ",
-      "    id(n)               n×n identity",
+      "    eye(r,c)            Rectangular identity",
       "    ones(n,c)           All-ones",
       "    zeros(n,c)          All-zeros",
       "    magic(n)            Magic square  (n ≥ 3)",
@@ -4435,11 +4435,12 @@
         "symmatrix(2, 2, 1, 2, 3, 4)"
       ]
     },
-    "id": {
-      "signature": "id(n)",
-      "desc": "Returns an n x n identity matrix.",
+    "eye": {
+      "signature": "eye(r, [c])",
+      "desc": "Returns an r x c matrix with ones on the main diagonal and zeros elsewhere. If c is omitted, returns an r x r identity matrix.",
       "examples": [
-        "id(3)"
+        "eye(3)",
+        "eye(2, 4)"
       ]
     },
     "ones": {

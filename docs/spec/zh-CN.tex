@@ -1132,10 +1132,18 @@ hash(1) == hash(true) // true
 
 \subsection{复制与冻结}
 
-\jc{copy(x)} 产生深拷贝，并保持源锁状态。
+\jc{copy(x)} 按值类别复制，不要求所有值都产生新对象。
+list、dict、set、实例与 namespace 产生深拷贝，副本不与源对象共享可变容器。
+不可变数据（标量、字符串、矩阵、符号、slice、type）以及 function、class、task 是原子值：
+\jc{copy(x)} 返回同一对象，不复制其内部状态。
+因此 function 的捕获环境、class 的 static 域与方法模板、type 的身份、task 的执行状态均与源对象共享。
+没有 clone 钩子的 native 实例产生 \jc{TypeError}。
+内部值（upvalue、super、spread）或未知对象类型不会被复制，产生 \jc{InternalError}。
 \jc{copy(x, none)} 与 \jc{copy(x)} 等价；\jc{none} 是第二参数的默认值。
-\jc{copy(x, false)} 产生深拷贝，结果完全可写。
-\jc{copy(x, true)} 产生深拷贝，结果完全只读。
+\jc{copy(x, false)} 对新建副本强制可写；\jc{copy(x, true)} 对新建副本强制只读。
+freeze 参数只作用于本次复制新建的副本；不新建副本的原子值忽略该参数，也不会冻结源对象。
+容器中的原子元素按原子值保留，不会因为 freeze 参数导致复制失败。
+要冻结 class 本身，使用 \jc{freeze(class)}，而不是 \jc{copy(class, true)}。
 \jc{freeze(x)} 原地锁定容器、namespace 或实例，并返回 \jc{x} 自身。
 \jc{isfrozen(x)} 在对象处于冻结状态时返回 \jc{true}。
 只读容器的修改操作产生 \jc{RuntimeError}。

@@ -4668,7 +4668,14 @@
     },
     "copy": {
       "signature": "copy(obj, freeze = none)",
-      "desc": "Returns a deep copy of the object. freeze controls the lock state: none preserves the source state (default), true forces frozen, false forces unfrozen.",
+      "desc": [
+        "Copies copyable data.",
+        "Lists, dicts, sets, instances and namespaces are copied deeply.",
+        "Immutable values, functions, classes and tasks are atomic and returned as-is.",
+        "Atomic values share their captures, static members, identity or execution state.",
+        "Native instances without a clone hook cannot be copied.",
+        "freeze only applies to newly created copies and is ignored for atomic values."
+      ],
       "examples": [
         "copy(myDict)",
         "copy(myDict, true)",

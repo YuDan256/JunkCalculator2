@@ -578,3 +578,11 @@ class TaskSetKey {
     badArrayTask = spawn { yield "not-number" }
     assertThrows(() => toArray(badArrayTask), "T25.to_array_non_numeric")
 }
+
+// T26: tasks are atomic identity values; copy preserves the same task.
+{
+    pending = spawn { return 1 }
+    alias = copy(pending)
+    assertEq(alias is pending, true, "T26.copy_task_is_atomic")
+    assertEq(alias.resume(), 1, "T26.alias_resumes_original")
+}

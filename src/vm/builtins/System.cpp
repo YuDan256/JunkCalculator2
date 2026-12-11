@@ -286,7 +286,29 @@ void BuiltinRegistry::registerSystemUtils() {
                 setFrozen(newNs->is_frozen, ns->is_frozen);
                 return newVal;
             }
-            return v;
+            if (!v.isObj()) return v;
+            switch (v.asObj()->type) {
+                case ObjType::STRING:
+                case ObjType::BIGINT:
+                case ObjType::FRACTION:
+                case ObjType::COMPLEX:
+                case ObjType::REAL_MATRIX:
+                case ObjType::COMPLEX_MATRIX:
+                case ObjType::SYM_MATRIX:
+                case ObjType::SYMBOLIC:
+                case ObjType::CLOSURE:
+                case ObjType::CLASS:
+                case ObjType::TYPE_DEF:
+                case ObjType::SLICE:
+                case ObjType::TASK:
+                    return v;
+                case ObjType::UPVALUE:
+                case ObjType::SUPER_PROXY:
+                case ObjType::SPREAD:
+                    JC2_THROW(InternalError, "copy(): internal value '" + v.typeName() + "' cannot be copied.");
+                default:
+                    JC2_THROW(InternalError, "copy(): unsupported object type '" + v.typeName() + "'.");
+            }
         };
         return deepCopyExact(args[0]);
         }, "", {}, "", 0, {}, {}, TypeSig::sameAs(0));

@@ -353,6 +353,9 @@ VM::VM() {
         for (int i = 0; i < frameCount; ++i) {
             if (frames[i].operation && frames[i].operation->mark) frames[i].operation->mark();
         }
+        for (auto& operation : externalOperations) {
+            if (operation && operation->mark) operation->mark();
+        }
         if (pendingExceptionUnwind.active) {
             GcHeap::get().markValue(pendingExceptionUnwind.error);
         }

@@ -519,6 +519,10 @@ private:
 
 public:
     Value run(int targetFrameDepth = 0);
+    // 直接渲染一个值：走与语言 str 相同的 RenderOperation（含脚本 __str__），
+    // 但不经过 lexer/parser/compiler，也不读写 ANS 全局。
+    Value renderValue(const Value& value);
+    std::vector<std::shared_ptr<Continuation>> externalOperations;
     void execInvoke(int a, int b, int kwArgc, uint32_t icIdx, bool isTailCall, int fbType, bool isPrivate = false, int opIp = -1);
     // ★ 原生方法的 operation factory：注册表按闭包登记，调用路径据此决定这次调用
     //   是“直接执行”还是“压入操作帧”。没有标志位参与路由。

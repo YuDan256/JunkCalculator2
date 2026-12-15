@@ -105,8 +105,7 @@ Step VM::dispatchDunder(const Value& receiver, const std::string& method,
 }
 
 std::shared_ptr<Continuation> VM::makeRenderOperation(std::vector<Value> items, PrintOptions options,
-                                                       bool printMode, std::string sep, std::string end) {
-    struct Action {
+                                                       bool printMode, std::string sep, std::string end) {    struct Action {
         enum class Kind { Value, Text } kind = Kind::Text;
         Value value;
         std::string text;
@@ -338,6 +337,36 @@ std::shared_ptr<Continuation> VM::makeRenderOperation(std::vector<Value> items, 
     op->resume = [call](Value input) { return call->run(std::move(input)); };
     op->mark = [call]() { call->mark(); };
     return op;
+}
+
+Value VM::renderValue(const Value& value) {
+    PrintOptions options;
+    auto operation = makeRenderOperation({value}, options, false, " ", "\n");
+    externalOperations.push_back(operation);
+    struct OperationRootGuard {
+        std::vector<std::shared_ptr<Continuation>>& roots;
+        ~OperationRootGuard() { if (!roots.empty()) roots.pop_back(); }
+    } guard{externalOperations};
+
+    Value input = Value::none();
+    while (true) {
+        Step step = operation->resume(input);
+        if (step.kind == StepKind::Done) return step.value;
+        if (step.kind != StepKind::Suspend) {
+            JC2_THROW(InternalError, "renderValue(): unsupported suspension.");
+        }
+        auto [method, owner] = findDunder(step.receiver, step.method);
+        if (!method || !method->isBytecode()) {
+            JC2_THROW(RuntimeError, "Dunder '" + step.method + "' is not callable.");
+        }
+        Invocation invocation;
+        invocation.fnIdx = method->compiledFnIndex;
+        invocation.closure = method;
+        invocation.self = step.receiver;
+        invocation.ownerClass = Value(owner);
+        invocation.args = std::move(step.args);
+        input = invoke(invocation);
+    }
 }
 
 std::shared_ptr<Continuation> VM::makeProtocolOperation(ProtocolKind kind, std::vector<Value> items,

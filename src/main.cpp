@@ -444,7 +444,7 @@ jc::Value evalCode(const std::string& code, const std::string& sourceFile, bool 
 std::string renderForDisplay(const jc::Value& result) {
     if (result.isNone()) return "";
     vm.setGlobal("ANS", result);
-    jc::Value rendered = evalCode("str(ANS)", "<display>", false);
+    jc::Value rendered = vm.renderValue(result);
     if (rendered.isString()) return rendered.asString();
     return rendered.toString();
 }

@@ -224,8 +224,17 @@ void BuiltinRegistry::registerMath() {
             if (x < 0) return Value(log(Complex(x, 0.0)));
             return Value(std::log(x));
         }
-        Complex x = args[0].asComplex(), base = args[1].asComplex();
-        return Value(log(x) / log(base));
+        if (args[0].isComplex() || args[1].isComplex()) {
+            Complex x = args[0].asComplex(), base = args[1].asComplex();
+            return Value(log(x) / log(base));
+        }
+        double x = args[0].asFloat(), base = args[1].asFloat();
+        if (x == 0 || base == 0) JC2_THROW(MathError, "Logarithm of zero.");
+        if (base == 1) JC2_THROW(MathError, "Logarithm base cannot be 1.");
+        if (x < 0 || base < 0) {
+            return Value(log(Complex(x, 0.0)) / log(Complex(base, 0.0)));
+        }
+        return Value(std::log(x) / std::log(base));
     });
 
     regMath("ln", {"x"}, 0, [](const std::vector<Value>& args) -> Value {
